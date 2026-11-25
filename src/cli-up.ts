@@ -36,7 +36,7 @@ const STARTUP_WINDOW_MS = 30_000;
  */
 const supervise = (d: Deps, startMissing: boolean): Promise<SupervisedState> =>
   d.supervise !== undefined
-    ? d.supervise(d.store.root, { startMissing })
+    ? d.supervise(d.store.root, { startMissing, log: (line) => console.log(line) })
     : superviseHome(d.store.root, { startMissing, log: (line) => console.log(line) });
 
 function renderPrompt(d: Deps, name: string): string {
