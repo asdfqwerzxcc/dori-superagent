@@ -177,7 +177,7 @@ export async function ensureGateway(home: string, opts: GuardOptions = {}): Prom
 
   const roots = [...new Set([...found, ...(recordLive && record !== undefined ? [record.pid] : [])])];
   const recorded = recordedChildren(home)
-    .filter(childAlive)
+    .filter((child) => childAlive(child))
     .map((child) => child.pid);
   const plan = killPlan(roots, procs, recorded, [...(opts.protect ?? []), ...selfChain(procs)]);
   if (plan.order.length > 0) {
