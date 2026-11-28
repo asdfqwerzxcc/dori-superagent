@@ -20,7 +20,7 @@ describe("dori up: supervised units", () => {
     });
     expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "split")).toHaveLength(0);
     expect(JSON.parse(readFileSync(join(root, "roles.json"), "utf8"))).toEqual({ lead: "w1:p2", duty: "w1:p3" });
-    expect(w.superviseCalls).toEqual([{ startMissing: false }]);
+    expect(w.superviseCalls).toEqual([{ startMissing: false, hasLog: true }]);
     expect(out).toStartWith("UP loops are supervised; skipping the loop panes (lead+duty only)\n");
     expect(out).toContain("ensure-up=off");
     expect(out).toContain("units=panes");

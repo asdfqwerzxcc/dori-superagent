@@ -13,7 +13,7 @@ import { reviewRunLines } from "./review-drain.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
-import { superviseHome, type SupervisedState } from "./supervisor-run.ts";
+import { superviseHome, type SupervisedState } from "./supervise-home.ts";
 import { pluginLines, enabledPluginNames } from "./plugins/state.ts";
 import { CORE_UNITS, formatEnsureUp, formatSupervised, supervisorHealth } from "./supervisors.ts";
 import { formatUnitPlacement } from "./unit-placement.ts";
@@ -36,8 +36,8 @@ const STARTUP_WINDOW_MS = 30_000;
  */
 const supervise = (d: Deps, startMissing: boolean): Promise<SupervisedState> =>
   d.supervise !== undefined
-    ? d.supervise(d.store.root, { startMissing })
-    : superviseHome(d.store.root, { startMissing });
+    ? d.supervise(d.store.root, { startMissing, log: (line) => console.log(line) })
+    : superviseHome(d.store.root, { startMissing, log: (line) => console.log(line) });
 
 function renderPrompt(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
