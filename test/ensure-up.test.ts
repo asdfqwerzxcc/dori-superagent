@@ -219,23 +219,4 @@ describe("ensure-up decisions", () => {
     });
     expect(calls).toBe(0);
   });
-
-  test("a lock held by another live process keeps a second loop from opening a second lead", async () => {
-    const home = homeWithState();
-    writeFileSync(join(home, "state", "ensure-up.lock"), JSON.stringify({ pid: process.ppid, at: Date.now() }));
-    let calls = 0;
-    const lines: string[] = [];
-    await loopOnce({
-      home,
-      exec: LEAD_GONE,
-      up: async () => {
-        calls += 1;
-        return { code: 0, detail: "" };
-      },
-      log: (l) => lines.push(l),
-    });
-    expect(calls).toBe(0);
-    expect(lines.join("\n")).toContain("already running");
-    expect(readFileSync(join(home, "state", "ensure-up.lock"), "utf8")).toContain(String(process.ppid));
-  });
 });

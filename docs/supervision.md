@@ -203,11 +203,12 @@ Verified on this host (2026-11-25):
 `ensure-up` is a plugin (`src/plugins/ensure-up.ts`) over the same engine in `src/supervisors/ensure-up.ts`. The
 supervisor starts its child while `state/plugins.json` enables it; the plugin idles and reports `off` while
 `state/ensure-up.off` exists. Every 20 s the loop probes the pane `roles.json` registers as `lead`; only when that role
-is missing or its pane is `gone` does it run `dori up`. A probe that fails is doubt and raises nothing. One ensure-up
-loop per home is guarded by `state/ensure-up.lock`, and one plugin child per home by the lock directory
-`state/plugins/ensure-up.lock.d/`: the owner writes `owner.json` there and mirrors the same record into the historical
+is missing or its pane is `gone` does it run `dori up`. A probe that fails is doubt and raises nothing. One plugin child
+per home is guarded by the lock directory `state/plugins/ensure-up.lock.d/`, and that directory is the only admission
+gate: the owner writes `owner.json` there and mirrors the same record into the historical
 `state/plugins/ensure-up.lock` file, so an older release's child reads a live pid and waits instead of meeting a
-directory. A dead holder, a 2 s start-time mismatch, or a null or corrupt start older than
+directory. The older pid-only loop record `state/ensure-up.lock` is written as a mirror too but never read to admit a
+loop, so a dead holder's pid reused by a live process cannot block the beat. A dead holder, a 2 s start-time mismatch, or a null or corrupt start older than
 30 s is stale and is taken over through a per-generation `O_EXCL` token; a live old-format holder and a fresh null
 start are doubt and stay held. A pane-mode `dori up` (loops not supervised) starts the same plugin child itself, but
 only when the home has no supervisor process — the `startMissing` flag is not the gate. A supervisor whose beat is late
@@ -225,7 +226,11 @@ counted as `killed` only after a grace poll confirms the OS no longer holds it; 
 contender marker. A disabled plugin leaves no ensure-up process; an old null-start holder that cannot be killed safely
 is listed `unverified=`. `ensure-up.off` keeps one idle loop. The cleanup runs again after a started supervisor registers
 a live, start-time-matched unit. A live `run.ts ensure-up` process that no record names is found by a command-line scan requiring exactly
-`[bun, <entry>, ensure-up]`: `Win32_Process` on Windows, `ps -ww` plus `DORI_HOME` on POSIX. A process that only
+`[bun, <entry>, ensure-up]`: `Win32_Process` on Windows, `ps -ww` plus `DORI_HOME` on POSIX. A candidate belongs to
+this home only on positive evidence: on POSIX its `DORI_HOME` value must be the same canonical real path (exact, never
+a substring), and on Windows its entry path must be inside this home on a separator boundary, because Win32_Process
+exposes no environment. A shared checkout outside the home is not attributable on Windows and is left alone rather than
+killed, so another home's loop can never be ended. A process that only
 mentions the entry in another argument is never a candidate; a pre-upgrade idle duplicate is a candidate and is killed
 only with the same positive start match. If the cleanup killed the old
 holder, the kept process is the ensure-up evidence until the loop record's next 20 s beat, so `dori up`/`dori restart`

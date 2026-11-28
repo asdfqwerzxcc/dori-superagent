@@ -1,17 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJson } from "../json-file.ts";
 import { settleProbe } from "../lead-revive.ts";
 import { leadRestartBusy } from "../lead-restart-busy.ts";
 import { leadStarting, clearLeadStarting } from "../lead-starting.ts";
+import { acquirePluginLock, releaseLockIfOwner } from "../plugins/lock.ts";
+import { pluginPath } from "../plugins/plugin.ts";
 import { refFromText } from "../refs.ts";
 import { spawnExec, type Exec } from "../runtime/exec.ts";
 import { HcRuntime } from "../runtime/hc/index.ts";
 import { HerdrRuntime } from "../runtime/herdr/index.ts";
 import type { PaneLiveness, PaneTree } from "../runtime/pane-liveness.ts";
 import type { AgentStatus, SessionRef } from "../runtime/types.ts";
-import { ENSURE_UP_HEARTBEAT, ENSURE_UP_OFF, pidAlive, stateDir, writeEnsureUpRecord } from "../supervisors.ts";
+import { ENSURE_UP_HEARTBEAT, ENSURE_UP_OFF, stateDir, writeEnsureUpRecord } from "../supervisors.ts";
 import { processStartTimeMs } from "../process-liveness.ts";
 
 /** True when state/ensure-up.off exists; the loop idles and the ensure-up plugin reports `off`. */
@@ -68,32 +70,48 @@ export type EnsureUpState = "alive" | "off" | "down" | "unknown";
 
 const DEFAULT_INTERVAL_MS = 20_000;
 
-const lockPath = (home: string): string => join(stateDir(home), "ensure-up.lock");
+const legacyLockPath = (home: string): string => join(stateDir(home), "ensure-up.lock");
 
-const releaseLock = (home: string) => rmSync(lockPath(home), { force: true });
-
-/** One ensure-up loop per home, or two raise two workspaces; a lock whose pid is dead is taken over. */
-export function acquireEnsureUpLock(home: string): boolean {
-  const path = lockPath(home);
-  const write = (): boolean => {
-    try {
-      writeFileSync(path, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
-      process.once("exit", () => releaseLock(home));
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (write()) return true;
+/**
+ * The pid-only record older releases read, mirrored for compatibility only. Current code never reads it to admit a
+ * loop: `state/plugins/ensure-up.lock.d/` is the only gate, so a dead holder's pid reused by a live process cannot
+ * block the plugin child and leave the home with no ensure-up beat.
+ */
+export function writeEnsureUpLockMirror(home: string): void {
+  const path = legacyLockPath(home);
+  const tmp = `${path}.${process.pid}.tmp`;
+  const osStart = processStartTimeMs(process.pid);
   try {
-    const held = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
-    const pid = Number(held.pid);
-    if (Number.isInteger(pid) && pid !== process.pid && pidAlive(pid)) return false;
+    writeFileSync(
+      tmp,
+      JSON.stringify({ pid: process.pid, at: Date.now(), ...(osStart === null ? {} : { startedAt: osStart }) }),
+    );
+    renameSync(tmp, path);
   } catch {
-    // an unreadable lock is no evidence of a running loop
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
   }
-  rmSync(path, { force: true });
-  return write();
+}
+
+/** Removes the legacy mirror only while it still names this process; a takeover's file is left alone. */
+export function releaseEnsureUpLockIfOwner(home: string): void {
+  try {
+    const held = JSON.parse(readFileSync(legacyLockPath(home), "utf8")) as { pid?: unknown };
+    if (Number(held.pid) === process.pid) rmSync(legacyLockPath(home), { force: true });
+  } catch {}
+}
+
+const mirrorHomes = new Set<string>();
+
+function releaseMirrorOnExit(home: string): void {
+  if (mirrorHomes.has(home)) return;
+  mirrorHomes.add(home);
+  if (mirrorHomes.size === 1) {
+    process.once("exit", () => {
+      for (const h of mirrorHomes) releaseEnsureUpLockIfOwner(h);
+    });
+  }
 }
 
 async function defaultUp(): Promise<{ code: number; detail: string }> {
@@ -126,9 +144,14 @@ function beat(home: string, startedAt: number): void {
 export function startEnsureUpBeat(home: string, startedAt: number): () => void {
   mkdirSync(stateDir(home), { recursive: true });
   beat(home, startedAt);
+  writeEnsureUpLockMirror(home);
+  releaseMirrorOnExit(home);
   const timer = setInterval(() => beat(home, startedAt), DEFAULT_INTERVAL_MS);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    releaseEnsureUpLockIfOwner(home);
+  };
 }
 
 /** One beat and one decision; no lock and no sleep, so both the loop and the plugin tick call exactly this. */
@@ -186,8 +209,11 @@ export async function runEnsureUp(opts: EnsureUpOptions = {}): Promise<number> {
   const home = opts.home ?? process.env["DORI_HOME"] ?? join(homedir(), ".dori");
   const log = opts.log ?? defaultLog;
   const sleep = opts.sleep ?? ((ms: number) => Bun.sleep(ms));
-  if (!acquireEnsureUpLock(home)) {
-    log("ENSURE_UP already running");
+  // The plugin lock directory is the one gate, shared with the plugin child and the pane-mode path. The legacy
+  // `state/ensure-up.lock` is only the mirror `startEnsureUpBeat` writes for older releases.
+  const lock = pluginPath(home, "ensure-up", "lock");
+  if (!acquirePluginLock(lock)) {
+    log("ENSURE_UP already running in another child");
     return 0;
   }
   const startedAt = Date.now();
@@ -204,7 +230,7 @@ export async function runEnsureUp(opts: EnsureUpOptions = {}): Promise<number> {
     await sleep(DEFAULT_INTERVAL_MS);
   }
   stopBeat();
-  releaseLock(home);
+  releaseLockIfOwner(lock);
   return 0;
 }
 

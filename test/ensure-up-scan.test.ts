@@ -67,12 +67,35 @@ describe("the ensure-up process scan", () => {
     ];
     expect(
       await scanEnsureUpProcesses({
+        home: HOME,
         entry: ENTRY,
         exec: windowsExec(rows),
         platform: "win32",
         started: () => 222,
       }),
     ).toEqual([{ pid: 201, startedAt: 222 }]);
+  });
+
+  test("the Windows scan attributes a candidate only when its entry is inside this home", async () => {
+    const rows = [{ ProcessId: 201, CommandLine: `"C:\\bun.exe" "${ENTRY}" ensure-up` }];
+    expect(
+      await scanEnsureUpProcesses({
+        home: "/home/u/.dori2",
+        entry: ENTRY,
+        exec: windowsExec(rows),
+        platform: "win32",
+        started: () => 222,
+      }),
+    ).toEqual([]);
+    expect(
+      await scanEnsureUpProcesses({
+        home: "/home/u/.dor",
+        entry: ENTRY,
+        exec: windowsExec(rows),
+        platform: "win32",
+        started: () => 222,
+      }),
+    ).toEqual([]);
   });
 
   test("Windows command lines with quoted paths survive tokenization", () => {

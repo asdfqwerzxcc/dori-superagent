@@ -1,34 +1,25 @@
-import { acquireEnsureUpLock, ensureUpCheck, startEnsureUpBeat } from "../supervisors/ensure-up.ts";
+import { ensureUpCheck, startEnsureUpBeat } from "../supervisors/ensure-up.ts";
 import { ensureUpOff } from "../supervisors.ts";
 import type { EnsureUpState } from "../supervisors/ensure-up.ts";
 import type { Plugin } from "./plugin.ts";
 
-let locked = false;
-let warned = false;
-let last: EnsureUpState | "" = "";
+const beats = new Map<string, () => void>();
+const last = new Map<string, EnsureUpState | "">();
 
 export const ensureUpPlugin: Plugin = {
   name: "ensure-up",
   intervalMs: 20_000,
   async run(ctx) {
-    if (!locked) {
-      locked = acquireEnsureUpLock(ctx.home);
-      if (!locked) {
-        if (!warned) {
-          warned = true;
-          ctx.log("ENSURE_UP already running in another child");
-        }
-        return;
-      }
-      startEnsureUpBeat(ctx.home, ctx.startedAt);
-    }
+    // The host holds `state/plugins/ensure-up.lock.d/` before the first tick, so that directory is the only gate.
+    // The legacy `state/ensure-up.lock` is a mirror this beat writes for older releases, never an admission check.
+    if (!beats.has(ctx.home)) beats.set(ctx.home, startEnsureUpBeat(ctx.home, ctx.startedAt));
     await ensureUpCheck({
       home: ctx.home,
       log: ctx.log,
       startedAt: ctx.startedAt,
       report: (state, line) => {
-        if (state === last) return;
-        last = state;
+        if (last.get(ctx.home) === state) return;
+        last.set(ctx.home, state);
         ctx.log(line);
       },
     });
