@@ -164,3 +164,14 @@ export async function cleanupLegacyPlugins(home: string, deps: LegacyCleanupDeps
     found,
   };
 }
+
+/** The supervisor-start call: run the cleanup and print its lines through the supervisor log. */
+export async function startLegacyCleanup(
+  home: string,
+  log: (line: string) => void,
+  cleanup: (home: string) => Promise<LegacyCleanup> = cleanupLegacyPlugins,
+): Promise<LegacyCleanup> {
+  const result = await cleanup(home);
+  for (const line of result.lines) log(line);
+  return result;
+}

@@ -131,5 +131,11 @@ export function pluginListLines(
   now: number = Date.now(),
   alive: (pid: number) => boolean = pidAlive,
 ): string[] {
-  return PLUGINS.map((p) => formatPlugin(pluginHealth(home, p, now, alive)));
+  const disabled = disabledNow(home);
+  return PLUGINS.map((p) => {
+    const health = pluginHealth(home, p, now, alive);
+    const line = formatPlugin(health);
+    const legacy = legacyPluginNames(p.name).filter((name) => disabled.has(name));
+    return !health.enabled && legacy.length > 0 ? `${line} (legacy ${legacy.join(",")} disabled)` : line;
+  });
 }

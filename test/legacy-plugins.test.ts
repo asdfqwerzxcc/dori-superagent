@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanupLegacyPlugins } from "../src/plugins/legacy.ts";
+import { cleanupLegacyPlugins, startLegacyCleanup } from "../src/plugins/legacy.ts";
+import { superviseHome } from "../src/supervise-home.ts";
 
 const homeWithPlugins = (): string => {
   const home = mkdtempSync(join(tmpdir(), "dori-legacy-plugins-"));
@@ -106,5 +107,100 @@ describe("stopping the pre-merge Discord plugin processes", () => {
     const home = homeWithPlugins();
     const result = await cleanupLegacyPlugins(home);
     expect(result).toMatchObject({ found: false, killed: [], unverified: [], lines: [] });
+  });
+
+  test("a dead old pid is not killed and its files are removed", async () => {
+    const home = homeWithPlugins();
+    fakeHome(home, "gateway-catchup", 1111, 1_000_000);
+    let kills = 0;
+    const result = await cleanupLegacyPlugins(home, {
+      alive: () => false,
+      started: () => null,
+      kill: () => {
+        kills += 1;
+        return true;
+      },
+      sleep: async () => {},
+    });
+    expect(kills).toBe(0);
+    expect(result.lines[0]).toContain("killed=none unverified=none removed=1");
+    for (const path of pathsOf(home, "gateway-catchup")) expect(existsSync(path)).toBe(false);
+  });
+
+  test("a failed kill is reported unverified and the files stay", async () => {
+    const home = homeWithPlugins();
+    fakeHome(home, "gateway-catchup", 2222, 1_000_000);
+    const result = await cleanupLegacyPlugins(home, {
+      alive: () => true,
+      started: () => 1_000_000,
+      kill: () => false,
+      sleep: async () => {},
+    });
+    expect(result.unverified).toEqual([2222]);
+    expect(result.lines[0]).toContain("killed=none unverified=2222 removed=0");
+    for (const path of pathsOf(home, "gateway-catchup")) expect(existsSync(path)).toBe(true);
+  });
+
+  test("conflicting recorded starts are doubt: no kill and files stay", async () => {
+    const home = homeWithPlugins();
+    fakeHome(home, "silence-check", 3333, 1_000_000);
+    write(home, "silence-check.contenders/3333.json", { pid: 3333, at: 1_050_000 });
+    let kills = 0;
+    const result = await cleanupLegacyPlugins(home, {
+      alive: () => true,
+      started: () => 1_000_000,
+      kill: () => {
+        kills += 1;
+        return true;
+      },
+      sleep: async () => {},
+    });
+    expect(kills).toBe(0);
+    expect(result.unverified).toEqual([3333]);
+    expect(result.lines[0]).toContain("killed=none unverified=3333 removed=0");
+  });
+
+  test("the supervisor start path prints the cleanup lines", async () => {
+    const lines: string[] = [];
+    let called = 0;
+    const result = await startLegacyCleanup(
+      "/unused",
+      (line) => lines.push(line),
+      async () => {
+        called += 1;
+        return {
+          lines: ["LEGACY_PLUGIN silence-check killed=9 unverified=none removed=1"],
+          killed: [9],
+          unverified: [],
+          found: true,
+        };
+      },
+    );
+    expect(called).toBe(1);
+    expect(lines).toEqual(["LEGACY_PLUGIN silence-check killed=9 unverified=none removed=1"]);
+    expect(result.killed).toEqual([9]);
+  });
+
+  test("dori up stops an old record before it ensures the stack", async () => {
+    const home = homeWithPlugins();
+    fakeHome(home, "gateway-catchup", 4242, 1_000_000);
+    writeFileSync(join(home, "state", "ensure-up.off"), "");
+    const alive = new Set([4242]);
+    const logs: string[] = [];
+    await superviseHome(home, {
+      startMissing: false,
+      health: [],
+      wait: async () => ({ alive: false }),
+      alive: (pid) => alive.has(pid),
+      started: () => 1_000_000,
+      kill: (pid) => {
+        alive.delete(pid);
+        return true;
+      },
+      sleep: async () => {},
+      log: (line) => logs.push(line),
+    });
+    expect(logs.some((line) => line.includes("LEGACY_PLUGIN gateway-catchup killed=4242"))).toBe(true);
+    expect(existsSync(join(home, "state", "plugins", "gateway-catchup.json"))).toBe(false);
   });
 });

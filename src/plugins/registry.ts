@@ -10,7 +10,8 @@ export const PLUGINS: readonly Plugin[] = [ensureUpPlugin, updateCheckPlugin, di
 
 /**
  * Names a merged unit absorbed. A home that disabled either half stays off after the upgrade, because the merged unit
- * runs both duties; enabling the merged name clears them. Old `state/plugins/<name>.*` files are ignored.
+ * runs both duties; enabling the merged name clears them. Old `state/plugins/<name>.*` files are stopped and removed by
+ * the legacy cleanup, never left to deliver beside the merged unit.
  */
 const LEGACY_PLUGIN_NAMES: Readonly<Record<string, readonly string[]>> = {
   "discord-supervision": ["gateway-catchup", "silence-check"],

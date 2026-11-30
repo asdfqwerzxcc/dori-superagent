@@ -45,15 +45,29 @@ async function bounded<T>(work: Promise<T>, timeoutMs: number): Promise<Step<T>>
 /** The child runs one home per process; tests build several, so the line is once per home. */
 const watchingLogged = new Set<string>();
 
+/** A step that outlived its deadline is still running; the next tick skips it rather than start a second copy. */
+const inFlight = new Map<string, Promise<unknown>>();
+
 /** One tick: both duties start together, each against its own deadline, so a hung or throwing step never stops the other. */
 export async function superviseDiscord(
   ctx: PluginCtx,
   io: SupervisionIo = {},
   timeoutMs: number = STEP_TIMEOUT_MS,
 ): Promise<SupervisionCounts> {
+  const step = <T>(key: string, work: () => Promise<T>): Promise<Step<T>> => {
+    if (inFlight.has(key))
+      return Promise.resolve({ ok: false, timedOut: false, error: "previous step still running; skipped" });
+    const running = work();
+    inFlight.set(key, running);
+    void running.then(
+      () => inFlight.delete(key),
+      () => inFlight.delete(key),
+    );
+    return bounded(running, timeoutMs);
+  };
   const [caughtStep, silenceStep] = await Promise.all([
-    bounded(catchUp(ctx, io.catchUp), timeoutMs),
-    bounded(checkSilence(ctx, io.silence), timeoutMs),
+    step(`${ctx.home}\0catch-up`, () => catchUp(ctx, io.catchUp)),
+    step(`${ctx.home}\0silence`, () => checkSilence(ctx, io.silence)),
   ]);
   if (!caughtStep.ok) {
     ctx.log(
@@ -61,9 +75,10 @@ export async function superviseDiscord(
         ? `PLUGIN_WARN discord-supervision catch-up timeout after ${timeoutMs}ms`
         : `PLUGIN_WARN discord-supervision catch-up ${caughtStep.error ?? "failed"}`,
     );
-  } else if (!watchingLogged.has(ctx.home)) {
+  }
+  if (!watchingLogged.has(ctx.home)) {
     watchingLogged.add(ctx.home);
-    ctx.log(`GATEWAY_CATCHUP watching ${caughtStep.value.channels} channel(s)`);
+    ctx.log(`GATEWAY_CATCHUP watching ${caughtStep.ok ? caughtStep.value.channels : 0} channel(s)`);
   }
   if (!silenceStep.ok) {
     ctx.log(

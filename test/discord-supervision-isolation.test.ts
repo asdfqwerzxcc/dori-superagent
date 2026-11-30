@@ -62,6 +62,7 @@ describe("a hung or throwing Discord step never suppresses its sibling", () => {
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain("[SILENT 6min] ch=c1 msg=200");
     expect(logs).toContain("PLUGIN_WARN discord-supervision catch-up timeout after 25ms");
+    expect(logs).toContain("GATEWAY_CATCHUP watching 0 channel(s)");
     expect(counts.catchUp).toEqual({ channels: 0, fetched: 0, delivered: 0, skipped: 0 });
   });
 
@@ -107,5 +108,73 @@ describe("a hung or throwing Discord step never suppresses its sibling", () => {
     await superviseDiscord(ctxWith(home, logs), next, 100);
     expect(delivered).toEqual(["c1:101", "c1:102"]);
     expect(logs.filter((line) => line.includes("timeout"))).toEqual([]);
+  });
+
+  test("a step that settles after its deadline is not started twice", async () => {
+    const home = homeWithState();
+    const logs: string[] = [];
+    const delivered: string[] = [];
+    let release: (messages: DiscordMessage[]) => void = () => {};
+    const pending = new Promise<DiscordMessage[]>((resolve) => {
+      release = resolve;
+    });
+    const first: SupervisionIo = {
+      catchUp: { ...caughtIo([], delivered), fetchMessages: () => pending },
+      silence: silenceIo([], []),
+    };
+
+    await superviseDiscord(ctxWith(home, logs), first, 20);
+    const second: SupervisionIo = {
+      catchUp: {
+        ...caughtIo([], delivered),
+        fetchMessages: async () => {
+          throw new Error("a second catch-up started");
+        },
+      },
+      silence: silenceIo([], []),
+    };
+    await superviseDiscord(ctxWith(home, logs), second, 20);
+    expect(logs).toContain("PLUGIN_WARN discord-supervision catch-up previous step still running; skipped");
+
+    release([human("100", "2026-11-16T12:03:00.000Z")]);
+    await Bun.sleep(1);
+    expect(delivered).toEqual(["c1:100"]);
+
+    await superviseDiscord(ctxWith(home, logs), { catchUp: caughtIo([], delivered), silence: silenceIo([], []) }, 20);
+    expect(delivered).toEqual(["c1:100"]);
+  });
+
+  test("a silence step that settles after its deadline is not started twice", async () => {
+    const home = homeWithState();
+    const logs: string[] = [];
+    const caught: string[] = [];
+    let silenceDeliveries = 0;
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first: SupervisionIo = {
+      catchUp: caughtIo([], caught),
+      silence: {
+        ...silenceIo([human("200", "2026-11-16T12:00:00.000Z")], []),
+        deliver: async () => {
+          silenceDeliveries += 1;
+          await pending;
+        },
+      },
+    };
+    await superviseDiscord(ctxWith(home, logs), first, 20);
+
+    const second: SupervisionIo = {
+      catchUp: caughtIo([human("101", "2026-11-16T12:03:00.000Z")], caught),
+      silence: silenceIo([human("200", "2026-11-16T12:00:00.000Z")], []),
+    };
+    await superviseDiscord(ctxWith(home, logs), second, 20);
+    expect(logs).toContain("PLUGIN_WARN discord-supervision silence previous step still running; skipped");
+    expect(caught).toEqual(["c1:101"]);
+
+    release();
+    await Bun.sleep(1);
+    expect(silenceDeliveries).toBe(1);
   });
 });

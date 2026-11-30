@@ -14,6 +14,7 @@ import {
   enabledPluginNames,
   isPluginEnabled,
   pluginLines,
+  pluginListLines,
   readPluginTick,
   readPluginsConfig,
   setPluginEnabled,
@@ -233,5 +234,13 @@ describe("disabling the merged unit", () => {
 
     writePluginsConfig(home, setPluginEnabled(home, "gateway-catchup", false));
     expect(isPluginEnabled(home, "discord-supervision")).toBe(false);
+  });
+
+  test("plugin list names the old entry that keeps the merged unit off", () => {
+    const home = homeWithState();
+    writePluginsConfig(home, setPluginEnabled(home, "silence-check", false));
+    expect(pluginListLines(home, Date.now(), () => true)).toContain(
+      "PLUGIN discord-supervision disabled (legacy silence-check disabled)",
+    );
   });
 });

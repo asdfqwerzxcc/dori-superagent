@@ -288,7 +288,8 @@ units log to their pane). `dori restart` reads records now, not command lines, s
 pair must have those old processes stopped once by hand (or by the boot guard) before the merged supervisor takes the slot.
 
 The plugin merge removed the `gateway-catchup` and `silence-check` plugin names: `discord-supervision` is one child with
-one record, one `.tick` beat and one lock, and it runs the sweep then the ladder in one 60 s tick. Both duties keep
+one record, one `.tick` beat and one lock, and it starts the sweep and the ladder together, each under a 30 s deadline, in
+one 60 s tick. Both duties keep
 their own state (`state/gateway-last.json` with the gateway, `state/silence-check.json` alone) and their own log prefixes
 (`GATEWAY_CATCHUP`, `SILENCE_CHECK`). A `state/plugins.json` that still disables either old name keeps the merged unit
 off until `dori plugin enable discord-supervision` clears it; see [plugins.md](plugins.md). Run `dori restart` once after
