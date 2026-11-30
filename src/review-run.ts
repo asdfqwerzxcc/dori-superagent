@@ -1,6 +1,6 @@
 // A background review's record: what to review, which session and process carry it, where its output goes, and the
-// last progress row duty may report. There is no deadline in this model; `slowNotifiedAt` and `announcedAt` only make
-// the two notices happen once.
+// last progress row duty may report. The reviewer process itself runs under REVIEW_DEADLINE_MS in review-exec; this
+// model only makes the two notices happen once.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync } from "node:fs";
@@ -16,7 +16,7 @@ import { REVIEW_CEILING } from "./worker-limits.ts";
 export const REVIEW_MEM_MB = 500;
 /** The review ceiling in wall-clock: duty tells the lead once when it is reached, and never stops the run for age. */
 export const REVIEW_SLOW_MS = REVIEW_CEILING.wallMinutes * 60 * 1000;
-/** How often a running worker rewrites its progress row. */
+/** How often a running reviewer writes its progress row and a progress line. */
 export const REVIEW_PROGRESS_MS = 30_000;
 /** A start that never writes its running row within this window is a failed launch, not a slow review. */
 export const REVIEW_LAUNCH_MS = 60_000;
@@ -24,10 +24,10 @@ export const REVIEW_LAUNCH_MS = 60_000;
 export const REVIEW_CLOSE_ATTEMPTS = 3;
 
 export const JOB_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
-const STATES = new Set<RunState>(["starting", "running", "done", "failed"]);
+const STATES = new Set<RunState>(["starting", "running", "stopping", "done", "failed"]);
 
 /** `starting` until the session is up, `running` while the worker writes the receipt, then one terminal state. */
-export type RunState = "starting" | "running" | "done" | "failed";
+export type RunState = "starting" | "running" | "stopping" | "done" | "failed";
 
 /** One background review: its PR, state, log, carrying session/process, and the last progress row. */
 export type ReviewRunJob = {
@@ -48,6 +48,11 @@ export type ReviewRunJob = {
   readonly sha?: string;
   readonly verdict?: "CLEAR" | "BLOCK";
   readonly error?: string;
+  /** The kept partial-output file of a timeout, so a truncated row error still names it. */
+  readonly diagnostic?: string;
+  /** The reviewer process the worker started: a detached child the dead-worker drain can still stop. */
+  readonly reviewerPid?: number;
+  readonly reviewerStartTime?: number | null;
   readonly finishedAt?: number;
   readonly slowNotifiedAt?: number;
   readonly announcedAt?: number;
@@ -77,6 +82,9 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.lastLine) &&
     optionalString(job.sha) &&
     optionalString(job.error) &&
+    optionalString(job.diagnostic) &&
+    optionalNumber(job.reviewerPid) &&
+    optionalStartTime(job.reviewerStartTime) &&
     (job.verdict === undefined || job.verdict === "CLEAR" || job.verdict === "BLOCK") &&
     optionalNumber(job.workerPid) &&
     optionalStartTime(job.startTime) &&
@@ -127,7 +135,7 @@ export function runFiles(root: string): { path: string; job: ReviewRunJob }[] {
 export const activeJobs = (root: string): ReviewRunJob[] =>
   runFiles(root)
     .map(({ job }) => job)
-    .filter((job) => job.state === "starting" || job.state === "running");
+    .filter((job) => job.state === "starting" || job.state === "running" || job.state === "stopping");
 
 /**
  * How many reviewers this host may run at once: free memory divided by one reviewer's private footprint, and zero

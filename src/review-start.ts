@@ -3,10 +3,10 @@
 // the parent's post-start write cannot race the worker's first running write.
 
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { shq } from "./delivery.ts";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isPrId } from "./gate.ts";
 import type { Deps } from "./harness.ts";
+import { paneCommand, paneShellFor, type PaneShell } from "./pane-shell.ts";
 import { Refusal } from "./refusal.ts";
 import { readSessionRef, writeSessionRef } from "./review-meta.ts";
 import {
@@ -24,6 +24,39 @@ import { formatRef, openSession, parseRef } from "./runtime/types.ts";
 
 const CLI = join(import.meta.dir, "cli.ts");
 
+/** The review settings the worker reads; a token or other secret must not land in the pane's create argv. */
+const REVIEW_ENV = [
+  "DORI_REVIEW_TIMEOUT_MS",
+  "DORI_AGENT_CMD",
+  "DORI_PROMPTS_DIR",
+  "DORI_RUNTIME",
+  "DORI_TELEMETRY",
+  "DORI_HERDR_SESSION",
+  "DORI_WORKTREES_DIR",
+  "DO_NOT_TRACK",
+] as const;
+
+const REVIEW_PATHS = new Set(["DORI_PROMPTS_DIR", "DORI_WORKTREES_DIR"]);
+
+/** The caller's review settings for the worker pane, in the create argv only; this store's home wins. */
+function reviewEnv(root: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of REVIEW_ENV) {
+    const value = process.env[key];
+    if (value === undefined) continue;
+    const path = REVIEW_PATHS.has(key);
+    const command = key === "DORI_AGENT_CMD" && (value.includes("/") || value.includes("\\"));
+    env[key] = (path || command) && !isAbsolute(value) ? resolve(value) : value;
+  }
+  env["DORI_HOME"] = resolve(root);
+  return env;
+}
+
+/** The worker command a review pane runs: built for that pane's shell, never a POSIX line typed into PowerShell. */
+export function reviewWorkerCommand(exe: string, cli: string, pr: string, job: string, shell: PaneShell): string {
+  return paneCommand(exe, [cli, "review", pr, "--job", job], shell);
+}
+
 /** Opens the review's own session; the command starts the worker there, so it outlives the lead's CLI process. */
 async function openReviewSession(d: Deps, job: ReviewRunJob): Promise<string> {
   const rt = d.runtimes.default;
@@ -31,15 +64,16 @@ async function openReviewSession(d: Deps, job: ReviewRunJob): Promise<string> {
   // Stay in the lead's workspace so a review is a tab, never a new window: the lane rule on Windows depends on it.
   const lead = d.store.roles().lead;
   const group = self?.runtime === rt.kind ? self.group : lead?.runtime === rt.kind ? lead.group : undefined;
-  const command = `${shq(process.execPath)} ${shq(CLI)} review ${shq(job.pr)} --job ${shq(job.job)}`;
+  const command = reviewWorkerCommand(process.execPath, CLI, job.pr, job.job, paneShellFor(rt.kind));
   const ref = await openSession(
     rt,
     {
       name: `review-${job.job}`,
       role: "review",
       container: "tab",
+      // The worker's cwd is the store root; the forwarded path settings are absolute so it cannot change them.
       cwd: d.store.root,
-      env: { DORI_HOME: d.store.root },
+      env: reviewEnv(d.store.root),
       ...(group === undefined ? {} : { group }),
     },
     command,

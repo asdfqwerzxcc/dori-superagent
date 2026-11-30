@@ -3,20 +3,7 @@ import type { PlacedUnit } from "./panes.ts";
 import { oneLine, PaneCloseFailed, PaneUnknown } from "./panes.ts";
 import { printable } from "../unit-placement.ts";
 
-/** The shell a pane's run/send types into: PowerShell on Windows herdr panes, sh everywhere hc runs. */
-export type PaneShell = "powershell" | "sh";
-
-const quote = (text: string, shell: PaneShell): string =>
-  shell === "powershell" ? `'${text.replaceAll("'", "''")}'` : `'${text.replaceAll("'", "'\\''")}'`;
-
-/**
- * One command line for a pane's shell, every argument quoted so a path with spaces stays one word. PowerShell needs the
- * call operator before a quoted path; sh takes the same words directly.
- */
-export function paneCommand(bun: string, argv: readonly string[], shell: PaneShell): string {
-  const words = [bun, ...argv].map((a) => quote(a, shell)).join(" ");
-  return shell === "powershell" ? `& ${words}` : words;
-}
+export { paneCommand } from "../pane-shell.ts";
 
 export type RunUnitOptions = {
   readonly name: string;

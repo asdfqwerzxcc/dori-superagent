@@ -9,7 +9,7 @@ import { printable } from "../unit-placement.ts";
 import { oneLine, type PendingPanes } from "./panes.ts";
 import { HcPanes } from "./panes-hc.ts";
 import { HerdrPanes } from "./panes-herdr.ts";
-import type { PaneShell } from "./units.ts";
+import { paneShellFor, type PaneShell } from "../pane-shell.ts";
 
 /** The pane layer the supervisor uses, and the shell its command lines are quoted for. */
 export type UnitPanes = { readonly units: PaneUnits; readonly shell: PaneShell };
@@ -144,6 +144,6 @@ export async function openUnitPanes(o: OpenUnitPanesOptions): Promise<UnitPanes 
   o.log(`SUPERVISED panes ready runtime=${kind}`);
   return {
     units: new PaneUnits({ adapter, log: o.log, sleep: o.sleep, pending: panePendingStore(o.home, o.log) }),
-    shell: o.shell ?? (kind === "hc" || process.platform !== "win32" ? "sh" : "powershell"),
+    shell: o.shell ?? paneShellFor(kind),
   };
 }

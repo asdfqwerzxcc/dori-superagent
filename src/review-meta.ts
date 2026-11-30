@@ -97,7 +97,9 @@ export async function announceRun(d: Deps, job: ReviewRunJob): Promise<boolean> 
         `(job ${current.job}, ${elapsed}); record the lane receipt with dori review <lane-key> --attest --verdict ` +
         `CLEAR|BLOCK --reviewer <reviewer> --evidence <report>, then dori merge <lane-key>`
       : `[REVIEW ${current.pr}] failed after ${elapsed} (job ${current.job}): ${current.error ?? "no reason given"}; ` +
-        `log ${current.log}`;
+        (current.diagnostic === undefined
+          ? `log ${current.log}`
+          : `transcript ${current.diagnostic}; log ${current.log}`);
   try {
     const sent = await tellLead(d, text, "review");
     if (sent === undefined) {

@@ -1,12 +1,13 @@
 // The worker half of a background review: the command a review session runs. It writes the same receipt the
-// foreground `dori review <PR>` writes, keeps a progress row while the reviewer runs, and has no deadline of its own.
+// foreground `dori review <PR>` writes, keeps a progress row while the reviewer runs, and records a bounded timeout
+// as a failed job instead of waiting forever.
 
 import { appendFileSync, chmodSync } from "node:fs";
 import type { Deps } from "./harness.ts";
 import { loadReviewSettings } from "./hooks.ts";
 import { HOSTNAME, processStartTime } from "./process-identity.ts";
 import { Refusal } from "./refusal.ts";
-import { review, type ReviewOutput } from "./review-pr.ts";
+import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
   firstLine,
@@ -24,18 +25,19 @@ import {
 /** At most one progress write per second of a reviewer that streams output, plus the periodic heartbeat. */
 const PROGRESS_WRITE_MS = 1000;
 
-export type RunReviewOptions = { readonly progressMs?: number | undefined };
+export type RunReviewOptions = { readonly progressMs?: number | undefined; readonly timeoutMs?: number | undefined };
 
 /**
  * Reviews the PR, writes the receipt through the same `review()` the foreground command uses, keeps a progress row
- * while it runs, and records the verdict or failure. It ends when the reviewer ends, never at a deadline.
+ * while it runs, and records the verdict or a bounded failure. The reviewer process is killed at the deadline, so a
+ * stalled model call ends as `failed` with its reason instead of a job that never finishes.
  */
 export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions = {}): Promise<ReviewRunJob> {
   if (!JOB_RE.test(id)) throw new Refusal(`invalid review job id ${id}`);
   const path = runPath(d.store.root, id);
   const initial = readRunJob(path);
   if (initial === undefined) throw new Refusal(`no review job ${id} under ${runsDir(d.store.root)}`);
-  if (initial.state === "done" || initial.state === "failed") return initial;
+  if (initial.state === "done" || initial.state === "failed" || initial.state === "stopping") return initial;
 
   const session = readSessionRef(d.store.root, id);
   let current: ReviewRunJob = {
@@ -66,9 +68,14 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
   });
   const persist = (patch: Partial<ReviewRunJob>): void => {
     // Duty may have written `slowNotifiedAt` or `announcedAt` while this worker runs; merge, never overwrite.
-    const latest = readRunJob(path) ?? current;
-    current = { ...latest, ...patch };
-    writeRunJob(d.store.root, current);
+    // A row that cannot be written must not stop the reviewer or cancel its deadline; the log keeps the progress.
+    try {
+      const latest = readRunJob(path) ?? current;
+      current = { ...latest, ...patch };
+      writeRunJob(d.store.root, current);
+    } catch {
+      // The log and the receipt still carry what happened.
+    }
   };
   const onOutput = (out: ReviewOutput): void => {
     bytes += Buffer.byteLength(out.chunk, "utf8");
@@ -91,10 +98,27 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     opts.progressMs ?? REVIEW_PROGRESS_MS,
   );
   timer.unref?.();
+  const onProgress = (line: string): void => {
+    lastLine = line;
+    try {
+      appendFileSync(logPath, `${line}\n`);
+    } catch {
+      // The progress row still carries the line when the log is unwritable.
+    }
+    persist({ lastLine: line, heartbeatAt: d.now() });
+  };
   try {
     const result = await review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
       onOutput,
       onHead: (sha) => persist({ sha }),
+      onSpawn: (pid) => {
+        if (pid === undefined) return;
+        persist({ reviewerPid: pid });
+        persist({ reviewerStartTime: processStartTime(pid) });
+      },
+      onProgress,
+      ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+      ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
     });
     persist({
       state: "done",
@@ -107,14 +131,18 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     await announceRun(d, current);
     return current;
   } catch (e) {
+    const timeout = e instanceof ReviewTimeoutError ? e : undefined;
+    const diagnostic = timeout?.diagnostic;
+    const stopping = timeout?.outcome.reported === true && !timeout.outcome.killed && !timeout.outcome.exited;
     persist({
-      state: "failed",
+      state: stopping ? "stopping" : "failed",
       error: firstLine(e),
+      ...(diagnostic === undefined ? {} : { diagnostic }),
       ...progressFields(),
       heartbeatAt: d.now(),
-      finishedAt: d.now(),
+      ...(stopping ? {} : { finishedAt: d.now() }),
     });
-    await announceRun(d, current);
+    if (!stopping) await announceRun(d, current);
     return current;
   } finally {
     clearInterval(timer);

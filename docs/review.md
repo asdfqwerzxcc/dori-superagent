@@ -4,8 +4,9 @@ Dori reviews lane work locally first. `dori review --lane <key>` records the lan
 `QUEUED`. The review itself runs in its own session: `dori review <owner/repo#N> --background` opens that session,
 returns at once, and the worker records a PR receipt; its verdict is recorded as the lane receipt with `dori review
 <key> --attest ...`. The foreground `dori review <owner/repo#N>` still runs one reviewer in the caller's process for a
-manual check. Both paths stop at the review ceiling (2 hours or 250000 tokens, whichever comes first; the constants live
-in `src/worker-limits.ts`): at the ceiling the reviewer stops at a safe point, lists what stayed unverified, and prints
+manual check. Both paths run the reviewer under a 10-minute watchdog (`DORI_REVIEW_TIMEOUT_MS` overrides it) and the
+reviewer itself keeps the review ceiling (2 hours or 250000 tokens, whichever comes first; the constants live in
+`src/worker-limits.ts`): at the ceiling the reviewer stops at a safe point, lists what stayed unverified, and prints
 `VERDICT: BLOCK` when that could hide a HIGH or MEDIUM finding. The lane receipt schema is additive: `patchId`,
 `contentId` and `reviewedTip` are optional, and older receipts need no migration (a receipt written before `contentId`
 still covers its exact tip). `--attest` itself requires a saved lane diff whose patch ids match the current `base..tip`
@@ -58,6 +59,7 @@ lead replaces it with `--restart`; nothing expires it for its age.
 
 The review runs in its own session, never as a `task`/subagent child of the lead pane. `dori review <owner/repo#N>
 --background` opens a tab in the lead's workspace, starts the worker there, prints `REVIEW_STARTED ...` and returns.
+The worker's cwd is the store root, and the caller's review path settings are forwarded as absolute paths.
 The worker fetches the PR head; a lane PR (head branch `lane/<key>` with a saved diff at that head) is rendered from
 `prompts/review-lane.md` with the saved lane diff and the lane's brief, and every other PR from `prompts/review.md` with
 the `gh pr diff`. A lane PR never calls `gh pr diff`, so a gh diff outage cannot block it, and its prompt's base is the
@@ -87,13 +89,23 @@ rows/logs are pruned (20 kept, 7 days; running rows are preserved). The full rev
 `receipts/<pr>@<sha>.review.txt` with a 64KB cap, and the receipt summary keeps the first and last 2000 characters, so
 a HIGH at the top of a long transcript is not lost.
 
-There is no review deadline in the harness: duty never kills, shortens or fails a review for its age, and a hook or a
-reviewer that ignores the ceiling is left running. The reviewer itself stops at the review ceiling (2 hours or 250000
-tokens, whichever comes first; the token count is the reviewer's own session count, not a harness counter) and a partial
-review is never CLEAR. A review that passes two hours is reported to the
-lead once with its last output line and the log path. A dead worker is checked against the sha recorded before the
-reviewer ran: if the receipt exists the job is done, and only a dead worker without that receipt fails (once, with the
-log path). A pid whose start time cannot be read is unknown, not dead; a record from another host is skipped. Free
+The reviewer process is bounded: `dori review` (foreground and background alike) kills it at a 10-minute deadline
+(`DORI_REVIEW_TIMEOUT_MS` raises or lowers it) and writes one progress line every 30 seconds, so a stalled model call
+ends with its reason instead of a silent run. A timed-out background job is `failed` with that reason, and the progress
+line stays in its row and log; the foreground command exits non-zero with the same reason. A timeout is never a verdict:
+the captured output is kept in `receipts/<pr>@<sha>-<uuid>.timeout.txt` (the same 64 KB head-and-tail cap as the full
+review text, so an early error is not lost), the in-flight attempt already cleared the head's receipt, and no new receipt
+is written, so the gate cannot read silence as CLEAR. The reason names the attempt (primary or fallback), the deadline
+and the remaining budget, and whether the reviewer was actually stopped; a deadline already exhausted before the fallback
+starts is reported as such, not as a kill. The deadline is a watchdog for one
+reviewer process, not the reviewer's own budget: duty still never kills, shortens or fails a review for its age, and the
+reviewer itself stops at the review ceiling (2 hours or 250000 tokens, whichever comes first; the token count is the
+reviewer's own session count, not a harness counter). A partial review is never CLEAR, and a hook that needs longer than
+the default raises `DORI_REVIEW_TIMEOUT_MS`. A review that outlives two hours (only possible with a raised deadline) is
+reported to the lead once with its last output line and the log path. A dead worker is checked against the sha recorded
+before the reviewer ran: if the receipt exists the job is done, and only a dead worker without that receipt fails (once,
+with the log path). A recorded reviewer pid that still matches its start time is killed first. A pid whose start time
+cannot be read is unknown, not dead; a record from another host is skipped. Free
 memory, not a clock, decides admission: one reviewer needs about 500 MB, and a start is refused while `memFreePct < 10`
 or `memFreeMb < 700`, or while the number of live reviews already equals `memFreeMb / 500`.
 
@@ -142,11 +154,11 @@ against a deadline. A request that cannot be read as a valid job is dropped so i
 the attestation command. Once the receipt exists, `dori merge <key>` lands the lane. `dori status` shows
 `review=queued` while the request waits.
 
-The default path never kills a process for its age. `--legacy-kill` (or `DORI_REVIEW_LEGACY_KILL=1`) is the explicit
-cleanup path for a reviewer tree an older dori recorded: `--restart --legacy-kill` proves the recorded pid by host and
-OS start time, kills that tree, and refuses to replace the request when the kill fails. Without the flag, `--restart`
-only replaces the record. `dori done --drop` honors `DORI_REVIEW_LEGACY_KILL=1` when it removes a lane's queued
-requests.
+The duty path never kills a process for its age: the reviewer watchdog above is the only age-based kill.
+`--legacy-kill` (or `DORI_REVIEW_LEGACY_KILL=1`) is the explicit cleanup path for a reviewer tree an older dori
+recorded: `--restart --legacy-kill` proves the recorded pid by host and OS start time, kills that tree, and refuses to
+replace the request when the kill fails. Without the flag, `--restart` only replaces the record. `dori done --drop`
+honors `DORI_REVIEW_LEGACY_KILL=1` when it removes a lane's queued requests.
 
 The PR review path (`dori review <owner/repo#N>`, `--background` for the non-blocking form, and its `--attest` form) is
 the reviewer-session path; it is also how a lane review runs now.
