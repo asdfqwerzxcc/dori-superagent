@@ -1,16 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { main } from "../src/cli.ts";
+import { dutyTick } from "../src/duty.ts";
 import { mergeGate } from "../src/gate.ts";
+import { HOSTNAME, pidAlive, processStartTime } from "../src/process-identity.ts";
 import { review } from "../src/review-pr.ts";
 import { readRunJob } from "../src/review-run.ts";
 import { startBackgroundReview } from "../src/review-start.ts";
 import { runReviewJob } from "../src/review-worker.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
+import { captureIo } from "./inbox-setup.ts";
 
 const head = "a".repeat(40);
 const stalled = (): Promise<{ code: number; stdout: string }> => new Promise(() => {});
+
+/** Bounded pid waits kept outside the test body; the no-fixed-sleep rule allows helpers. */
+async function waitForExit(pid: number | undefined): Promise<void> {
+  for (let i = 0; i < 40 && pid !== undefined && pidAlive(pid); i++) await Bun.sleep(50);
+}
+
+async function startTimeOf(pid: number): Promise<number | null> {
+  for (let i = 0; i < 20; i++) {
+    const started = processStartTime(pid);
+    if (started !== null) return started;
+    await Bun.sleep(10);
+  }
+  return processStartTime(pid);
+}
 
 function gh(w: World): void {
   w.gh = (argv) => {
@@ -71,5 +90,79 @@ describe("timeout outcomes", () => {
     const notice = lead.received.find((message) => message.startsWith("[REVIEW o/r#92] failed"));
     expect(notice).toContain(diagnostic!);
     expect(readFileSync(diagnostic!, "utf8")).toContain("partial output");
+  });
+
+  test("a stalled reviewer that printed output keeps the progress line in the row", async () => {
+    const { w, d } = setup();
+    gh(w);
+    w.reviewer = (_argv, options) => {
+      options?.onStdout?.("analyzing the diff\n");
+      return stalled();
+    };
+    const started = await startBackgroundReview(d, "o/r#93");
+    const done = await runReviewJob(d, started.job.job, { timeoutMs: 80, progressMs: 10 });
+    expect(done.state).toBe("failed");
+    expect(done.lastLine).toContain("still running after");
+    expect(readFileSync(done.log, "utf8")).toContain("analyzing the diff");
+  });
+
+  test("a dead worker's drain kills the recorded reviewer", async () => {
+    const { w, d } = setup();
+    gh(w);
+    const started = await startBackgroundReview(d, "o/r#94");
+    const reviewer = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+      stdio: "ignore",
+      windowsHide: true,
+      detached: true,
+    });
+    const reviewerPid = reviewer.pid;
+    if (reviewerPid === undefined) throw new Error("reviewer has no pid");
+    const reviewerStartTime = await startTimeOf(reviewerPid);
+    try {
+      const dead = spawn(process.execPath, ["-e", ""], { stdio: "ignore", windowsHide: true });
+      const deadPid = dead.pid;
+      if (deadPid === undefined) throw new Error("dead worker has no pid");
+      await new Promise<void>((resolve) => dead.once("exit", () => resolve()));
+      const rowPath = join(d.store.root, "state", "reviews", "jobs", `${started.job.job}.json`);
+      writeFileSync(
+        rowPath,
+        JSON.stringify({
+          ...started.job,
+          state: "running",
+          workerPid: deadPid,
+          host: HOSTNAME,
+          startTime: null,
+          reviewerPid,
+          reviewerStartTime,
+        }),
+      );
+      const events = await dutyTick(d);
+      expect(events.some((event) => event.action === "review-failed")).toBe(true);
+      await waitForExit(reviewerPid);
+      expect(pidAlive(reviewerPid)).toBe(false);
+    } finally {
+      reviewer.kill();
+    }
+  });
+
+  test("dori review --job names the timeout transcript", async () => {
+    const { w, d } = setup();
+    gh(w);
+    w.reviewer = (_argv, options) => {
+      options?.onStdout?.("partial\n");
+      return stalled();
+    };
+    const started = await startBackgroundReview(d, "o/r#95");
+    const previous = process.env["DORI_REVIEW_TIMEOUT_MS"];
+    process.env["DORI_REVIEW_TIMEOUT_MS"] = "60";
+    try {
+      const run = await captureIo(() => main(["review", "o/r#95", "--job", started.job.job], d));
+      expect(run.code).toBe(1);
+      expect(run.out).toContain("transcript=");
+      expect(run.out).toMatch(/\.timeout\.txt/);
+    } finally {
+      if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
+      else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
+    }
   });
 });

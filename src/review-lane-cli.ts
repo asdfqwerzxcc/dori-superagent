@@ -48,7 +48,8 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
     const job = await runReviewJob(d, jobId);
     console.log(
       `REVIEW ${job.pr} ${job.state}${job.verdict === undefined ? "" : ` verdict=${job.verdict}`}` +
-        `${job.error === undefined ? "" : ` error=${job.error}`}`,
+        `${job.error === undefined ? "" : ` error=${job.error}`}` +
+        `${job.diagnostic === undefined ? "" : ` transcript=${job.diagnostic}`}`,
     );
     return job.state === "done" && job.verdict === "CLEAR" ? 0 : 1;
   }

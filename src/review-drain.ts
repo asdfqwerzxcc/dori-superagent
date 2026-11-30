@@ -1,11 +1,13 @@
 // The duty half of background reviews: report the last progress row, notice a worker that died without a receipt,
-// close a finished review's session, and tell the lead once when a review passes two hours. It never kills a review.
+// close a finished review's session, and tell the lead once when a review passes two hours. It never kills a live
+// review; a dead worker's detached reviewer is the one process it stops.
 
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
-import { HOSTNAME } from "./process-identity.ts";
+import { HOSTNAME, processStartTime } from "./process-identity.ts";
+import { killReviewTree } from "./review-kill.ts";
 import { announceRun, claimMarker, pruneRuns, readSessionRef, releaseMarker } from "./review-meta.ts";
 import {
   activeJobs,
@@ -81,6 +83,17 @@ async function closeJobSession(d: Deps, job: ReviewRunJob): Promise<void> {
   }
 }
 
+/** A dead worker's reviewer is detached: kill its verified tree so a stalled model call cannot outlive the job. */
+function stopDeadReviewer(job: ReviewRunJob): void {
+  if (job.reviewerPid === undefined) return;
+  if (job.host !== undefined && job.host !== HOSTNAME) return;
+  if (job.reviewerStartTime === undefined || job.reviewerStartTime === null) return;
+  if (processStartTime(job.reviewerPid) !== job.reviewerStartTime) return;
+  const outcome = killReviewTree(job.reviewerPid);
+  if (!outcome.ok)
+    process.stderr.write(`dori: could not stop the dead review's reviewer (pid ${job.reviewerPid}): ${outcome.why}\n`);
+}
+
 /**
  * Reports the last progress row, notices a worker that died without a receipt, closes a finished review's session,
  * and tells the lead once when a review has run past `longMs`. A live review is never killed or shortened; a launching
@@ -146,6 +159,7 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
     if (state === "dead") {
       const latest = readRunJob(runPath(d.store.root, job.job)) ?? job;
       if (latest.state !== "running") continue;
+      stopDeadReviewer(latest);
       const receipt = latest.sha === undefined ? undefined : d.store.receipt(latest.pr, latest.sha);
       if (receipt !== undefined) {
         const done: ReviewRunJob = {

@@ -24,11 +24,24 @@ import { formatRef, openSession, parseRef } from "./runtime/types.ts";
 
 const CLI = join(import.meta.dir, "cli.ts");
 
-/** The caller's DORI_* settings for the worker pane; this store's home wins. A pane inherits no DORI vars. */
+/** The DORI_* settings the review worker reads; a token or other secret must not land in the pane's create argv. */
+const REVIEW_ENV = [
+  "DORI_REVIEW_TIMEOUT_MS",
+  "DORI_AGENT_CMD",
+  "DORI_PROMPTS_DIR",
+  "DORI_RUNTIME",
+  "DORI_TELEMETRY",
+  "DORI_HERDR_SESSION",
+  "DORI_WORKTREES_DIR",
+] as const;
+
+/** The caller's review settings for the worker pane; this store's home wins. A pane inherits no DORI vars. */
 function reviewEnv(root: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (key.startsWith("DORI_") && value !== undefined) env[key] = value;
+  for (const key of REVIEW_ENV) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
   env["DORI_HOME"] = root;
   return env;
 }

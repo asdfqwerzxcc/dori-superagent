@@ -81,6 +81,8 @@ export type ReviewOptions = {
   readonly timeoutMs?: number;
   /** Overrides the 30-second cadence of progress lines. */
   readonly progressMs?: number;
+  /** The reviewer process as it spawns, so the background worker can record it for a dead-worker cleanup. */
+  readonly onSpawn?: (pid: number | undefined) => void;
 };
 
 /** Runs a fresh, non-interactive reviewer session pinned to the PR head and records its verdict as a receipt. */
@@ -138,6 +140,7 @@ export async function review(
       group: true,
       ...(callbacks ?? {}),
       ...(stdin === undefined ? {} : { stdin }),
+      ...(opts.onSpawn === undefined ? {} : { onSpawn: (p) => opts.onSpawn?.(p.pid) }),
     });
     let cmd: string;
     let argv: readonly string[];

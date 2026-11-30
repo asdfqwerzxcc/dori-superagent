@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { pidAlive } from "../src/process-identity.ts";
-import { execReview, timeoutReason } from "../src/review-exec.ts";
+import { execReview, MAX_REVIEW_TIMEOUT_MS, reviewTimeoutFromEnv, timeoutReason } from "../src/review-exec.ts";
 import { type Exec, spawnExec } from "../src/runtime/exec.ts";
 
 const never = (): Promise<never> => new Promise(() => {});
@@ -212,5 +212,12 @@ describe("execReview stops what it started", () => {
     ).rejects.toThrow("pump failed");
     expect(treeStopped).toBe(true);
     expect(direct).toBe(true);
+  });
+
+  test("an oversized timeout env is clamped to the timer maximum", () => {
+    expect(reviewTimeoutFromEnv({ DORI_REVIEW_TIMEOUT_MS: String(MAX_REVIEW_TIMEOUT_MS + 1) })).toBe(
+      MAX_REVIEW_TIMEOUT_MS,
+    );
+    expect(reviewTimeoutFromEnv({ DORI_REVIEW_TIMEOUT_MS: "60000" })).toBe(60_000);
   });
 });

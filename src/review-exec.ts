@@ -10,10 +10,14 @@ const KILL_GRACE_MS = 250;
 /** The default deadline for the built-in reviewer: long enough for one large diff, short enough to fail a stalled call. */
 export const REVIEW_DEADLINE_MS = 600_000;
 
-/** `DORI_REVIEW_TIMEOUT_MS` when set to a positive number, else the 10-minute default. */
+/** setTimeout's ceiling: a larger delay is clamped to about 1 ms by the platform. */
+export const MAX_REVIEW_TIMEOUT_MS = 2_147_483_647;
+
+/** `DORI_REVIEW_TIMEOUT_MS` when positive, else the 10-minute default; clamped to the timer ceiling. */
 export function reviewTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): number {
   const ms = Number(env["DORI_REVIEW_TIMEOUT_MS"]);
-  return Number.isFinite(ms) && ms >= 1 ? ms : REVIEW_DEADLINE_MS;
+  if (!Number.isFinite(ms) || ms < 1) return REVIEW_DEADLINE_MS;
+  return Math.min(ms, MAX_REVIEW_TIMEOUT_MS);
 }
 
 /** A timeout names what was stopped: `spawned` separates an exhausted deadline from a killed run. */
@@ -120,6 +124,26 @@ export async function execReview(
   let reported = false;
   let killed = false;
   let fire: () => void = () => {};
+  // The reviewer is detached, so a signal aimed at this process would leave it running: stop its tree, then re-raise.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  let interrupted = false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    interrupted = true;
+    if (reported) killed = stop(proc, killTree) || killed;
+    for (const name of signals) process.removeListener(name, onSignal);
+    try {
+      process.kill(process.pid, signal);
+    } catch {
+      process.exit(1);
+    }
+  };
+  for (const signal of signals) {
+    try {
+      process.on(signal, onSignal);
+    } catch {
+      // The platform does not deliver this signal.
+    }
+  }
   const deadlineHit = new Promise<"timeout">((resolve) => {
     fire = () => resolve("timeout");
   });
@@ -152,7 +176,7 @@ export async function execReview(
       onSpawn: (p) => {
         proc = p;
         reported = true;
-        if (timedOut) killed = stop(p, killTree) || killed;
+        if (timedOut || interrupted) killed = stop(p, killTree) || killed;
         options?.onSpawn?.(p);
       },
       onStdout: (chunk) => {
@@ -206,6 +230,7 @@ export async function execReview(
     if (reported) killed = stop(proc, killTree) || killed;
     throw e;
   } finally {
+    for (const signal of signals) process.removeListener(signal, onSignal);
     clearTimeout(deadline);
     clearInterval(beat);
   }

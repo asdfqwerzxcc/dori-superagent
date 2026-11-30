@@ -41,9 +41,11 @@ describe("review worker command", () => {
     expect(line!.startsWith(shell === "powershell" ? "& '" : "'")).toBe(true);
   });
 
-  test("a background review forwards DORI_REVIEW_TIMEOUT_MS to the worker pane", async () => {
+  test("a background review forwards review DORI_* and excludes a token", async () => {
     const previous = process.env["DORI_REVIEW_TIMEOUT_MS"];
+    const previousToken = process.env["DORI_DISCORD_TOKEN"];
     process.env["DORI_REVIEW_TIMEOUT_MS"] = "1234";
+    process.env["DORI_DISCORD_TOKEN"] = "secret-token";
     try {
       const { w, d } = setup();
       await startBackgroundReview(d, "o/r#7");
@@ -52,9 +54,12 @@ describe("review worker command", () => {
       );
       expect(create?.argv).toContain("DORI_REVIEW_TIMEOUT_MS=1234");
       expect(create?.argv).toContain(`DORI_HOME=${d.store.root}`);
+      expect(create?.argv).not.toContain("DORI_DISCORD_TOKEN=secret-token");
     } finally {
       if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
       else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
+      if (previousToken === undefined) delete process.env["DORI_DISCORD_TOKEN"];
+      else process.env["DORI_DISCORD_TOKEN"] = previousToken;
     }
   });
 });

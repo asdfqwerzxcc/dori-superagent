@@ -99,6 +99,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
   );
   timer.unref?.();
   const onProgress = (line: string): void => {
+    lastLine = line;
     try {
       appendFileSync(logPath, `${line}\n`);
     } catch {
@@ -110,6 +111,9 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     const result = await review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
       onOutput,
       onHead: (sha) => persist({ sha }),
+      onSpawn: (pid) => {
+        if (pid !== undefined) persist({ reviewerPid: pid, reviewerStartTime: processStartTime(pid) });
+      },
       onProgress,
       ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
       ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),

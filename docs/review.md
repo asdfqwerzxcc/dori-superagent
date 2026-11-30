@@ -103,7 +103,8 @@ reviewer's own session count, not a harness counter). A partial review is never 
 the default raises `DORI_REVIEW_TIMEOUT_MS`. A review that outlives two hours (only possible with a raised deadline) is
 reported to the lead once with its last output line and the log path. A dead worker is checked against the sha recorded
 before the reviewer ran: if the receipt exists the job is done, and only a dead worker without that receipt fails (once,
-with the log path). A pid whose start time cannot be read is unknown, not dead; a record from another host is skipped. Free
+with the log path). A recorded reviewer pid that still matches its start time is killed first. A pid whose start time
+cannot be read is unknown, not dead; a record from another host is skipped. Free
 memory, not a clock, decides admission: one reviewer needs about 500 MB, and a start is refused while `memFreePct < 10`
 or `memFreeMb < 700`, or while the number of live reviews already equals `memFreeMb / 500`.
 
