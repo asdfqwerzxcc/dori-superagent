@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ConfigError } from "../hooks.ts";
 import { PLUGINS } from "../plugins/registry.ts";
+import { cleanupLegacyPlugins } from "../plugins/legacy.ts";
 import { pluginRunEntry } from "../plugins/plugin.ts";
 import { isPluginEnabled, removePluginRecord, writePluginRecord } from "../plugins/state.ts";
 import { claimSupervisor, killTree } from "../supervisor-run.ts";
@@ -16,7 +17,6 @@ import { runPluginUnit } from "./plugins.ts";
 import { spawnPluginChild } from "./plugin-spawn.ts";
 import { paneCommand, runUnitInPane } from "./units.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS, loopArgs, readLoopCaps, type LoopCaps } from "../loop-caps.ts";
-
 const RESTART_MS = 5_000;
 const BEAT_MS = 30_000;
 
@@ -58,7 +58,7 @@ export async function runSupervisor(): Promise<never> {
     log(`SUPERVISOR_EXIT ${refusal}`);
     process.exit(0);
   }
-
+  for (const line of (await cleanupLegacyPlugins(home)).lines) log(line);
   const units = new Map<string, UnitRecord>();
   const pluginStarted = new Map<string, number>();
   const startedOf = (pid: number): number => processStartTimeMs(pid) ?? Date.now();

@@ -16,33 +16,66 @@ const oneLine = (e: unknown): string =>
 const NO_CAUGHT: CatchUpCounts = { channels: 0, fetched: 0, delivered: 0, skipped: 0 };
 const NO_SILENCE: SilenceCounts = { channels: 0, alerts: 0, cleared: 0, errors: 0 };
 
+/** A step that outlives one heartbeat is hung: the tick reports it and runs the next one instead of waiting forever. */
+export const STEP_TIMEOUT_MS = 30_000;
+
 export type SupervisionCounts = { readonly catchUp: CatchUpCounts; readonly silence: SilenceCounts };
 export type SupervisionIo = { readonly catchUp?: CatchUpIo; readonly silence?: SilenceIo };
+
+type Step<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly timedOut: boolean; readonly error?: string };
+
+/** Races one step against the deadline; a late rejection has a handler, so a timeout never becomes an unhandled throw. */
+async function bounded<T>(work: Promise<T>, timeoutMs: number): Promise<Step<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<Step<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, timedOut: true }), timeoutMs);
+    timer.unref?.();
+  });
+  const settled = work.then(
+    (value): Step<T> => ({ ok: true, value }),
+    (e: unknown): Step<T> => ({ ok: false, timedOut: false, error: oneLine(e) }),
+  );
+  const outcome = await Promise.race([settled, deadline]);
+  if (timer !== undefined) clearTimeout(timer);
+  return outcome;
+}
 
 /** The child runs one home per process; tests build several, so the line is once per home. */
 const watchingLogged = new Set<string>();
 
-/** One tick: the catch-up sweep, then the silence ladder. A throw in either step is one line, never the other step. */
-export async function superviseDiscord(ctx: PluginCtx, io: SupervisionIo = {}): Promise<SupervisionCounts> {
-  let caught = NO_CAUGHT;
-  let swept = false;
-  try {
-    caught = await catchUp(ctx, io.catchUp);
-    swept = true;
-  } catch (e) {
-    ctx.log(`PLUGIN_WARN discord-supervision catch-up ${oneLine(e)}`);
-  }
-  if (swept && !watchingLogged.has(ctx.home)) {
+/** One tick: both duties start together, each against its own deadline, so a hung or throwing step never stops the other. */
+export async function superviseDiscord(
+  ctx: PluginCtx,
+  io: SupervisionIo = {},
+  timeoutMs: number = STEP_TIMEOUT_MS,
+): Promise<SupervisionCounts> {
+  const [caughtStep, silenceStep] = await Promise.all([
+    bounded(catchUp(ctx, io.catchUp), timeoutMs),
+    bounded(checkSilence(ctx, io.silence), timeoutMs),
+  ]);
+  if (!caughtStep.ok) {
+    ctx.log(
+      caughtStep.timedOut
+        ? `PLUGIN_WARN discord-supervision catch-up timeout after ${timeoutMs}ms`
+        : `PLUGIN_WARN discord-supervision catch-up ${caughtStep.error ?? "failed"}`,
+    );
+  } else if (!watchingLogged.has(ctx.home)) {
     watchingLogged.add(ctx.home);
-    ctx.log(`GATEWAY_CATCHUP watching ${caught.channels} channel(s)`);
+    ctx.log(`GATEWAY_CATCHUP watching ${caughtStep.value.channels} channel(s)`);
   }
-  let silence = NO_SILENCE;
-  try {
-    silence = await checkSilence(ctx, io.silence);
-  } catch (e) {
-    ctx.log(`PLUGIN_WARN discord-supervision silence ${oneLine(e)}`);
+  if (!silenceStep.ok) {
+    ctx.log(
+      silenceStep.timedOut
+        ? `PLUGIN_WARN discord-supervision silence timeout after ${timeoutMs}ms`
+        : `PLUGIN_WARN discord-supervision silence ${silenceStep.error ?? "failed"}`,
+    );
   }
-  return { catchUp: caught, silence };
+  return {
+    catchUp: caughtStep.ok ? caughtStep.value : NO_CAUGHT,
+    silence: silenceStep.ok ? silenceStep.value : NO_SILENCE,
+  };
 }
 
 export const discordSupervisionPlugin: Plugin = {

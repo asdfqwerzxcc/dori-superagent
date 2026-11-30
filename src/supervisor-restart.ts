@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { cleanupLegacyPlugins } from "./plugins/legacy.ts";
 import { enabledPluginNames, isPluginEnabled, pluginHealth } from "./plugins/state.ts";
 import { ensureUpPlugin } from "./plugins/ensure-up.ts";
 import { pidAlive } from "./process-liveness.ts";
@@ -40,6 +41,8 @@ export type RestartResult = {
   readonly off: boolean;
   readonly retried: boolean;
   readonly missing: readonly string[];
+  /** `LEGACY_PLUGIN` lines from stopping the pre-merge Discord plugin processes. */
+  readonly legacy?: readonly string[];
 };
 
 /**
@@ -55,6 +58,7 @@ export function restartLines(r: RestartResult, units: "panes" | "headless"): str
     ...formatSupervised(r.health),
     formatUnitPlacement(r.health, r.expected),
     formatEnsureUp(r.ensureUp, r.off),
+    ...(r.legacy ?? []),
     ...(deduped === undefined ? [] : [deduped]),
     ...r.missing.map((part) => `RESTART MISSING ${printable(part)}`),
     verdict,
@@ -98,7 +102,8 @@ export async function restartSupervisors(
     ...opts.io,
   };
   const started = io.now();
-  const killed = await io.kill(); // A replacement must not start while an old tree lives, or it exits as a duplicate.
+  const legacy = await cleanupLegacyPlugins(home);
+  const killed = [...legacy.killed, ...(await io.kill())]; // A replacement must not start while an old tree lives, or it exits as a duplicate.
   for (let i = 0; i < 40 && killed.some(pidAlive); i++) await io.sleep(250);
   // A child that was not in any record (a pane-mode loop, an idler on a held lock) is only visible now.
   const before = await io.dedupe(home);
@@ -193,5 +198,6 @@ export async function restartSupervisors(
     off: !wanted,
     retried,
     missing,
+    ...(legacy.lines.length === 0 ? {} : { legacy: legacy.lines }),
   };
 }

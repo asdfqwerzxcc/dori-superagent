@@ -56,7 +56,11 @@ supervisor record, the `.tick` heartbeat and the plugin lock exist once under `d
 own state: `state/gateway-last.json` is shared with the gateway and `state/silence-check.json` is the ladder's. A
 `state/plugins.json` written by an older release may still name either old plugin: the merged unit stays off while either
 name is disabled, because one unit cannot run half of itself, and `dori plugin enable discord-supervision` clears both old
-entries. Leftover `state/plugins/<old-name>.*` files are ignored.
+entries. The old processes are stopped, not ignored: at supervisor start and in `dori up` / `dori restart`, a live pid
+whose OS start time matches an old record, tick, lock or contender is terminated and the old files are removed; a live pid
+whose start time cannot be proven is kept and printed as `LEGACY_PLUGIN <name> ... unverified=<pids>` rather than guessed
+at. Run `dori restart` once after upgrading: `dori up` leaves a live pre-merge supervisor alone, so it keeps the old
+units until it is restarted.
 
 ## Process model and files
 
@@ -116,3 +120,7 @@ The supervisor needs no edit: it spawns `PLUGINS.map(...)`.
 - `test/discord-supervision.test.ts`: one registry entry, one heartbeat and one `dori status` line for the merged unit,
   the ladder through the merged tick (6/16 min, once per rung), the socket-gap sweep's bot/inbound/10 s skips, per-step
   failure isolation, and the legacy-disable rule.
+- `test/discord-supervision-isolation.test.ts`: a hung catch-up or silence step times out and the sibling still delivers;
+  a throwing silence step is one line and the next tick still sweeps.
+- `test/legacy-plugins.test.ts`: old record/tick/lock/contender pids are killed only on a start-time match; an unreadable
+  start is kept and reported `unverified`; a reused pid is not killed and the stale files are removed.
