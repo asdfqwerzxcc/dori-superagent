@@ -12,7 +12,8 @@ import { CORE_UNITS, type CoreName } from "./core-units.ts";
 import { unitPaneLayer } from "./unit-mode.ts";
 import type { PaneUnit, PlacedUnit } from "./panes.ts";
 import { runPluginUnit } from "./plugins.ts";
-import { paneCommand, runUnitInPane } from "./units.ts";
+import { paneCommand } from "../pane-shell.ts";
+import { runUnitInPane } from "./units.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS, loopArgs, readLoopCaps, type LoopCaps } from "../loop-caps.ts";
 
 const RESTART_MS = 5_000;
