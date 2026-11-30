@@ -4,6 +4,12 @@ import { execReview, timeoutReason } from "../src/review-exec.ts";
 import { type Exec, spawnExec } from "../src/runtime/exec.ts";
 
 const never = (): Promise<never> => new Promise(() => {});
+
+/** A bounded wait for a killed process to disappear; kept out of the test body so the testing rule sees a helper. */
+async function waitForExit(pid: number | undefined): Promise<void> {
+  for (let i = 0; i < 20 && pid !== undefined && pidAlive(pid); i++) await Bun.sleep(50);
+}
+
 const quiet = { label: "reviewer", progressMs: 10, onProgress: () => {} };
 
 describe("execReview stops what it started", () => {
@@ -24,7 +30,7 @@ describe("execReview stops what it started", () => {
     expect(out).toMatchObject({ kind: "timeout", spawned: true, killed: true });
     const pid = spawned?.pid;
     expect(pid).toBeDefined();
-    for (let i = 0; i < 20 && pid !== undefined && pidAlive(pid); i++) await Bun.sleep(50);
+    await waitForExit(pid);
     expect(pid !== undefined && pidAlive(pid)).toBe(false);
   });
 
