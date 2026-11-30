@@ -92,8 +92,11 @@ The reviewer process is bounded: `dori review` (foreground and background alike)
 (`DORI_REVIEW_TIMEOUT_MS` raises or lowers it) and writes one progress line every 30 seconds, so a stalled model call
 ends with its reason instead of a silent run. A timed-out background job is `failed` with that reason, and the progress
 line stays in its row and log; the foreground command exits non-zero with the same reason. A timeout is never a verdict:
-the captured output is kept in `receipts/<pr>@<sha>-<uuid>.timeout.txt`, the in-flight attempt already cleared the head's
-receipt, and no new receipt is written, so the gate cannot read silence as CLEAR. The deadline is a watchdog for one
+the captured output is kept in `receipts/<pr>@<sha>-<uuid>.timeout.txt` (the same 64 KB head-and-tail cap as the full
+review text, so an early error is not lost), the in-flight attempt already cleared the head's receipt, and no new receipt
+is written, so the gate cannot read silence as CLEAR. The reason names the attempt (primary or fallback), the deadline
+and the remaining budget, and whether the reviewer was actually stopped; a deadline already exhausted before the fallback
+starts is reported as such, not as a kill. The deadline is a watchdog for one
 reviewer process, not the reviewer's own budget: duty still never kills, shortens or fails a review for its age, and the
 reviewer itself stops at the review ceiling (2 hours or 250000 tokens, whichever comes first; the token count is the
 reviewer's own session count, not a harness counter). A partial review is never CLEAR, and a hook that needs longer than

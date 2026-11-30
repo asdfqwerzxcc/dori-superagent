@@ -1,8 +1,8 @@
 // One reviewer process under a deadline: progress lines while it runs, a tree kill at the deadline, and a timeout
 // result instead of a promise that may never settle. A timeout is not a verdict, so the caller writes no receipt.
 
-import { duration, REVIEW_PROGRESS_MS } from "./review-run.ts";
 import { killReviewTree } from "./review-kill.ts";
+import { duration, REVIEW_PROGRESS_MS } from "./review-run.ts";
 import type { Exec, ExecOptions, ExecResult, SpawnedProcess } from "./runtime/exec.ts";
 
 /** How long a killed reviewer gets to report its exit; the timeout stands whether or not it does. */
@@ -16,15 +16,25 @@ export function reviewTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): numb
   return Number.isFinite(ms) && ms >= 1 ? ms : REVIEW_DEADLINE_MS;
 }
 
-export type ReviewExecOutcome =
-  | { readonly kind: "exit"; readonly result: ExecResult }
-  | {
-      readonly kind: "timeout";
-      readonly elapsedMs: number;
-      readonly bytes: number;
-      readonly stdout: string;
-      readonly stderr: string;
-    };
+/** A timeout names what was stopped: `spawned` separates an exhausted deadline from a killed run. */
+export type ReviewTimeout = {
+  readonly kind: "timeout";
+  /** False when no process was started at all: the deadline was already exhausted. */
+  readonly spawned: boolean;
+  /** True once the exec reported its process handle through onSpawn. */
+  readonly reported: boolean;
+  /** True only when a stop reported success: the tree kill, or the direct kill fallback. */
+  readonly killed: boolean;
+  readonly elapsedMs: number;
+  readonly bytes: number;
+  readonly stdout: string;
+  readonly stderr: string;
+};
+
+export type ReviewExecOutcome = { readonly kind: "exit"; readonly result: ExecResult } | ReviewTimeout;
+
+/** Stops one reviewer tree; injectable so a test can make the kill itself fail. */
+export type KillTree = (pid: number) => { readonly ok: boolean };
 
 export type ReviewExecOptions = {
   /** Milliseconds until the kill; zero or less reports a timeout without spawning. */
@@ -34,17 +44,36 @@ export type ReviewExecOptions = {
   readonly progressMs?: number;
   /** Progress sink; defaults to one stderr line per tick. Tests collect these instead of capturing stderr. */
   readonly onProgress?: (line: string) => void;
+  /** Defaults to killReviewTree. A kill that throws or fails falls back to the direct process kill. */
+  readonly killTree?: KillTree;
 };
 
-/** Ends the reviewer and the tree it started, so a re-exec'd child cannot outlive the deadline. */
-function stop(proc: SpawnedProcess | undefined): void {
-  if (proc === undefined) return;
-  const killed = proc.pid === undefined ? { ok: false as const, why: "no pid" } : killReviewTree(proc.pid);
-  if (killed.ok) return;
+/** One sentence for the caller's error: what timed out, with how much budget, and whether anything was stopped. */
+export function timeoutReason(name: string, out: ReviewTimeout, deadlineMs: number, remainingMs: number): string {
+  const budget = `deadline ${duration(deadlineMs)}, ${duration(Math.max(0, remainingMs))} left`;
+  if (!out.spawned)
+    return `the review deadline was already exhausted before the ${name} started (${budget}); nothing was spawned and no receipt was written`;
+  if (!out.reported)
+    return `the ${name} hit the deadline before reporting a process (${budget}); no receipt was written`;
+  const stop = out.killed ? "killed it" : "the kill failed, so it may still be running";
+  return `the ${name} timed out after ${duration(out.elapsedMs)} with ${out.bytes} B captured (${budget}); ${stop} and no receipt was written`;
+}
+
+/** Ends the reviewer and the tree it started; never throws, so a failing kill cannot stop the timeout. */
+function stop(proc: SpawnedProcess | undefined, killTree: KillTree): boolean {
+  if (proc === undefined) return false;
+  if (proc.pid !== undefined) {
+    try {
+      if (killTree(proc.pid).ok) return true;
+    } catch {
+      // Fall through to the direct kill: a kill that throws must not stop the timeout.
+    }
+  }
   try {
     proc.kill();
+    return true;
   } catch {
-    // Already gone: the timeout is reported either way.
+    return false;
   }
 }
 
@@ -60,22 +89,38 @@ export async function execReview(
   options: ExecOptions | undefined,
   opts: ReviewExecOptions,
 ): Promise<ReviewExecOutcome> {
-  if (opts.timeoutMs <= 0) return { kind: "timeout", elapsedMs: 0, bytes: 0, stdout: "", stderr: "" };
+  if (opts.timeoutMs <= 0)
+    return {
+      kind: "timeout",
+      spawned: false,
+      reported: false,
+      killed: false,
+      elapsedMs: 0,
+      bytes: 0,
+      stdout: "",
+      stderr: "",
+    };
   const started = Date.now();
+  const killTree = opts.killTree ?? killReviewTree;
   const progress = opts.onProgress ?? ((line: string) => process.stderr.write(`${line}\n`));
   let bytes = 0;
   let stdout = "";
   let stderr = "";
   let proc: SpawnedProcess | undefined;
   let timedOut = false;
+  let reported = false;
+  let killed = false;
   let fire: () => void = () => {};
   const deadlineHit = new Promise<"timeout">((resolve) => {
     fire = () => resolve("timeout");
   });
   const deadline = setTimeout(() => {
     timedOut = true;
-    stop(proc);
-    fire();
+    try {
+      killed = stop(proc, killTree) || killed;
+    } finally {
+      fire();
+    }
   }, opts.timeoutMs);
   const beat = setInterval(
     () => {
@@ -93,7 +138,8 @@ export async function execReview(
       ...options,
       onSpawn: (p) => {
         proc = p;
-        if (timedOut) stop(p);
+        reported = true;
+        if (timedOut) killed = stop(p, killTree) || killed;
         options?.onSpawn?.(p);
       },
       onStdout: (chunk) => {
@@ -115,19 +161,33 @@ export async function execReview(
       deadlineHit.then(() => ({ kind: "timeout" as const })),
     ]);
     if (first.kind === "exit" && !timedOut) return { kind: "exit", result: first.result };
+    let settled = false;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const grace = new Promise<undefined>((resolve) => {
       graceTimer = setTimeout(() => resolve(undefined), KILL_GRACE_MS);
     });
     await Promise.race([
       pending.then(
-        () => undefined,
-        () => undefined,
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
       ),
       grace,
     ]);
     clearTimeout(graceTimer);
-    return { kind: "timeout", elapsedMs: Date.now() - started, bytes, stdout, stderr };
+    return {
+      kind: "timeout",
+      spawned: true,
+      reported,
+      killed: killed || settled,
+      elapsedMs: Date.now() - started,
+      bytes,
+      stdout,
+      stderr,
+    };
   } finally {
     clearTimeout(deadline);
     clearInterval(beat);

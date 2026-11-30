@@ -10,8 +10,7 @@ import { loadHooks, loadReviewSettings, substitute } from "./hooks.ts";
 import { laneRepo } from "./lane-repo.ts";
 import { savedDiffBase } from "./lane-review-binding.ts";
 import { Refusal } from "./refusal.ts";
-import { execReview, reviewTimeoutFromEnv, type ReviewExecOutcome } from "./review-exec.ts";
-import { duration } from "./review-run.ts";
+import { execReview, reviewTimeoutFromEnv, timeoutReason, type ReviewTimeout } from "./review-exec.ts";
 import { capBrief, capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import { scanVerdicts } from "./verdict.ts";
@@ -150,39 +149,46 @@ export async function review(
     const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
     const deadlineAt = Date.now() + limitMs;
     const label = `review ${pr.id} at ${sha.slice(0, 12)}`;
-    const runReviewer = (runCmd: string, runArgv: readonly string[], runStdin?: string) =>
+    const runReviewer = (name: string, runCmd: string, runArgv: readonly string[], runStdin?: string) =>
       execReview(d.exec, runCmd, runArgv, execOptions(runStdin), {
         timeoutMs: deadlineAt - Date.now(),
-        label,
+        label: `${label} (${name})`,
         ...(opts.onProgress === undefined ? {} : { onProgress: opts.onProgress }),
         ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
       });
-    const saveOutput = (text: string, suffix: string): string => {
+    const captured: string[] = [];
+    const keep = (name: string, text: string): void => {
+      if (text.trim() !== "") captured.push(`--- ${name} ---\n${text}`);
+    };
+    const saveOutput = (text: string, suffix: string, full = false): string => {
       const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.${suffix}.txt`;
       const path = join(d.store.root, "receipts", name);
-      writeFileSync(path, text.split(/\r?\n/).slice(-200).join("\n"), { flag: "wx", mode: 0o600 });
+      const body = full ? capReviewText(text) : text.split(/\r?\n/).slice(-200).join("\n");
+      writeFileSync(path, body, { flag: "wx", mode: 0o600 });
       return path;
     };
-    const timeoutError = (out: Extract<ReviewExecOutcome, { kind: "timeout" }>): Error => {
-      const partial = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
-      const saved = partial === "" ? "" : `; partial output saved to ${saveOutput(partial, "timeout")}`;
-      return new Error(
-        `reviewer timed out: deadline ${duration(limitMs)} reached with ${out.bytes} B captured; killed it and wrote ` +
-          `no receipt${saved}`,
-      );
+    const timeoutError = (name: string, out: ReviewTimeout): Error => {
+      const current = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
+      const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
+      const saved = partial === "" ? "" : `; partial output saved to ${saveOutput(partial, "timeout", true)}`;
+      return new Error(`${timeoutReason(name, out, limitMs, deadlineAt - Date.now())}${saved}`);
     };
-    const firstRun = await runReviewer(cmd, argv, stdin);
-    if (firstRun.kind === "timeout") throw timeoutError(firstRun);
-    const res = firstRun.result;
+    const primary = await runReviewer("primary reviewer", cmd, argv, stdin);
+    if (primary.kind === "timeout") throw timeoutError("primary reviewer", primary);
+    const res = primary.result;
+    keep("primary reviewer", [res.stdout, res.stderr].filter((text) => text.trim() !== "").join("\n"));
     const scanFirst = scanVerdicts(res.stdout);
     // A reviewer that cannot answer is a provider problem, not a verdict: retry once on the configured fallback so a
     // disabled or saturated primary never turns into a silent "no receipt" failure.
     const fallback = hook === undefined ? loadReviewSettings(d.store.root).fallbackModel : undefined;
+    const fallbackName = `fallback reviewer (${fallback ?? "none"})`;
     const retryRun =
       scanFirst.kind === "none" && fallback !== undefined && fallback !== model
-        ? await runReviewer(d.agentCmd, ["-p", "--no-session", "--model", fallback, "-"], text).catch(() => undefined)
+        ? await runReviewer(fallbackName, d.agentCmd, ["-p", "--no-session", "--model", fallback, "-"], text).catch(
+            () => undefined,
+          )
         : undefined;
-    if (retryRun?.kind === "timeout") throw timeoutError(retryRun);
+    if (retryRun?.kind === "timeout") throw timeoutError(fallbackName, retryRun);
     const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;
     const answered = retry ?? res;
     const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;

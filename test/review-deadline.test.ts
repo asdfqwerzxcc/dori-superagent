@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { mergeGate } from "../src/gate.ts";
@@ -7,6 +7,8 @@ import { review } from "../src/review-pr.ts";
 import { readRunJob } from "../src/review-run.ts";
 import { startBackgroundReview } from "../src/review-start.ts";
 import { runReviewJob } from "../src/review-worker.ts";
+import type { ExecOptions } from "../src/runtime/exec.ts";
+import { spawnExec } from "../src/runtime/exec.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
@@ -57,18 +59,18 @@ describe("a large diff is reviewed or fails within the deadline", () => {
         progressMs: 10,
         onProgress: (line) => progress.push(line),
       }),
-    ).rejects.toThrow("timed out: deadline");
+    ).rejects.toThrow("the primary reviewer timed out");
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(progress.length).toBeGreaterThan(0);
-    expect(progress.join("\n")).toContain("review o/r#81 at aaaaaaaaaaaa still running after");
+    expect(progress.join("\n")).toContain("review o/r#81 at aaaaaaaaaaaa (primary reviewer) still running after");
     expect(progress.join("\n")).toContain("(25 B captured); timeout in");
     expect(d.store.receipt("o/r#81", head)).toBeUndefined();
     await expect(mergeGate(d, "o/r#81", { dryRun: true })).rejects.toThrow("no review receipt");
     expect(w.calls.filter((call) => call.cmd === "omo")).toHaveLength(1);
     const timeoutDiagnostics = diagnostics(d.store.root, /\.timeout\.txt$/);
     expect(timeoutDiagnostics).toHaveLength(1);
-    expect(readFileSync(join(d.store.root, "receipts", timeoutDiagnostics[0]!), "utf8").trim()).toBe(
-      "analyzing the large diff",
+    expect(readFileSync(join(d.store.root, "receipts", timeoutDiagnostics[0]!), "utf8")).toContain(
+      "--- primary reviewer (timed out) ---\nanalyzing the large diff",
     );
   });
 
@@ -96,10 +98,87 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     try {
       const run = await captureIo(() => main(["review", "o/r#83", "--job", started.job.job], d));
       expect(run.code).toBe(1);
-      expect(run.out).toContain(`REVIEW o/r#83 failed error=reviewer timed out`);
+      expect(run.out).toContain(`REVIEW o/r#83 failed error=the primary reviewer timed out`);
     } finally {
       if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
       else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
     }
+  });
+
+  test("a stalled re-review clears the head's CLEAR receipt before the reviewer runs", async () => {
+    const { w, d } = setup();
+    gh(w);
+    d.store.saveReceipt({ pr: "o/r#85", sha: head, verdict: "CLEAR", model: "test", at: d.now(), summary: "before" });
+    expect(d.store.receipt("o/r#85", head)?.verdict).toBe("CLEAR");
+    let seenAtSpawn: string | undefined = "not called";
+    w.reviewer = () => {
+      seenAtSpawn = d.store.receipt("o/r#85", head)?.verdict;
+      return stalled();
+    };
+    await expect(
+      review(d, "o/r#85", undefined, { timeoutMs: 60, progressMs: 10, onProgress: () => {} }),
+    ).rejects.toThrow("timed out");
+    expect(seenAtSpawn).toBeUndefined();
+    expect(d.store.receipt("o/r#85", head)).toBeUndefined();
+    await expect(mergeGate(d, "o/r#85", { dryRun: true })).rejects.toThrow("no review receipt");
+  });
+
+  test("a fallback that stalls names the fallback attempt and keeps the primary output", async () => {
+    const { w, d } = setup();
+    gh(w);
+    writeFileSync(join(d.store.root, "config.json"), JSON.stringify({ reviewFallbackModel: "fallback-model" }));
+    let calls = 0;
+    w.reviewer = () => {
+      calls += 1;
+      return calls === 1 ? { code: 0, stdout: "primary said nothing useful" } : stalled();
+    };
+    await expect(
+      review(d, "o/r#86", "primary-model", { timeoutMs: 150, progressMs: 10, onProgress: () => {} }),
+    ).rejects.toThrow("the fallback reviewer (fallback-model) timed out");
+    expect(calls).toBe(2);
+    const files = readdirSync(join(d.store.root, "receipts")).filter((n) => n.endsWith(".timeout.txt"));
+    expect(files).toHaveLength(1);
+    expect(readFileSync(join(d.store.root, "receipts", files[0]!), "utf8")).toContain("primary said nothing useful");
+  });
+
+  test("a hook reviewer that stalls is killed at the deadline", async () => {
+    const { w, d } = setup();
+    gh(w);
+    const hook = [process.execPath, "-e", "setInterval(()=>0,1000)"];
+    writeFileSync(join(d.store.root, "config.json"), JSON.stringify({ hooks: { reviewCommand: hook } }));
+    const fake = d.exec;
+    const deps = {
+      ...d,
+      exec: (cmd: string, argv: readonly string[], options?: ExecOptions) =>
+        cmd === "gh" ? fake(cmd, argv, options) : spawnExec(cmd, argv, options),
+    };
+    const started = Date.now();
+    await expect(
+      review(deps, "o/r#87", undefined, { timeoutMs: 300, progressMs: 50, onProgress: () => {} }),
+    ).rejects.toThrow("the primary reviewer timed out");
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(d.store.receipt("o/r#87", head)).toBeUndefined();
+  });
+
+  test("the timeout diagnostic keeps the head and tail of a long transcript", async () => {
+    const { w, d } = setup();
+    gh(w);
+    const lines = [
+      "EARLY-ERROR: cannot read the base ref",
+      ...Array.from({ length: 4000 }, (_, i) => `line-${i} padded to make the transcript long`),
+      "LATE-FINDING: still here",
+    ];
+    w.reviewer = (_argv, options) => {
+      options?.onStdout?.(`${lines.join("\n")}\n`);
+      return stalled();
+    };
+    await expect(
+      review(d, "o/r#88", undefined, { timeoutMs: 60, progressMs: 10, onProgress: () => {} }),
+    ).rejects.toThrow("timed out");
+    const files = readdirSync(join(d.store.root, "receipts")).filter((n) => n.endsWith(".timeout.txt"));
+    expect(files).toHaveLength(1);
+    const saved = readFileSync(join(d.store.root, "receipts", files[0]!), "utf8");
+    expect(saved).toContain("EARLY-ERROR: cannot read the base ref");
+    expect(saved).toContain("LATE-FINDING: still here");
   });
 });

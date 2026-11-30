@@ -135,7 +135,11 @@ export class World {
     }
     if (cmd === "git") return { stderr: "", ...this.git(argv, options?.stdin) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
-    if (cmd !== "herdr") return { stderr: "", ...(await this.reviewer(argv, options)) };
+    if (cmd !== "herdr") {
+      // A real exec always reports its process, so a deadline can stop it; this fake does the same.
+      options?.onSpawn?.({ kill: () => {} });
+      return { stderr: "", ...(await this.reviewer(argv, options)) };
+    }
     const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });
     const [group, verb, id] = argv;
     if (group === "pane" && verb === "process-info") {
