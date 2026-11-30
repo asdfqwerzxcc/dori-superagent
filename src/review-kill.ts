@@ -1,6 +1,6 @@
-// Legacy cleanup: an older dori spawned a reviewer whose whole tree (a shim plus its provider child) had to die with
-// it. The default review path spawns nothing, so this survives only for `--legacy-kill` and a lane drop with that
-// flag. On Windows `taskkill /T` walks the tree; on POSIX the reviewer ran as its own process group.
+// One reviewer's process tree: execReview starts the reviewer as its own process group on POSIX (`group`), so the
+// group kill reaches every child; the legacy `--legacy-kill` path used the same assumption. On Windows `taskkill /T`
+// walks the tree.
 
 import { execFileSync } from "node:child_process";
 import { pidAlive } from "./process-identity.ts";

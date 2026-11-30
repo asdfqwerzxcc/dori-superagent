@@ -113,4 +113,104 @@ describe("execReview stops what it started", () => {
     expect(out).toMatchObject({ spawned: true, reported: false, killed: false });
     expect(timeoutReason("primary reviewer", out, 600_000, 0)).toContain("before reporting a process");
   });
+
+  test("the deadline kills the reviewer and the child it spawned", async () => {
+    let reviewerPid: number | undefined;
+    let childPid: number | undefined;
+    let captured = "";
+    const exec: Exec = (cmd, argv, options) =>
+      spawnExec(cmd, argv, {
+        ...options,
+        onSpawn: (p) => {
+          reviewerPid = p.pid;
+          options?.onSpawn?.(p);
+        },
+      });
+    const script =
+      'const c = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)"], ' +
+      '{ stdio: ["ignore", "ignore", "ignore"], windowsHide: true }); ' +
+      'console.log("CHILD=" + c.pid); setTimeout(() => {}, 60000);';
+    const out = await execReview(
+      exec,
+      process.execPath,
+      ["-e", script],
+      {
+        group: true,
+        onStdout: (chunk) => {
+          captured += chunk;
+          const raw = /CHILD=(\d+)/.exec(captured)?.[1];
+          const id = raw === undefined ? undefined : Number(raw);
+          if (id !== undefined && Number.isInteger(id)) childPid = id;
+        },
+      },
+      { timeoutMs: 2500, ...quiet },
+    );
+    expect(out).toMatchObject({ kind: "timeout", killed: true });
+    expect(reviewerPid).toBeDefined();
+    expect(childPid).toBeDefined();
+    await waitForExit(reviewerPid);
+    await waitForExit(childPid);
+    expect(reviewerPid !== undefined && pidAlive(reviewerPid)).toBe(false);
+    expect(childPid !== undefined && pidAlive(childPid)).toBe(false);
+  });
+
+  test("a throwing output or progress sink does not leak the reviewer", async () => {
+    let pid: number | undefined;
+    const exec: Exec = (cmd, argv, options) =>
+      spawnExec(cmd, argv, {
+        ...options,
+        onSpawn: (p) => {
+          pid = p.pid;
+          options?.onSpawn?.(p);
+        },
+      });
+    const out = await execReview(
+      exec,
+      process.execPath,
+      ["-e", "console.log('noise'); setTimeout(() => {}, 60000)"],
+      {
+        group: true,
+        onStdout: () => {
+          throw new Error("sink failed");
+        },
+      },
+      {
+        label: "reviewer",
+        timeoutMs: 1200,
+        progressMs: 10,
+        onProgress: () => {
+          throw new Error("progress failed");
+        },
+      },
+    );
+    expect(out).toMatchObject({ kind: "timeout", killed: true });
+    await waitForExit(pid);
+    expect(pid !== undefined && pidAlive(pid)).toBe(false);
+  });
+
+  test("an exec that rejects after spawning stops the reviewer", async () => {
+    let treeStopped = false;
+    let direct = false;
+    const exec: Exec = (_cmd, _argv, options) => {
+      options?.onSpawn?.({
+        pid: 424_244,
+        kill: () => {
+          direct = true;
+        },
+      });
+      return Promise.reject(new Error("pump failed"));
+    };
+    await expect(
+      execReview(exec, "reviewer", [], undefined, {
+        timeoutMs: 500,
+        ...quiet,
+        killTree: () => {
+          treeStopped = true;
+          return { ok: false };
+        },
+      }),
+    ).rejects.toThrow("pump failed");
+    expect(treeStopped).toBe(true);
+    expect(direct).toBe(true);
+  });
 });

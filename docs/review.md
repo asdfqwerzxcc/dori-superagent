@@ -152,11 +152,11 @@ against a deadline. A request that cannot be read as a valid job is dropped so i
 the attestation command. Once the receipt exists, `dori merge <key>` lands the lane. `dori status` shows
 `review=queued` while the request waits.
 
-The default path never kills a process for its age. `--legacy-kill` (or `DORI_REVIEW_LEGACY_KILL=1`) is the explicit
-cleanup path for a reviewer tree an older dori recorded: `--restart --legacy-kill` proves the recorded pid by host and
-OS start time, kills that tree, and refuses to replace the request when the kill fails. Without the flag, `--restart`
-only replaces the record. `dori done --drop` honors `DORI_REVIEW_LEGACY_KILL=1` when it removes a lane's queued
-requests.
+The duty path never kills a process for its age: the reviewer watchdog above is the only age-based kill.
+`--legacy-kill` (or `DORI_REVIEW_LEGACY_KILL=1`) is the explicit cleanup path for a reviewer tree an older dori
+recorded: `--restart --legacy-kill` proves the recorded pid by host and OS start time, kills that tree, and refuses to
+replace the request when the kill fails. Without the flag, `--restart` only replaces the record. `dori done --drop`
+honors `DORI_REVIEW_LEGACY_KILL=1` when it removes a lane's queued requests.
 
 The PR review path (`dori review <owner/repo#N>`, `--background` for the non-blocking form, and its `--attest` form) is
 the reviewer-session path; it is also how a lane review runs now.

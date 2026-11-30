@@ -24,6 +24,15 @@ import { formatRef, openSession, parseRef } from "./runtime/types.ts";
 
 const CLI = join(import.meta.dir, "cli.ts");
 
+/** The caller's DORI_* settings for the worker pane; this store's home wins. A pane inherits no DORI vars. */
+function reviewEnv(root: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (key.startsWith("DORI_") && value !== undefined) env[key] = value;
+  env["DORI_HOME"] = root;
+  return env;
+}
+
 /** The worker command a review pane runs: built for that pane's shell, never a POSIX line typed into PowerShell. */
 export function reviewWorkerCommand(exe: string, cli: string, pr: string, job: string, shell: PaneShell): string {
   return paneCommand(exe, [cli, "review", pr, "--job", job], shell);
@@ -44,7 +53,7 @@ async function openReviewSession(d: Deps, job: ReviewRunJob): Promise<string> {
       role: "review",
       container: "tab",
       cwd: d.store.root,
-      env: { DORI_HOME: d.store.root },
+      env: reviewEnv(d.store.root),
       ...(group === undefined ? {} : { group }),
     },
     command,

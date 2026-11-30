@@ -7,7 +7,7 @@ import type { Deps } from "./harness.ts";
 import { loadReviewSettings } from "./hooks.ts";
 import { HOSTNAME, processStartTime } from "./process-identity.ts";
 import { Refusal } from "./refusal.ts";
-import { review, type ReviewOutput } from "./review-pr.ts";
+import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
   firstLine,
@@ -68,9 +68,14 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
   });
   const persist = (patch: Partial<ReviewRunJob>): void => {
     // Duty may have written `slowNotifiedAt` or `announcedAt` while this worker runs; merge, never overwrite.
-    const latest = readRunJob(path) ?? current;
-    current = { ...latest, ...patch };
-    writeRunJob(d.store.root, current);
+    // A row that cannot be written must not stop the reviewer or cancel its deadline; the log keeps the progress.
+    try {
+      const latest = readRunJob(path) ?? current;
+      current = { ...latest, ...patch };
+      writeRunJob(d.store.root, current);
+    } catch {
+      // The log and the receipt still carry what happened.
+    }
   };
   const onOutput = (out: ReviewOutput): void => {
     bytes += Buffer.byteLength(out.chunk, "utf8");
@@ -120,9 +125,11 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     await announceRun(d, current);
     return current;
   } catch (e) {
+    const diagnostic = e instanceof ReviewTimeoutError ? e.diagnostic : undefined;
     persist({
       state: "failed",
       error: firstLine(e),
+      ...(diagnostic === undefined ? {} : { diagnostic }),
       ...progressFields(),
       heartbeatAt: d.now(),
       finishedAt: d.now(),

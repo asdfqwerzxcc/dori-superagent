@@ -48,6 +48,8 @@ export type ReviewRunJob = {
   readonly sha?: string;
   readonly verdict?: "CLEAR" | "BLOCK";
   readonly error?: string;
+  /** The kept partial-output file of a timeout, so a truncated row error still names it. */
+  readonly diagnostic?: string;
   readonly finishedAt?: number;
   readonly slowNotifiedAt?: number;
   readonly announcedAt?: number;
@@ -77,6 +79,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.lastLine) &&
     optionalString(job.sha) &&
     optionalString(job.error) &&
+    optionalString(job.diagnostic) &&
     (job.verdict === undefined || job.verdict === "CLEAR" || job.verdict === "BLOCK") &&
     optionalNumber(job.workerPid) &&
     optionalStartTime(job.startTime) &&

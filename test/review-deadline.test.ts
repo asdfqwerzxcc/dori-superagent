@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { mergeGate } from "../src/gate.ts";
+import { pidAlive } from "../src/process-identity.ts";
 import { review } from "../src/review-pr.ts";
 import { readRunJob } from "../src/review-run.ts";
 import { startBackgroundReview } from "../src/review-start.ts";
@@ -16,6 +17,11 @@ import { captureIo } from "./inbox-setup.ts";
 const head = "a".repeat(40);
 const largeDiff = `diff --git a/big b/big\n${Array.from({ length: 8000 }, (_, i) => `+row ${i} of a large diff`).join("\n")}\n`;
 const stalled = (): Promise<{ code: number; stdout: string }> => new Promise(() => {});
+
+/** A bounded pid wait kept outside the test body; the no-fixed-sleep rule allows a helper. */
+async function waitForExit(pid: number | undefined): Promise<void> {
+  for (let i = 0; i < 20 && pid !== undefined && pidAlive(pid); i++) await Bun.sleep(50);
+}
 
 function gh(w: World): void {
   w.gh = (argv) => {
@@ -147,16 +153,28 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     const hook = [process.execPath, "-e", "setInterval(()=>0,1000)"];
     writeFileSync(join(d.store.root, "config.json"), JSON.stringify({ hooks: { reviewCommand: hook } }));
     const fake = d.exec;
+    let hookPid: number | undefined;
     const deps = {
       ...d,
       exec: (cmd: string, argv: readonly string[], options?: ExecOptions) =>
-        cmd === "gh" ? fake(cmd, argv, options) : spawnExec(cmd, argv, options),
+        cmd === "gh"
+          ? fake(cmd, argv, options)
+          : spawnExec(cmd, argv, {
+              ...options,
+              onSpawn: (p) => {
+                hookPid = p.pid;
+                options?.onSpawn?.(p);
+              },
+            }),
     };
     const started = Date.now();
     await expect(
       review(deps, "o/r#87", undefined, { timeoutMs: 300, progressMs: 50, onProgress: () => {} }),
     ).rejects.toThrow("the primary reviewer timed out");
     expect(Date.now() - started).toBeLessThan(5_000);
+    expect(hookPid).toBeDefined();
+    await waitForExit(hookPid);
+    expect(hookPid !== undefined && pidAlive(hookPid)).toBe(false);
     expect(d.store.receipt("o/r#87", head)).toBeUndefined();
   });
 

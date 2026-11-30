@@ -20,6 +20,16 @@ import { CEILING_VARS } from "./worker-limits.ts";
 const HOOK_ARGV_LIMIT = 30_000;
 const LANE_BRANCH_RE = /^lane\/([a-z][a-z0-9-]{1,40})$/;
 
+/** A timeout that kept a partial-output file: the background row names it without parsing the message. */
+export class ReviewTimeoutError extends Error {
+  constructor(
+    message: string,
+    readonly diagnostic: string,
+  ) {
+    super(message);
+  }
+}
+
 type LaneReview = {
   readonly key: string;
   readonly base: string;
@@ -122,10 +132,13 @@ export async function review(
             onStdout: (chunk: string) => opts.onOutput?.({ stream: "stdout", chunk }),
             onStderr: (chunk: string) => opts.onOutput?.({ stream: "stderr", chunk }),
           };
-    const execOptions = (stdin?: string): ExecOptions | undefined =>
-      callbacks === undefined && stdin === undefined
-        ? undefined
-        : { ...(callbacks ?? {}), ...(stdin === undefined ? {} : { stdin }) };
+    // The reviewer runs in its own process group so a POSIX deadline kill reaches its children too; Windows keeps the
+    // hidden child and uses taskkill /T.
+    const execOptions = (stdin?: string): ExecOptions => ({
+      group: true,
+      ...(callbacks ?? {}),
+      ...(stdin === undefined ? {} : { stdin }),
+    });
     let cmd: string;
     let argv: readonly string[];
     let stdin: string | undefined;
@@ -170,8 +183,10 @@ export async function review(
     const timeoutError = (name: string, out: ReviewTimeout): Error => {
       const current = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
       const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
-      const saved = partial === "" ? "" : `; partial output saved to ${saveOutput(partial, "timeout", true)}`;
-      return new Error(`${timeoutReason(name, out, limitMs, deadlineAt - Date.now())}${saved}`);
+      const diagnostic = partial === "" ? undefined : saveOutput(partial, "timeout", true);
+      const saved = diagnostic === undefined ? "" : `; partial output saved to ${diagnostic}`;
+      const message = `${timeoutReason(name, out, limitMs, deadlineAt - Date.now())}${saved}`;
+      return diagnostic === undefined ? new Error(message) : new ReviewTimeoutError(message, diagnostic);
     };
     const primary = await runReviewer("primary reviewer", cmd, argv, stdin);
     if (primary.kind === "timeout") throw timeoutError("primary reviewer", primary);

@@ -59,6 +59,15 @@ export function timeoutReason(name: string, out: ReviewTimeout, deadlineMs: numb
   return `the ${name} timed out after ${duration(out.elapsedMs)} with ${out.bytes} B captured (${budget}); ${stop} and no receipt was written`;
 }
 
+/** A caller's sink must not break the run: the capture still holds the output, and a throw would cancel the deadline. */
+const emit = (sink: ((chunk: string) => void) | undefined, chunk: string): void => {
+  try {
+    sink?.(chunk);
+  } catch {
+    // The run continues; the captured output is the record.
+  }
+};
+
 /** Ends the reviewer and the tree it started; never throws, so a failing kill cannot stop the timeout. */
 function stop(proc: SpawnedProcess | undefined, killTree: KillTree): boolean {
   if (proc === undefined) return false;
@@ -125,10 +134,14 @@ export async function execReview(
   const beat = setInterval(
     () => {
       const elapsed = Date.now() - started;
-      progress(
-        `dori: ${opts.label} still running after ${duration(elapsed)} (${bytes} B captured); ` +
-          `timeout in ${duration(opts.timeoutMs - elapsed)}`,
-      );
+      try {
+        progress(
+          `dori: ${opts.label} still running after ${duration(elapsed)} (${bytes} B captured); ` +
+            `timeout in ${duration(opts.timeoutMs - elapsed)}`,
+        );
+      } catch {
+        // A broken progress sink must not stop the deadline.
+      }
     },
     Math.max(1, opts.progressMs ?? REVIEW_PROGRESS_MS),
   );
@@ -145,12 +158,12 @@ export async function execReview(
       onStdout: (chunk) => {
         bytes += Buffer.byteLength(chunk, "utf8");
         stdout += chunk;
-        options?.onStdout?.(chunk);
+        emit(options?.onStdout, chunk);
       },
       onStderr: (chunk) => {
         bytes += Buffer.byteLength(chunk, "utf8");
         stderr += chunk;
-        options?.onStderr?.(chunk);
+        emit(options?.onStderr, chunk);
       },
     }),
   );
@@ -188,6 +201,10 @@ export async function execReview(
       stdout,
       stderr,
     };
+  } catch (e) {
+    // An exec that fails after spawning must not leave the reviewer behind: stop its tree, then report.
+    if (reported) killed = stop(proc, killTree) || killed;
+    throw e;
   } finally {
     clearTimeout(deadline);
     clearInterval(beat);

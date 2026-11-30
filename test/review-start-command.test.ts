@@ -40,4 +40,21 @@ describe("review worker command", () => {
     expect(() => typedCommand(shell, line!)).not.toThrow();
     expect(line!.startsWith(shell === "powershell" ? "& '" : "'")).toBe(true);
   });
+
+  test("a background review forwards DORI_REVIEW_TIMEOUT_MS to the worker pane", async () => {
+    const previous = process.env["DORI_REVIEW_TIMEOUT_MS"];
+    process.env["DORI_REVIEW_TIMEOUT_MS"] = "1234";
+    try {
+      const { w, d } = setup();
+      await startBackgroundReview(d, "o/r#7");
+      const create = w.calls.find(
+        (call) => call.cmd === "herdr" && call.argv[0] === "tab" && call.argv[1] === "create",
+      );
+      expect(create?.argv).toContain("DORI_REVIEW_TIMEOUT_MS=1234");
+      expect(create?.argv).toContain(`DORI_HOME=${d.store.root}`);
+    } finally {
+      if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
+      else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
+    }
+  });
 });
