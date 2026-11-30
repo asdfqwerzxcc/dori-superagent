@@ -109,8 +109,7 @@ Discord 게이트웨이는 버전 관리 대상이 아닌 host 코드 `~/.dori/b
 - Discord 쪽 플러그인을 끈다:
 
 ```bash
-dori plugin disable gateway-catchup
-dori plugin disable silence-check
+dori plugin disable discord-supervision
 dori plugin list
 ```
 

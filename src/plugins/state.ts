@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { pidAlive, STALE_MS } from "../supervisors.ts";
 import { statusCtx, type Plugin } from "./plugin.ts";
-import { PLUGINS } from "./registry.ts";
+import { PLUGINS, legacyPluginNames } from "./registry.ts";
 
 export type PluginsConfig = { readonly disabled: readonly string[] };
 export type PluginRecord = {
@@ -49,18 +49,25 @@ export function writePluginsConfig(home: string, config: PluginsConfig): void {
 }
 
 export function setPluginEnabled(home: string, name: string, enabled: boolean): PluginsConfig {
-  const rest = readPluginsConfig(home).disabled.filter((n) => n !== name);
+  const legacy = new Set(legacyPluginNames(name));
+  const rest = readPluginsConfig(home).disabled.filter((n) => n !== name && !(enabled && legacy.has(n)));
   return { disabled: enabled ? rest : [...rest, name] };
 }
 
 const disabledNow = (home: string): ReadonlySet<string> => new Set(readPluginsConfig(home).disabled);
 
-export const isPluginEnabled = (home: string, name: string): boolean =>
-  PLUGINS.some((p) => p.name === name) && !disabledNow(home).has(name);
+/** A merged unit is off when its own name or any legacy half is disabled; one unit cannot honour half of itself. */
+export function isPluginEnabled(home: string, name: string): boolean {
+  if (!PLUGINS.some((p) => p.name === name)) return false;
+  const disabled = disabledNow(home);
+  return !disabled.has(name) && !legacyPluginNames(name).some((old) => disabled.has(old));
+}
 
 export function enabledPluginNames(home: string): readonly string[] {
   const disabled = disabledNow(home);
-  return PLUGINS.map((p) => p.name).filter((n) => !disabled.has(n));
+  return PLUGINS.map((p) => p.name).filter(
+    (n) => !disabled.has(n) && !legacyPluginNames(n).some((old) => disabled.has(old)),
+  );
 }
 
 const recordPath = (home: string, name: string): string => join(home, "state", "plugins", `${name}.json`);

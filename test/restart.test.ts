@@ -12,7 +12,7 @@ function homeWithOnlyEnsureUpEnabled(): string {
   const home = homeWithState();
   writeFileSync(
     join(home, "state", "plugins.json"),
-    JSON.stringify({ disabled: ["update-check", "gateway-catchup", "silence-check"] }),
+    JSON.stringify({ disabled: ["update-check", "discord-supervision"] }),
   );
   return home;
 }

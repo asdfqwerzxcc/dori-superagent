@@ -11,7 +11,7 @@ import {
   type DiscordAttachment as Attachment,
   type DiscordMessage as Message,
 } from "./discord.ts";
-import type { Plugin, PluginCtx } from "./plugin.ts";
+import type { PluginCtx } from "./plugin.ts";
 
 /** A message this fresh belongs to the socket path; the catch-up only claims what the socket cannot have seen. */
 const FRESH_MS = 10_000;
@@ -131,25 +131,43 @@ export type CatchUpCounts = {
   readonly skipped: number;
 };
 
+/** The sweep's outside world, so a test can drive it without a token, a socket or a lead subprocess. */
+export type CatchUpIo = {
+  readonly token: (home: string) => string | undefined;
+  readonly last: (home: string) => Record<string, string>;
+  readonly channels: (last: Readonly<Record<string, string>>) => readonly string[];
+  readonly fetchMessages: (channel: string, since: string, token: string) => Promise<Message[] | null>;
+  readonly deliver: (ctx: PluginCtx, channel: string, message: Message, token: string) => Promise<void>;
+};
+
+const liveIo: CatchUpIo = {
+  token: readToken,
+  last: readLast,
+  channels: watchedChannels,
+  fetchMessages: (channel, since, token) =>
+    getJson<Message[]>(`/channels/${channel}/messages?limit=50&after=${since}`, token),
+  deliver,
+};
+
 /**
  * Delivers what Discord holds past `gateway-last.json` that no inbound file covers, and moves the last id on. The
  * gateway's in-process catch-up keeps running; the inbound-file check plus the freshness window is what keeps the two
  * from pushing one message to the lead twice.
  */
-export async function catchUp(ctx: PluginCtx): Promise<CatchUpCounts> {
+export async function catchUp(ctx: PluginCtx, io: CatchUpIo = liveIo): Promise<CatchUpCounts> {
   const counts = { channels: 0, fetched: 0, delivered: 0, skipped: 0 };
-  const token = readToken(ctx.home);
+  const token = io.token(ctx.home);
   if (token === undefined) {
     ctx.log("GATEWAY_CATCHUP no token");
     return counts;
   }
-  const last = readLast(ctx.home);
-  const channels = watchedChannels(last);
+  const last = io.last(ctx.home);
+  const channels = io.channels(last);
   counts.channels = channels.length;
   for (const channel of channels) {
     const since = last[channel];
     if (since === undefined) continue;
-    const batch = await getJson<Message[]>(`/channels/${channel}/messages?limit=50&after=${since}`, token);
+    const batch = await io.fetchMessages(channel, since, token);
     if (!Array.isArray(batch) || batch.length === 0) continue;
     batch.sort((a, b) => compareSnowflakes(a.id, b.id));
     counts.fetched += batch.length;
@@ -169,7 +187,7 @@ export async function catchUp(ctx: PluginCtx): Promise<CatchUpCounts> {
         counts.skipped += 1;
         continue;
       }
-      await deliver(ctx, channel, m, token);
+      await io.deliver(ctx, channel, m, token);
       remember(ctx.home, last, channel, m.id);
       counts.delivered += 1;
     }
@@ -177,21 +195,3 @@ export async function catchUp(ctx: PluginCtx): Promise<CatchUpCounts> {
   }
   return counts;
 }
-
-let started = false;
-
-export const gatewayCatchupPlugin: Plugin = {
-  name: "gateway-catchup",
-  intervalMs: 60_000,
-  async run(ctx) {
-    const counts = await catchUp(ctx);
-    if (!started) {
-      started = true;
-      ctx.log(`GATEWAY_CATCHUP watching ${counts.channels} channel(s)`);
-    }
-  },
-  status: (c) => {
-    const n = watchedChannels(readLast(c.home)).length;
-    return n === 0 ? "" : `${n} channel${n === 1 ? "" : "s"}`;
-  },
-};

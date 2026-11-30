@@ -5,7 +5,7 @@ Dori's always-on half runs outside the sessions, so a closed tab or a dead works
 One supervisor owns every long-lived child. The children stay separate processes on purpose: duty is the delivery path
 and must not be killable by an exception in update-check or the hourly loop. The watchdog stays separate because it
 exists to resurrect the supervisor and cannot resurrect itself. The timed side-jobs (`ensure-up`, `update-check`,
-`gateway-catchup`) are plugins and run as their own supervisor children; see [plugins.md](plugins.md).
+`discord-supervision`) are plugins and run as their own supervisor children; see [plugins.md](plugins.md).
 
 | Process | Parent | Writes | Log |
 | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ SUPERVISED supervisor up pid=12836 hb=1s units=discord-gateway:4528@w9:p3,duty:1
 WATCHDOG up pid=5204 hb=0s
 PLUGIN ensure-up up pid=8368 hb=2s
 PLUGIN update-check up pid=3140 hb=3s (next 04:00)
-PLUGIN gateway-catchup up pid=9977 hb=4s
+PLUGIN discord-supervision up pid=9977 hb=4s
 ```
 
 The supervisor is `up` only when its recorded pid is alive **and** its heartbeat is inside the 90 s window; the liveness
@@ -158,12 +158,37 @@ three core children plus the two side-jobs that were units then; the plugin chil
 - The watchdog recovered a killed supervisor unaided in 80 s: `WATCHDOG_STALE supervisor=94s ws=82s`, then
   `WATCHDOG_SPAWN supervisor pid=3716`; the five units returned with new pids.
 
+## Why the keep-alive layers stay separate
+
+Three layers keep the always-on half alive, and they stay three on purpose because each covers a different failure
+domain:
+
+- **`DoriGatewayGuard` (scheduled task)** is the boot anchor. It is the only layer that runs when nothing else does: no
+  supervisor has started yet, or the whole tree died and the watchdog with it. Folding it into the supervisor would leave
+  nothing to start the thing that starts the supervisor.
+- **The watchdog** runs outside the supervised tree and restarts the supervisor (20 s checks, a 90 s stale window). It
+  exists to kill and replace the supervisor, so it cannot live inside the tree it kills; it cannot resurrect itself,
+  which is why the boot anchor sits above it.
+- **`ensure-up`** runs inside the tree and revives the lead with `dori up` (20 s checks). Its subject is the lead pane,
+  not the supervisor heartbeat: a live supervisor with a dead lead is healthy to the two layers above and broken to
+  the user.
+
+Merging them would make a guard die with the thing it guards. The composition is deliberately nested: scheduler ->
+watchdog -> supervisor -> ensure-up, each watching the layer below and none watching itself.
+
 ## Host guard
 
 The `DoriGatewayGuard` scheduled task runs `bin/ensure-gateway.ps1` every minute and is the cover for "the watchdog
 itself dies". The repo owns both halves: `bin/ensure-gateway.ps1` is the launcher (deployed to `~/.dori/bin/`), and
 `src/supervisors/ensure-gateway.ts` is the program it runs from the installed checkout (`~/.dori/bin/ensure-gateway.ts`
 is the manual shim).
+
+**Follow-up flag (not implemented).** The guard's stale-supervisor path duplicates the watchdog's supervisor check:
+the watchdog takes the tree down when the supervisor heartbeat is older than 90 s and re-checks every 20 s, while the
+guard does the same with a 120 s window every minute. While the watchdog is alive it normally acts first, so the guard's
+runtime restart is a fallback for "the watchdog is dead"; its unique value is the boot anchor. A later lane could
+narrow the task to boot-only — start the stack when no live supervisor record/heartbeat exists, and leave stale
+supervisors at runtime to the watchdog. This lane records the duplication only; guard behaviour is unchanged.
 
 A fresh `supervisor-heartbeat` under a live `state/supervisor.json` record is healthy: the guard prints one
 `GUARD HEALTHY` line and reads no process list. A stale or missing heartbeat, or a record that cannot prove its
@@ -261,6 +286,12 @@ and `state/loops-supervisor.json` are neither read nor written; `state/gateway-h
 write for the Windows boot guard, and `gateway.log` / `loops.log` remain the child-output logs of headless units (pane
 units log to their pane). `dori restart` reads records now, not command lines, so a host still running the pre-merge
 pair must have those old processes stopped once by hand (or by the boot guard) before the merged supervisor takes the slot.
+
+The plugin merge removed the `gateway-catchup` and `silence-check` plugin names: `discord-supervision` is one child with
+one record, one `.tick` beat and one lock, and it runs the sweep then the ladder in one 60 s tick. Both duties keep
+their own state (`state/gateway-last.json` with the gateway, `state/silence-check.json` alone) and their own log prefixes
+(`GATEWAY_CATCHUP`, `SILENCE_CHECK`). A `state/plugins.json` that still disables either old name keeps the merged unit
+off until `dori plugin enable discord-supervision` clears it; see [plugins.md](plugins.md).
 
 ## Tests on Windows
 
