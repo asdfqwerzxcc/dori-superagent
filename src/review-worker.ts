@@ -1,5 +1,6 @@
 // The worker half of a background review: the command a review session runs. It writes the same receipt the
-// foreground `dori review <PR>` writes, keeps a progress row while the reviewer runs, and has no deadline of its own.
+// foreground `dori review <PR>` writes, keeps a progress row while the reviewer runs, and records a bounded timeout
+// as a failed job instead of waiting forever.
 
 import { appendFileSync, chmodSync } from "node:fs";
 import type { Deps } from "./harness.ts";
@@ -24,11 +25,12 @@ import {
 /** At most one progress write per second of a reviewer that streams output, plus the periodic heartbeat. */
 const PROGRESS_WRITE_MS = 1000;
 
-export type RunReviewOptions = { readonly progressMs?: number | undefined };
+export type RunReviewOptions = { readonly progressMs?: number | undefined; readonly timeoutMs?: number | undefined };
 
 /**
  * Reviews the PR, writes the receipt through the same `review()` the foreground command uses, keeps a progress row
- * while it runs, and records the verdict or failure. It ends when the reviewer ends, never at a deadline.
+ * while it runs, and records the verdict or a bounded failure. The reviewer process is killed at the deadline, so a
+ * stalled model call ends as `failed` with its reason instead of a job that never finishes.
  */
 export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions = {}): Promise<ReviewRunJob> {
   if (!JOB_RE.test(id)) throw new Refusal(`invalid review job id ${id}`);
@@ -91,10 +93,21 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     opts.progressMs ?? REVIEW_PROGRESS_MS,
   );
   timer.unref?.();
+  const onProgress = (line: string): void => {
+    try {
+      appendFileSync(logPath, `${line}\n`);
+    } catch {
+      // The progress row still carries the line when the log is unwritable.
+    }
+    persist({ lastLine: line, heartbeatAt: d.now() });
+  };
   try {
     const result = await review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
       onOutput,
       onHead: (sha) => persist({ sha }),
+      onProgress,
+      ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+      ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
     });
     persist({
       state: "done",

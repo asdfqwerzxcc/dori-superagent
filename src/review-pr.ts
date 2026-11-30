@@ -10,32 +10,16 @@ import { loadHooks, loadReviewSettings, substitute } from "./hooks.ts";
 import { laneRepo } from "./lane-repo.ts";
 import { savedDiffBase } from "./lane-review-binding.ts";
 import { Refusal } from "./refusal.ts";
+import { execReview, reviewTimeoutFromEnv, type ReviewExecOutcome } from "./review-exec.ts";
+import { duration } from "./review-run.ts";
+import { capBrief, capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 
 /** Windows caps one CreateProcess command line near 32,767 chars; leave room for the executable and its flags. */
 const HOOK_ARGV_LIMIT = 30_000;
-/** The full reviewer output saved beside the receipt; findings at the head must survive a huge transcript. */
-const REVIEW_TEXT_CAP = 65_536;
-const SUMMARY_SIDE = 2_000;
-/** A lane brief is inlined because the reviewer has no tools; cap it so a huge brief cannot crowd out the diff. */
-const BRIEF_CAP = 12_000;
 const LANE_BRANCH_RE = /^lane\/([a-z][a-z0-9-]{1,40})$/;
-const FOOTER_MARK = "## Lane rules (added by dori for lane ";
-
-/** Cap the user brief but keep the lane contract `startLane` appends: the footer is the contract's final copy. */
-function capBrief(text: string): string {
-  if (text.length <= BRIEF_CAP) return text;
-  const at = text.lastIndexOf(FOOTER_MARK);
-  if (at < 0) return `${text.slice(0, BRIEF_CAP)}\n... [brief truncated at ${BRIEF_CAP} characters]`;
-  const body = text.slice(0, at).trimEnd();
-  const footer = text.slice(at);
-  const room = Math.max(0, BRIEF_CAP - footer.length);
-  const kept =
-    body.length <= room ? body : `${body.slice(0, room)}\n... [brief truncated; the lane contract follows unchanged]`;
-  return `${kept}\n\n${footer}`;
-}
 
 type LaneReview = {
   readonly key: string;
@@ -76,29 +60,18 @@ async function laneReview(d: Deps, view: Record<string, unknown>, sha: string): 
 }
 
 const argvLength = (argv: readonly string[]): number => argv.reduce((total, part) => total + part.length + 1, 0);
-const reviewTextPath = (root: string, pr: string, sha: string): string =>
-  join(root, "receipts", `${pr.replaceAll("/", "__").replace("#", "_")}@${sha}.review.txt`);
-
-/** Head and tail: a long transcript keeps the findings at the top and the final verdict at the bottom. */
-const summarizeReview = (text: string): string => {
-  const trimmed = text.trim();
-  return trimmed.length <= SUMMARY_SIDE * 2
-    ? trimmed
-    : `${trimmed.slice(0, SUMMARY_SIDE)}\n...\n${trimmed.slice(-SUMMARY_SIDE)}`;
-};
-
-const capReviewText = (text: string): string => {
-  const bytes = Buffer.from(text, "utf8");
-  if (bytes.length <= REVIEW_TEXT_CAP) return text;
-  const half = Math.floor(REVIEW_TEXT_CAP / 2);
-  return `${bytes.subarray(0, half).toString("utf8")}\n...\n${bytes.subarray(bytes.length - half).toString("utf8")}`;
-};
 
 /** One chunk of a reviewer's output as it arrives; the background worker records it as progress. */
 export type ReviewOutput = { readonly stream: "stdout" | "stderr"; readonly chunk: string };
 export type ReviewOptions = {
   readonly onOutput?: (out: ReviewOutput) => void;
   readonly onHead?: (sha: string) => void;
+  /** A line while the reviewer is still running; defaults to stderr so a foreground review is never silent. */
+  readonly onProgress?: (line: string) => void;
+  /** Overrides the 10-minute reviewer deadline (tests and a deliberately longer hook). */
+  readonly timeoutMs?: number;
+  /** Overrides the 30-second cadence of progress lines. */
+  readonly progressMs?: number;
 };
 
 /** Runs a fresh, non-interactive reviewer session pinned to the PR head and records its verdict as a receipt. */
@@ -174,24 +147,48 @@ export async function review(
       argv = ["-p", "--no-session", "-nt", ...(model ? ["--model", model] : []), "-"];
       stdin = text;
     }
-    const res = await d.exec(cmd, argv, execOptions(stdin));
-    const first = scanVerdicts(res.stdout);
+    const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
+    const deadlineAt = Date.now() + limitMs;
+    const label = `review ${pr.id} at ${sha.slice(0, 12)}`;
+    const runReviewer = (runCmd: string, runArgv: readonly string[], runStdin?: string) =>
+      execReview(d.exec, runCmd, runArgv, execOptions(runStdin), {
+        timeoutMs: deadlineAt - Date.now(),
+        label,
+        ...(opts.onProgress === undefined ? {} : { onProgress: opts.onProgress }),
+        ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
+      });
+    const saveOutput = (text: string, suffix: string): string => {
+      const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.${suffix}.txt`;
+      const path = join(d.store.root, "receipts", name);
+      writeFileSync(path, text.split(/\r?\n/).slice(-200).join("\n"), { flag: "wx", mode: 0o600 });
+      return path;
+    };
+    const timeoutError = (out: Extract<ReviewExecOutcome, { kind: "timeout" }>): Error => {
+      const partial = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
+      const saved = partial === "" ? "" : `; partial output saved to ${saveOutput(partial, "timeout")}`;
+      return new Error(
+        `reviewer timed out: deadline ${duration(limitMs)} reached with ${out.bytes} B captured; killed it and wrote ` +
+          `no receipt${saved}`,
+      );
+    };
+    const firstRun = await runReviewer(cmd, argv, stdin);
+    if (firstRun.kind === "timeout") throw timeoutError(firstRun);
+    const res = firstRun.result;
+    const scanFirst = scanVerdicts(res.stdout);
     // A reviewer that cannot answer is a provider problem, not a verdict: retry once on the configured fallback so a
     // disabled or saturated primary never turns into a silent "no receipt" failure.
     const fallback = hook === undefined ? loadReviewSettings(d.store.root).fallbackModel : undefined;
-    const retry =
-      first.kind === "none" && fallback !== undefined && fallback !== model
-        ? await d
-            .exec(d.agentCmd, ["-p", "--no-session", "--model", fallback, "-"], execOptions(text))
-            .catch(() => undefined)
+    const retryRun =
+      scanFirst.kind === "none" && fallback !== undefined && fallback !== model
+        ? await runReviewer(d.agentCmd, ["-p", "--no-session", "--model", fallback, "-"], text).catch(() => undefined)
         : undefined;
+    if (retryRun?.kind === "timeout") throw timeoutError(retryRun);
+    const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;
     const answered = retry ?? res;
     const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;
     const scan = scanVerdicts(answered.stdout);
     if (answered.code !== 0 || scan.kind !== "verdict") {
-      const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.noverdict.txt`;
-      const diagnostic = join(d.store.root, "receipts", name);
-      writeFileSync(diagnostic, out.split(/\r?\n/).slice(-200).join("\n"), { flag: "wx", mode: 0o600 });
+      const diagnostic = saveOutput(out, "noverdict");
       const reason =
         answered.code !== 0
           ? `reviewer exited ${answered.code}${answered.stderr.trim() ? `: ${answered.stderr.trim()}` : ""}`
