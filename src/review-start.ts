@@ -4,9 +4,9 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { shq } from "./delivery.ts";
 import { isPrId } from "./gate.ts";
 import type { Deps } from "./harness.ts";
+import { paneCommand, paneShellFor, type PaneShell } from "./pane-shell.ts";
 import { Refusal } from "./refusal.ts";
 import { readSessionRef, writeSessionRef } from "./review-meta.ts";
 import {
@@ -24,6 +24,11 @@ import { formatRef, openSession, parseRef } from "./runtime/types.ts";
 
 const CLI = join(import.meta.dir, "cli.ts");
 
+/** The worker command a review pane runs: built for that pane's shell, never a POSIX line typed into PowerShell. */
+export function reviewWorkerCommand(exe: string, cli: string, pr: string, job: string, shell: PaneShell): string {
+  return paneCommand(exe, [cli, "review", pr, "--job", job], shell);
+}
+
 /** Opens the review's own session; the command starts the worker there, so it outlives the lead's CLI process. */
 async function openReviewSession(d: Deps, job: ReviewRunJob): Promise<string> {
   const rt = d.runtimes.default;
@@ -31,7 +36,7 @@ async function openReviewSession(d: Deps, job: ReviewRunJob): Promise<string> {
   // Stay in the lead's workspace so a review is a tab, never a new window: the lane rule on Windows depends on it.
   const lead = d.store.roles().lead;
   const group = self?.runtime === rt.kind ? self.group : lead?.runtime === rt.kind ? lead.group : undefined;
-  const command = `${shq(process.execPath)} ${shq(CLI)} review ${shq(job.pr)} --job ${shq(job.job)}`;
+  const command = reviewWorkerCommand(process.execPath, CLI, job.pr, job.job, paneShellFor(rt.kind));
   const ref = await openSession(
     rt,
     {

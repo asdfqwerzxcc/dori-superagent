@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { argvHasMarker, canonicalExe } from "../src/supervisors/marker.ts";
 import { PaneCloseFailed, PaneUnknown } from "../src/supervisors/panes.ts";
-import { paneCommand } from "../src/supervisors/units.ts";
+import { paneCommand } from "../src/pane-shell.ts";
 import { DUTY, FakeAdapter, pref, unitsOf } from "./ops-panes-fixture.ts";
 
 describe("pane placement", () => {
