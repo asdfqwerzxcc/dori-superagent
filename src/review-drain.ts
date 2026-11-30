@@ -6,16 +6,14 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
-import { HOSTNAME, processStartTime } from "./process-identity.ts";
-import { killReviewTree } from "./review-kill.ts";
-import { announceRun, claimMarker, pruneRuns, readSessionRef, releaseMarker } from "./review-meta.ts";
+import { HOSTNAME } from "./process-identity.ts";
+import { announceRun, claimMarker, pruneRuns, releaseMarker } from "./review-meta.ts";
+import { closeJobSession, settleDeadWorker, stopDeadReviewer } from "./review-stop.ts";
 import {
   activeJobs,
   duration,
-  firstLine,
   progressOf,
   readRunJob,
-  REVIEW_CLOSE_ATTEMPTS,
   REVIEW_LAUNCH_MS,
   REVIEW_SLOW_MS,
   runFiles,
@@ -25,7 +23,6 @@ import {
   workerState,
   writeRunJob,
 } from "./review-run.ts";
-import { parseRef } from "./runtime/types.ts";
 
 export type ReviewRunEvent = {
   readonly pr?: string;
@@ -35,6 +32,7 @@ export type ReviewRunEvent = {
     | "review-slow"
     | "review-done"
     | "review-failed"
+    | "review-stopping"
     | "review-record-dropped";
   readonly detail?: string;
 };
@@ -62,38 +60,6 @@ function dropInvalidRuns(root: string, events: ReviewRunEvent[]): void {
   }
 }
 
-/** Closes the review's tab once the job is terminal, retrying a bounded number of times before giving up. */
-async function closeJobSession(d: Deps, job: ReviewRunJob): Promise<void> {
-  if (job.sessionClosedAt !== undefined) return;
-  if (job.host !== undefined && job.host !== HOSTNAME) return;
-  const session = job.session ?? readSessionRef(d.store.root, job.job);
-  if (session === undefined) return;
-  const ref = parseRef(session);
-  if (ref === undefined) return;
-  const latest = readRunJob(runPath(d.store.root, job.job)) ?? job;
-  if (latest.sessionClosedAt !== undefined) return;
-  const attempts = (latest.sessionCloseAttempts ?? 0) + 1;
-  try {
-    await d.runtimes.for(ref).close(ref);
-    writeRunJob(d.store.root, { ...latest, sessionClosedAt: d.now(), sessionCloseAttempts: attempts });
-  } catch (e) {
-    const failed = { ...latest, sessionCloseAttempts: attempts, sessionCloseError: firstLine(e) };
-    // A bounded retry: a dead runtime must not retry forever, and a transient one gets another pass.
-    writeRunJob(d.store.root, attempts >= REVIEW_CLOSE_ATTEMPTS ? { ...failed, sessionClosedAt: d.now() } : failed);
-  }
-}
-
-/** A dead worker's reviewer is detached: kill its verified tree so a stalled model call cannot outlive the job. */
-function stopDeadReviewer(job: ReviewRunJob): void {
-  if (job.reviewerPid === undefined) return;
-  if (job.host !== undefined && job.host !== HOSTNAME) return;
-  if (job.reviewerStartTime === undefined || job.reviewerStartTime === null) return;
-  if (processStartTime(job.reviewerPid) !== job.reviewerStartTime) return;
-  const outcome = killReviewTree(job.reviewerPid);
-  if (!outcome.ok)
-    process.stderr.write(`dori: could not stop the dead review's reviewer (pid ${job.reviewerPid}): ${outcome.why}\n`);
-}
-
 /**
  * Reports the last progress row, notices a worker that died without a receipt, closes a finished review's session,
  * and tells the lead once when a review has run past `longMs`. A live review is never killed or shortened; a launching
@@ -116,6 +82,22 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
               : (job.error ?? "no reason given"),
         });
       await closeJobSession(d, job);
+      continue;
+    }
+    if (job.state === "stopping") {
+      if (job.host !== undefined && job.host !== HOSTNAME) continue;
+      const latest = readRunJob(runPath(d.store.root, job.job)) ?? job;
+      if (latest.state !== "stopping") continue;
+      const outcome = stopDeadReviewer(latest);
+      if (!outcome.gone) {
+        events.push({
+          pr: latest.pr,
+          action: "review-stopping",
+          detail: `reviewer ${latest.reviewerPid ?? "?"} still running${outcome.why === undefined ? "" : `: ${outcome.why}`}`,
+        });
+        continue;
+      }
+      await settleDeadWorker(d, latest, (event) => events.push(event));
       continue;
     }
     const elapsed = Math.max(0, d.now() - job.startedAt);
@@ -159,36 +141,20 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
     if (state === "dead") {
       const latest = readRunJob(runPath(d.store.root, job.job)) ?? job;
       if (latest.state !== "running") continue;
-      stopDeadReviewer(latest);
-      const receipt = latest.sha === undefined ? undefined : d.store.receipt(latest.pr, latest.sha);
-      if (receipt !== undefined) {
-        const done: ReviewRunJob = {
+      const outcome = stopDeadReviewer(latest);
+      if (!outcome.gone) {
+        const stopping: ReviewRunJob = {
           ...latest,
-          state: "done",
-          verdict: receipt.verdict,
-          sha: receipt.sha,
-          finishedAt: d.now(),
+          state: "stopping",
+          error:
+            `the review worker (pid ${latest.workerPid}) exited; its reviewer ` +
+            `(pid ${latest.reviewerPid ?? "?"}) is still running${outcome.why === undefined ? "" : `: ${outcome.why}`}`,
         };
-        writeRunJob(d.store.root, done);
-        if (await announceRun(d, done))
-          events.push({
-            pr: done.pr,
-            action: "review-done",
-            detail: `${receipt.verdict} receipt at ${receipt.sha.slice(0, 12)}`,
-          });
-        await closeJobSession(d, done);
+        writeRunJob(d.store.root, stopping);
+        events.push({ pr: stopping.pr, action: "review-stopping", detail: stopping.error ?? "reviewer still running" });
         continue;
       }
-      const failed: ReviewRunJob = {
-        ...latest,
-        state: "failed",
-        error: `the review worker (pid ${latest.workerPid}) exited without writing a receipt`,
-        finishedAt: d.now(),
-      };
-      writeRunJob(d.store.root, failed);
-      if (await announceRun(d, failed))
-        events.push({ pr: failed.pr, action: "review-failed", detail: failed.error ?? "worker exited" });
-      await closeJobSession(d, failed);
+      await settleDeadWorker(d, latest, (event) => events.push(event));
       continue;
     }
     events.push({

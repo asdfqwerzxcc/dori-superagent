@@ -37,7 +37,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
   const path = runPath(d.store.root, id);
   const initial = readRunJob(path);
   if (initial === undefined) throw new Refusal(`no review job ${id} under ${runsDir(d.store.root)}`);
-  if (initial.state === "done" || initial.state === "failed") return initial;
+  if (initial.state === "done" || initial.state === "failed" || initial.state === "stopping") return initial;
 
   const session = readSessionRef(d.store.root, id);
   let current: ReviewRunJob = {
@@ -112,7 +112,9 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
       onOutput,
       onHead: (sha) => persist({ sha }),
       onSpawn: (pid) => {
-        if (pid !== undefined) persist({ reviewerPid: pid, reviewerStartTime: processStartTime(pid) });
+        if (pid === undefined) return;
+        persist({ reviewerPid: pid });
+        persist({ reviewerStartTime: processStartTime(pid) });
       },
       onProgress,
       ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
@@ -129,16 +131,18 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     await announceRun(d, current);
     return current;
   } catch (e) {
-    const diagnostic = e instanceof ReviewTimeoutError ? e.diagnostic : undefined;
+    const timeout = e instanceof ReviewTimeoutError ? e : undefined;
+    const diagnostic = timeout?.diagnostic;
+    const stopping = timeout?.outcome.reported === true && !timeout.outcome.killed && !timeout.outcome.exited;
     persist({
-      state: "failed",
+      state: stopping ? "stopping" : "failed",
       error: firstLine(e),
       ...(diagnostic === undefined ? {} : { diagnostic }),
       ...progressFields(),
       heartbeatAt: d.now(),
-      finishedAt: d.now(),
+      ...(stopping ? {} : { finishedAt: d.now() }),
     });
-    await announceRun(d, current);
+    if (!stopping) await announceRun(d, current);
     return current;
   } finally {
     clearInterval(timer);

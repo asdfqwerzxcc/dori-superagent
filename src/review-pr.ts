@@ -20,11 +20,12 @@ import { CEILING_VARS } from "./worker-limits.ts";
 const HOOK_ARGV_LIMIT = 30_000;
 const LANE_BRANCH_RE = /^lane\/([a-z][a-z0-9-]{1,40})$/;
 
-/** A timeout that kept a partial-output file: the background row names it without parsing the message. */
+/** A timeout with its outcome, so a failed kill is retried and the row names the kept partial-output file. */
 export class ReviewTimeoutError extends Error {
   constructor(
     message: string,
-    readonly diagnostic: string,
+    readonly diagnostic: string | undefined,
+    readonly outcome: ReviewTimeout,
   ) {
     super(message);
   }
@@ -188,8 +189,10 @@ export async function review(
       const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
       const diagnostic = partial === "" ? undefined : saveOutput(partial, "timeout", true);
       const saved = diagnostic === undefined ? "" : `; partial output saved to ${diagnostic}`;
-      const message = `${timeoutReason(name, out, limitMs, deadlineAt - Date.now())}${saved}`;
-      return diagnostic === undefined ? new Error(message) : new ReviewTimeoutError(message, diagnostic);
+      const orphan =
+        out.killed || out.exited || out.pid === undefined ? "" : `; reviewer pid ${out.pid} may still be running`;
+      const message = `${timeoutReason(name, out, limitMs, deadlineAt - Date.now())}${saved}${orphan}`;
+      return new ReviewTimeoutError(message, diagnostic, out);
     };
     const primary = await runReviewer("primary reviewer", cmd, argv, stdin);
     if (primary.kind === "timeout") throw timeoutError("primary reviewer", primary);

@@ -24,10 +24,10 @@ export const REVIEW_LAUNCH_MS = 60_000;
 export const REVIEW_CLOSE_ATTEMPTS = 3;
 
 export const JOB_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
-const STATES = new Set<RunState>(["starting", "running", "done", "failed"]);
+const STATES = new Set<RunState>(["starting", "running", "stopping", "done", "failed"]);
 
 /** `starting` until the session is up, `running` while the worker writes the receipt, then one terminal state. */
-export type RunState = "starting" | "running" | "done" | "failed";
+export type RunState = "starting" | "running" | "stopping" | "done" | "failed";
 
 /** One background review: its PR, state, log, carrying session/process, and the last progress row. */
 export type ReviewRunJob = {
@@ -135,7 +135,7 @@ export function runFiles(root: string): { path: string; job: ReviewRunJob }[] {
 export const activeJobs = (root: string): ReviewRunJob[] =>
   runFiles(root)
     .map(({ job }) => job)
-    .filter((job) => job.state === "starting" || job.state === "running");
+    .filter((job) => job.state === "starting" || job.state === "running" || job.state === "stopping");
 
 /**
  * How many reviewers this host may run at once: free memory divided by one reviewer's private footprint, and zero

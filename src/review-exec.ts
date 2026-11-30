@@ -2,6 +2,7 @@
 // result instead of a promise that may never settle. A timeout is not a verdict, so the caller writes no receipt.
 
 import { killReviewTree } from "./review-kill.ts";
+import { stopOnSignals } from "./review-signals.ts";
 import { duration, REVIEW_PROGRESS_MS } from "./review-run.ts";
 import type { Exec, ExecOptions, ExecResult, SpawnedProcess } from "./runtime/exec.ts";
 
@@ -29,6 +30,12 @@ export type ReviewTimeout = {
   readonly reported: boolean;
   /** True only when a stop reported success: the tree kill, or the direct kill fallback. */
   readonly killed: boolean;
+  /** True when the exec settled during the kill grace: the process is gone, but it was not killed. */
+  readonly exited: boolean;
+  /** The reported pid, so a failed kill can still be named and retried. */
+  readonly pid?: number;
+  /** The last stop failure reason, when the kill did not succeed. */
+  readonly killError?: string;
   readonly elapsedMs: number;
   readonly bytes: number;
   readonly stdout: string;
@@ -38,7 +45,7 @@ export type ReviewTimeout = {
 export type ReviewExecOutcome = { readonly kind: "exit"; readonly result: ExecResult } | ReviewTimeout;
 
 /** Stops one reviewer tree; injectable so a test can make the kill itself fail. */
-export type KillTree = (pid: number) => { readonly ok: boolean };
+export type KillTree = (pid: number) => { readonly ok: boolean; readonly why?: string };
 
 export type ReviewExecOptions = {
   /** Milliseconds until the kill; zero or less reports a timeout without spawning. */
@@ -59,7 +66,11 @@ export function timeoutReason(name: string, out: ReviewTimeout, deadlineMs: numb
     return `the review deadline was already exhausted before the ${name} started (${budget}); nothing was spawned and no receipt was written`;
   if (!out.reported)
     return `the ${name} hit the deadline before reporting a process (${budget}); no receipt was written`;
-  const stop = out.killed ? "killed it" : "the kill failed, so it may still be running";
+  const stop = out.killed
+    ? "killed it"
+    : out.exited
+      ? "it exited during the kill grace"
+      : `the kill failed, so it may still be running${out.killError === undefined ? "" : ` (${out.killError})`}`;
   return `the ${name} timed out after ${duration(out.elapsedMs)} with ${out.bytes} B captured (${budget}); ${stop} and no receipt was written`;
 }
 
@@ -72,21 +83,27 @@ const emit = (sink: ((chunk: string) => void) | undefined, chunk: string): void 
   }
 };
 
+type StopOutcome = { readonly ok: boolean; readonly why?: string };
+
 /** Ends the reviewer and the tree it started; never throws, so a failing kill cannot stop the timeout. */
-function stop(proc: SpawnedProcess | undefined, killTree: KillTree): boolean {
-  if (proc === undefined) return false;
+function stop(proc: SpawnedProcess | undefined, killTree: KillTree): StopOutcome {
+  if (proc === undefined) return { ok: false, why: "no process handle" };
+  let why: string | undefined;
   if (proc.pid !== undefined) {
     try {
-      if (killTree(proc.pid).ok) return true;
-    } catch {
+      const outcome = killTree(proc.pid);
+      if (outcome.ok) return { ok: true };
+      why = outcome.why;
+    } catch (e) {
       // Fall through to the direct kill: a kill that throws must not stop the timeout.
+      why = e instanceof Error ? e.message : String(e);
     }
   }
   try {
     proc.kill();
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, why: why ?? (e instanceof Error ? e.message : String(e)) };
   }
 }
 
@@ -108,6 +125,7 @@ export async function execReview(
       spawned: false,
       reported: false,
       killed: false,
+      exited: false,
       elapsedMs: 0,
       bytes: 0,
       stdout: "",
@@ -123,34 +141,24 @@ export async function execReview(
   let timedOut = false;
   let reported = false;
   let killed = false;
+  let killError: string | undefined;
   let fire: () => void = () => {};
-  // The reviewer is detached, so a signal aimed at this process would leave it running: stop its tree, then re-raise.
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  let interrupted = false;
-  const onSignal = (signal: NodeJS.Signals): void => {
-    interrupted = true;
-    if (reported) killed = stop(proc, killTree) || killed;
-    for (const name of signals) process.removeListener(name, onSignal);
-    try {
-      process.kill(process.pid, signal);
-    } catch {
-      process.exit(1);
-    }
+  const recordStop = (outcome: StopOutcome): void => {
+    killed = outcome.ok || killed;
+    if (!outcome.ok && outcome.why !== undefined) killError = outcome.why;
   };
-  for (const signal of signals) {
-    try {
-      process.on(signal, onSignal);
-    } catch {
-      // The platform does not deliver this signal.
-    }
-  }
+  let interrupted = false;
+  const cleanupSignals = stopOnSignals(() => {
+    interrupted = true;
+    if (reported) recordStop(stop(proc, killTree));
+  });
   const deadlineHit = new Promise<"timeout">((resolve) => {
     fire = () => resolve("timeout");
   });
   const deadline = setTimeout(() => {
     timedOut = true;
     try {
-      killed = stop(proc, killTree) || killed;
+      recordStop(stop(proc, killTree));
     } finally {
       fire();
     }
@@ -176,7 +184,7 @@ export async function execReview(
       onSpawn: (p) => {
         proc = p;
         reported = true;
-        if (timedOut || interrupted) killed = stop(p, killTree) || killed;
+        if (timedOut || interrupted) recordStop(stop(p, killTree));
         options?.onSpawn?.(p);
       },
       onStdout: (chunk) => {
@@ -198,7 +206,7 @@ export async function execReview(
       deadlineHit.then(() => ({ kind: "timeout" as const })),
     ]);
     if (first.kind === "exit" && !timedOut) return { kind: "exit", result: first.result };
-    let settled = false;
+    let exited = false;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const grace = new Promise<undefined>((resolve) => {
       graceTimer = setTimeout(() => resolve(undefined), KILL_GRACE_MS);
@@ -206,20 +214,25 @@ export async function execReview(
     await Promise.race([
       pending.then(
         () => {
-          settled = true;
+          exited = true;
         },
         () => {
-          settled = true;
+          // A rejection while the process may still be alive is not an exit: try the kill again.
+          recordStop(stop(proc, killTree));
         },
       ),
       grace,
     ]);
     clearTimeout(graceTimer);
+    if (!killed && !exited && reported) recordStop(stop(proc, killTree));
     return {
       kind: "timeout",
       spawned: true,
       reported,
-      killed: killed || settled,
+      exited,
+      killed,
+      ...(proc?.pid === undefined ? {} : { pid: proc.pid }),
+      ...(killError === undefined ? {} : { killError }),
       elapsedMs: Date.now() - started,
       bytes,
       stdout,
@@ -227,10 +240,10 @@ export async function execReview(
     };
   } catch (e) {
     // An exec that fails after spawning must not leave the reviewer behind: stop its tree, then report.
-    if (reported) killed = stop(proc, killTree) || killed;
+    if (reported) recordStop(stop(proc, killTree));
     throw e;
   } finally {
-    for (const signal of signals) process.removeListener(signal, onSignal);
+    cleanupSignals();
     clearTimeout(deadline);
     clearInterval(beat);
   }

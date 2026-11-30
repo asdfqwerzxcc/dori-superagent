@@ -59,6 +59,7 @@ lead replaces it with `--restart`; nothing expires it for its age.
 
 The review runs in its own session, never as a `task`/subagent child of the lead pane. `dori review <owner/repo#N>
 --background` opens a tab in the lead's workspace, starts the worker there, prints `REVIEW_STARTED ...` and returns.
+The worker's cwd is the store root, and the caller's review path settings are forwarded as absolute paths.
 The worker fetches the PR head; a lane PR (head branch `lane/<key>` with a saved diff at that head) is rendered from
 `prompts/review-lane.md` with the saved lane diff and the lane's brief, and every other PR from `prompts/review.md` with
 the `gh pr diff`. A lane PR never calls `gh pr diff`, so a gh diff outage cannot block it, and its prompt's base is the

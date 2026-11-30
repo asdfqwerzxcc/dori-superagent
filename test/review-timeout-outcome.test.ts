@@ -10,6 +10,7 @@ import { review } from "../src/review-pr.ts";
 import { readRunJob } from "../src/review-run.ts";
 import { startBackgroundReview } from "../src/review-start.ts";
 import { runReviewJob } from "../src/review-worker.ts";
+import { spawnExec, type ExecOptions } from "../src/runtime/exec.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
@@ -164,5 +165,27 @@ describe("timeout outcomes", () => {
       if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
       else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
     }
+  });
+
+  test("the worker records the spawned reviewer pid and start time", async () => {
+    const { w, d } = setup();
+    gh(w);
+    writeFileSync(
+      join(d.store.root, "config.json"),
+      JSON.stringify({ hooks: { reviewCommand: [process.execPath, "-e", "setTimeout(() => {}, 60000)"] } }),
+    );
+    const fake = d.exec;
+    const deps = {
+      ...d,
+      exec: (cmd: string, argv: readonly string[], options?: ExecOptions) =>
+        cmd === "gh" ? fake(cmd, argv, options) : spawnExec(cmd, argv, options),
+    };
+    const started = await startBackgroundReview(deps, "o/r#96");
+    const done = await runReviewJob(deps, started.job.job, { timeoutMs: 300, progressMs: 50 });
+    expect(done.state).toBe("failed");
+    expect(done.reviewerPid).toBeDefined();
+    expect(typeof done.reviewerStartTime).toBe("number");
+    await waitForExit(done.reviewerPid);
+    expect(pidAlive(done.reviewerPid!)).toBe(false);
   });
 });

@@ -3,7 +3,7 @@
 // the parent's post-start write cannot race the worker's first running write.
 
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isPrId } from "./gate.ts";
 import type { Deps } from "./harness.ts";
 import { paneCommand, paneShellFor, type PaneShell } from "./pane-shell.ts";
@@ -24,7 +24,7 @@ import { formatRef, openSession, parseRef } from "./runtime/types.ts";
 
 const CLI = join(import.meta.dir, "cli.ts");
 
-/** The DORI_* settings the review worker reads; a token or other secret must not land in the pane's create argv. */
+/** The review settings the worker reads; a token or other secret must not land in the pane's create argv. */
 const REVIEW_ENV = [
   "DORI_REVIEW_TIMEOUT_MS",
   "DORI_AGENT_CMD",
@@ -33,16 +33,22 @@ const REVIEW_ENV = [
   "DORI_TELEMETRY",
   "DORI_HERDR_SESSION",
   "DORI_WORKTREES_DIR",
+  "DO_NOT_TRACK",
 ] as const;
 
-/** The caller's review settings for the worker pane; this store's home wins. A pane inherits no DORI vars. */
+const REVIEW_PATHS = new Set(["DORI_PROMPTS_DIR", "DORI_WORKTREES_DIR"]);
+
+/** The caller's review settings for the worker pane, in the create argv only; this store's home wins. */
 function reviewEnv(root: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of REVIEW_ENV) {
     const value = process.env[key];
-    if (value !== undefined) env[key] = value;
+    if (value === undefined) continue;
+    const path = REVIEW_PATHS.has(key);
+    const command = key === "DORI_AGENT_CMD" && (value.includes("/") || value.includes("\\"));
+    env[key] = (path || command) && !isAbsolute(value) ? resolve(value) : value;
   }
-  env["DORI_HOME"] = root;
+  env["DORI_HOME"] = resolve(root);
   return env;
 }
 
@@ -65,6 +71,7 @@ async function openReviewSession(d: Deps, job: ReviewRunJob): Promise<string> {
       name: `review-${job.job}`,
       role: "review",
       container: "tab",
+      // The worker's cwd is the store root; the forwarded path settings are absolute so it cannot change them.
       cwd: d.store.root,
       env: reviewEnv(d.store.root),
       ...(group === undefined ? {} : { group }),

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { paneShellFor, type PaneShell } from "../src/pane-shell.ts";
 import { reviewWorkerCommand, startBackgroundReview } from "../src/review-start.ts";
 import { setup } from "./harness-setup.ts";
@@ -41,11 +42,15 @@ describe("review worker command", () => {
     expect(line!.startsWith(shell === "powershell" ? "& '" : "'")).toBe(true);
   });
 
-  test("a background review forwards review DORI_* and excludes a token", async () => {
+  test("a background review forwards review settings in the create argv and excludes a token", async () => {
     const previous = process.env["DORI_REVIEW_TIMEOUT_MS"];
     const previousToken = process.env["DORI_DISCORD_TOKEN"];
+    const previousPrompts = process.env["DORI_PROMPTS_DIR"];
+    const previousTrack = process.env["DO_NOT_TRACK"];
     process.env["DORI_REVIEW_TIMEOUT_MS"] = "1234";
     process.env["DORI_DISCORD_TOKEN"] = "secret-token";
+    process.env["DORI_PROMPTS_DIR"] = "relative/prompts";
+    process.env["DO_NOT_TRACK"] = "1";
     try {
       const { w, d } = setup();
       await startBackgroundReview(d, "o/r#7");
@@ -53,13 +58,19 @@ describe("review worker command", () => {
         (call) => call.cmd === "herdr" && call.argv[0] === "tab" && call.argv[1] === "create",
       );
       expect(create?.argv).toContain("DORI_REVIEW_TIMEOUT_MS=1234");
-      expect(create?.argv).toContain(`DORI_HOME=${d.store.root}`);
+      expect(create?.argv).toContain(`DORI_PROMPTS_DIR=${resolve("relative/prompts")}`);
+      expect(create?.argv).toContain("DO_NOT_TRACK=1");
+      expect(create?.argv).toContain(`DORI_HOME=${resolve(d.store.root)}`);
       expect(create?.argv).not.toContain("DORI_DISCORD_TOKEN=secret-token");
     } finally {
       if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
       else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
       if (previousToken === undefined) delete process.env["DORI_DISCORD_TOKEN"];
       else process.env["DORI_DISCORD_TOKEN"] = previousToken;
+      if (previousPrompts === undefined) delete process.env["DORI_PROMPTS_DIR"];
+      else process.env["DORI_PROMPTS_DIR"] = previousPrompts;
+      if (previousTrack === undefined) delete process.env["DO_NOT_TRACK"];
+      else process.env["DO_NOT_TRACK"] = previousTrack;
     }
   });
 });

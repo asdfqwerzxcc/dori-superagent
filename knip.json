@@ -6,6 +6,7 @@
     "src/plugins/run.ts",
     "test/**/*.test.ts",
     "test/fixtures/out-of-tree-*.ts",
+    "test/fixtures/signal-review.ts",
     "test/fixtures/ensure-up-*.ts",
     "skills/dori-mode/scripts/test/**/*.test.ts",
     "skills/dori-mode/scripts/test/record-fetch.ts",
