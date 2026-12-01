@@ -51,7 +51,7 @@ export async function startLane(
   const briefText = readFileSync(briefFile, "utf8");
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
     // A body declaration that resolves to $DORI_HOME/teams/<team> names the checkout the operator has to create.
-    const team = briefRepoDeclaration(briefText);
+    const team = briefRepoDeclaration(briefText)?.hint;
     const teamPath = team === undefined ? undefined : resolve(d.store.root, team.repo);
     if (team !== undefined && teamPath !== undefined && containsPath(teamPath, cwd) && containsPath(cwd, teamPath))
       throw new Refusal(

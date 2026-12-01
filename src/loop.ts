@@ -3,7 +3,7 @@
 // never pushes and never edits a lane record; under a memory hold it may close an idle landed lane's
 // session (see loop-hold.ts). See docs/hourly-loop.md.
 import { log, MAX_ATTEMPTS } from "./backlog.ts";
-import { repoHintFromBrief } from "./brief-repo.ts";
+import { repoHintFromBrief, unboundRepoFromBrief } from "./brief-repo.ts";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
@@ -84,6 +84,11 @@ async function pull(
     let hint = item.repo;
     try {
       hint ??= repoHintFromBrief(item.brief, d.store.root);
+      const unbound = hint === undefined ? unboundRepoFromBrief(item.brief) : undefined;
+      if (unbound !== undefined)
+        throw new Error(
+          `the brief declares repo ${unbound}, which names no supported team checkout (ds-v4/, teams/design, teams/omo-stats, teams/pairbridge); point --repo at the checkout or remove the Repo: line`,
+        );
       await startLane(d, item.id, item.brief, {
         cwd: hint ?? item.cwd,
         ...(hint !== undefined ? { repo: hint } : {}),

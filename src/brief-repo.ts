@@ -32,16 +32,16 @@ export function repoHintFromBrief(file: string, home?: string): string | undefin
   const hint = briefRepo(text);
   if (hint !== undefined) return resolve(dirname(file), hint);
   if (home === undefined) return undefined;
-  const team = briefRepoDeclaration(text);
-  if (team === undefined) return undefined;
-  return team.path.startsWith("teams/") ? resolve(home, team.path) : resolve(dirname(file), team.path);
+  const declared = briefRepoDeclaration(text);
+  if (declared?.hint === undefined) return undefined;
+  return declared.path.startsWith("teams/") ? resolve(home, declared.path) : resolve(dirname(file), declared.path);
 }
 
 /** The team checkout a brief names, with the marker that named it and the origin repo that also identifies it. */
 export type BriefRepoHint = { readonly marker: string; readonly repo: string; readonly origin: string };
 
-/** A body declaration: the hint plus the path token exactly as the brief wrote it. */
-export type BriefRepoDeclaration = BriefRepoHint & { readonly path: string };
+/** A body declaration: the path token as the brief wrote it, with the team hint it names when it names one. */
+export type BriefRepoDeclaration = { readonly path: string; readonly hint?: BriefRepoHint };
 
 // Only these paths bind a brief to a repo today. `ds-v4/` is the design system's directory inside `teams/design`.
 const HINTS: readonly (BriefRepoHint & { readonly re: RegExp })[] = [
@@ -83,12 +83,27 @@ function withoutFences(text: string): string {
   return out.join("\n");
 }
 
-/** `text` with fenced blocks, HTML comments and inline code spans blanked out: a `Repo:` line in any of them is an
- * example, not a declaration. Other markdown containers are not modeled; this scan stays lexical. */
+/** `text` with blockquote lines and their lazy continuations blanked out: a `Repo:` line there is an example. */
+const withoutQuotes = (text: string): string => {
+  const out: string[] = [];
+  let quote = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim() === "") quote = false;
+    else if (/^\s*>/.test(line)) quote = true;
+    out.push(quote ? "" : line);
+  }
+  return out.join("\n");
+};
+
+/** `text` with fenced blocks, HTML comments (also unclosed), `<pre>` blocks and inline code spans blanked out: a `Repo:`
+ * line in any of them is an example, not a declaration. Other containers are not modeled; this scan stays lexical. */
 const withoutExamples = (text: string): string =>
-  withoutFences(text)
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/(`+)[\s\S]*?\1/g, " ");
+  withoutQuotes(
+    withoutFences(text)
+      .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+      .replace(/<pre[\s\S]*?(?:<\/pre>|$)/gi, "")
+      .replace(/(`+)[\s\S]*?\1/g, " "),
+  );
 
 /** The path a declaration token names, with a trailing period or comma dropped; undefined for markup, a protocol-relative
  * or scheme URL, or a token that does not start at a drive, root, `teams/` or a relative `.`/`..`. */
@@ -107,9 +122,9 @@ const hintOfPath = (path: string): BriefRepoHint | undefined => {
 };
 
 /** The team checkout a brief's body declares on a column-0 `Repo:` line, and only when every declaration names the same
- * team. The scan is purely lexical: lists, quotes, indented lines, markup, URLs, fenced blocks, HTML comments and code
- * spans (including multi-line spans) are blanked or rejected, while other containers such as a blockquote lazy
- * continuation are not modeled. A brief that merely discusses a team is left for the guard to refuse. */
+ * team or path. The scan is purely lexical: lists, quotes (including lazy continuations), indented lines, markup, URLs,
+ * fenced blocks, HTML comments, `<pre>` blocks and code spans (including multi-line spans) are blanked or rejected. A
+ * declaration that names no supported team is returned without a hint so the loop can refuse it. */
 export function briefRepoDeclaration(text: string): BriefRepoDeclaration | undefined {
   const declared = new Map<string, BriefRepoDeclaration>();
   for (const line of withoutExamples(text.replace(FRONT_MATTER, "")).split(/\r?\n/)) {
@@ -118,10 +133,23 @@ export function briefRepoDeclaration(text: string): BriefRepoDeclaration | undef
     const path = declaredPath(token);
     if (path === undefined) continue;
     const hint = hintOfPath(path);
-    if (hint === undefined) continue;
-    if (!declared.has(hint.repo)) declared.set(hint.repo, { ...hint, path });
+    const key = hint?.repo ?? path;
+    if (!declared.has(key)) declared.set(key, hint === undefined ? { path } : { path, hint });
   }
   return declared.size === 1 ? [...declared.values()][0] : undefined;
+}
+
+/** The path a brief file's body declares that names no supported team, or undefined when it binds a team or declares no
+ * checkout. The loop refuses it instead of starting the lane in the default cwd. */
+export function unboundRepoFromBrief(file: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  const declared = briefRepoDeclaration(text);
+  return declared !== undefined && declared.hint === undefined ? declared.path : undefined;
 }
 
 /** The team checkout a brief's text names anywhere outside the front matter, whichever marker it uses; undefined when it
