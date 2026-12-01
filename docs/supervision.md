@@ -271,6 +271,8 @@ than three beats — is stale.
 
 Because the decision is the lead's own pane, a `dori up` that finds a live lead opens no second workspace: it ensures
 the supervised units and prints one line, and only `dori up --retire-old true` opens a fresh lead and closes the old one.
+"Ensures" covers the whole pair: `dori up` asks `ensureSupervisors` when any recorded supervisor, the watchdog included,
+is missing or dead, while a live record is skipped and a call that spawns nothing waits on nothing.
 
 ## Roles under supervision
 

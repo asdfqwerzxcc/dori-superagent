@@ -134,13 +134,14 @@ describe("dori up", () => {
     expect(out).toBe("UP lead alive; ensuring units only (lead=w1:p1) units=panes");
   });
 
-  test("a live registered lead with the supervisor up is left as is: ensure is not asked", async () => {
+  test("a live registered lead with both supervisors up is left as is: ensure is not asked", async () => {
     const w = new World();
     w.addPane("w1:p1", "idle");
     const d = w.deps();
     const root = d.store.root;
     mkdirSync(join(root, "state"), { recursive: true });
     writeFileSync(join(root, "state", "supervisor-heartbeat"), new Date().toISOString());
+    writeFileSync(join(root, "state", "gateway-watchdog-heartbeat"), new Date().toISOString());
     d.store.setRole("lead", href("w1:p1"));
     const { out } = await captureIo(async () => {
       await up(d, "/w");

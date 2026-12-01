@@ -90,6 +90,28 @@ describe("record-based restarts", () => {
     ).toEqual([4343, 4444, 4545]);
   });
 
+  test("ensureSupervisors starts nothing and waits on nothing when both records are alive", async () => {
+    const home = recordedTree();
+    const slept: number[] = [];
+    let clock = 0;
+    let spawns = 0;
+    const health = await ensureSupervisors(home, 5_000, {
+      alive: (pid) => pid === 4242 || pid === 4646,
+      spawn: () => {
+        spawns += 1;
+        return 1;
+      },
+      sleep: async (ms) => {
+        slept.push(ms);
+        clock += ms;
+      },
+      now: () => clock,
+    });
+    expect(spawns).toBe(0);
+    expect(slept).toEqual([]);
+    expect(health.map((h) => h.name)).toEqual(["supervisor", "watchdog"]);
+  });
+
   test("ensureSupervisors leaves a live recorded supervisor alone and starts a missing pair", async () => {
     const home = recordedTree();
     const spawned: string[] = [];
