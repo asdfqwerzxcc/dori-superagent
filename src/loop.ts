@@ -83,7 +83,7 @@ async function pull(
     }
     let hint = item.repo;
     try {
-      hint ??= repoHintFromBrief(item.brief);
+      hint ??= repoHintFromBrief(item.brief, d.store.root);
       await startLane(d, item.id, item.brief, {
         cwd: hint ?? item.cwd,
         ...(hint !== undefined ? { repo: hint } : {}),

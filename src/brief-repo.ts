@@ -1,6 +1,6 @@
 // A backlog brief names the checkout its work belongs to: a `repo:` line in the leading front-matter block, or one of
-// the team paths a design / omo-stats brief carries. The loop starts the lane in that checkout, and a brief that names
-// another team's repo is refused before the lane writes a file in the wrong tree.
+// the team paths a design / omo-stats / pairbridge brief carries. The loop starts the lane in that checkout, and a brief
+// that names another team's repo is refused before the lane writes a file in the wrong tree.
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -18,9 +18,11 @@ export function briefRepo(text: string): string | undefined {
   return undefined;
 }
 
-/** The front-matter repo hint of a brief file, resolved against the brief's own directory (absolute paths pass through).
- * An unreadable brief has no hint; startLane reports the missing file in its own words. */
-export function repoHintFromBrief(file: string): string | undefined {
+/** The checkout a brief file points a lane at: its front-matter `repo:` line resolved beside the brief (absolute paths
+ * pass through), else the team checkout its body names resolved against `home`. An unreadable brief has no hint;
+ * startLane reports the missing file in its own words. `home` is the harness home a body marker resolves against; without
+ * it only the front-matter key counts. */
+export function repoHintFromBrief(file: string, home?: string): string | undefined {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -28,7 +30,10 @@ export function repoHintFromBrief(file: string): string | undefined {
     return undefined;
   }
   const hint = briefRepo(text);
-  return hint === undefined ? undefined : resolve(dirname(file), hint);
+  if (hint !== undefined) return resolve(dirname(file), hint);
+  if (home === undefined) return undefined;
+  const team = briefRepoHint(text);
+  return team === undefined ? undefined : resolve(home, team.repo);
 }
 
 /** The team checkout a brief names, with the marker that named it and the origin repo that also identifies it. */
@@ -39,11 +44,23 @@ const HINTS: readonly (BriefRepoHint & { readonly re: RegExp })[] = [
   { re: /ds-v4\//, marker: "ds-v4/", repo: "teams/design", origin: "dori-design-system" },
   { re: /teams\/design(?![\w-])/, marker: "teams/design", repo: "teams/design", origin: "dori-design-system" },
   { re: /teams\/omo-stats(?![\w-])/, marker: "teams/omo-stats", repo: "teams/omo-stats", origin: "omo-stats" },
+  { re: /teams\/pairbridge(?![\w-])/, marker: "teams/pairbridge", repo: "teams/pairbridge", origin: "pairbridge" },
 ];
+
+// A fenced block: its opening fence line through the closing fence, or the end of the text when it never closes.
+const FENCE = /(?:^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]{0,3}\1[ \t]*\r?(?=\n|$)|$)/g;
+
+/** `text` with fenced blocks and inline code spans blanked out: a marker quoted as an example never binds the brief. */
+const withoutCode = (text: string): string =>
+  text
+    .replace(FENCE, "\n")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/(`+)[\s\S]*?\1/g, " "))
+    .join("\n");
 
 /** The team checkout a brief's text names, whichever marker it uses; undefined when it names none. */
 export function briefRepoHint(text: string): BriefRepoHint | undefined {
-  const body = text.replace(FRONT_MATTER, "").replace(/\\/g, "/").toLowerCase();
+  const body = withoutCode(text.replace(FRONT_MATTER, "")).replace(/\\/g, "/").toLowerCase();
   const found = HINTS.find((hint) => hint.re.test(body));
   return found === undefined ? undefined : { marker: found.marker, repo: found.repo, origin: found.origin };
 }

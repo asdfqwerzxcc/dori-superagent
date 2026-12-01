@@ -10,6 +10,7 @@ import { setup } from "./loop-setup.ts";
 
 const DESIGN_ORIGIN = "https://github.com/asdfqwerzxcc/dori-design-system.git";
 const OMO_STATS_ORIGIN = "https://github.com/asdfqwerzxcc/omo-stats.git";
+const PAIRBRIDGE_ORIGIN = "https://github.com/asdfqwerzxcc/pairbridge.git";
 const DORI_ORIGIN = "https://github.com/sisyphuslabs/dori-superagent.git";
 
 /** fakeGit with a per-path toplevel and origin, so identity is the remote and never a path suffix. */
@@ -78,11 +79,15 @@ describe("backlog repo hints", () => {
     expect(d.store.item("old-item")!.log.at(-1)!.text).toContain(`repo=${repo}`);
   });
 
-  test("a design brief without a hint is refused by the loop with the repo message", async () => {
-    const { d } = setup();
+  test("a design brief whose team checkout has another origin is refused with the repo message", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "design");
+    mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "design.md");
     writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
     backlogAdd(d, "design-no-hint", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: DORI_ORIGIN });
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual([]);
     const finding = run.findings.find((f) => f.startsWith("start design-no-hint failed"));
@@ -91,6 +96,64 @@ describe("backlog repo hints", () => {
     expect(finding).toContain("repo:");
     expect(d.store.lane("design-no-hint")).toBeUndefined();
     expect(d.store.item("design-no-hint")).toMatchObject({ status: "open", startFailures: 1 });
+  });
+
+  for (const [team, origin] of [
+    ["design", DESIGN_ORIGIN],
+    ["omo-stats", OMO_STATS_ORIGIN],
+    ["pairbridge", PAIRBRIDGE_ORIGIN],
+  ] as const)
+    test(`a brief whose body names ${team} starts its lane in that checkout`, async () => {
+      const { w, d } = setup();
+      const repo = join(d.store.root, "teams", team);
+      mkdirSync(repo, { recursive: true });
+      const brief = join(d.store.root, `${team}-body.md`);
+      writeFileSync(brief, `# Work\n\nRepo: C:/Users/USER/.dori/teams/${team} (clone if missing).\n`);
+      const item = backlogAdd(d, `${team}-body`, brief, { cwd: d.store.root });
+      expect(item.repo).toBeUndefined();
+      fakeGit(w, { head: "a".repeat(40) });
+      gitAtCwd(w, { [repo]: origin });
+      const run = await loopTick(d, { force: true });
+      expect(run.started).toEqual([`${team}-body (p5)`]);
+      const lane = d.store.lane(`${team}-body`)!;
+      expect(lane.cwd).toBe(repo);
+      expect(lane.repo).toBe(repo);
+    });
+
+  test("a body marker naming another team still refuses the lane", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "design");
+    mkdirSync(repo, { recursive: true });
+    const brief = join(d.store.root, "cross-team.md");
+    writeFileSync(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
+    backlogAdd(d, "cross-team", brief, { cwd: d.store.root, repo });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: DESIGN_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start cross-team failed"))).toContain("belongs to teams/omo-stats");
+    expect(d.store.lane("cross-team")).toBeUndefined();
+  });
+
+  test("a marker quoted in a code span or a fenced block does not bind the brief", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "plain-checkout");
+    mkdirSync(repo, { recursive: true });
+    const stats = join(d.store.root, "teams", "omo-stats");
+    mkdirSync(stats, { recursive: true });
+    const brief = join(d.store.root, "quoted.md");
+    writeFileSync(
+      brief,
+      "---\nrepo: " +
+        repo +
+        "\n---\n\n# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``; this lane stays put.\n\n```\nRepo: teams/pairbridge\n```\n",
+    );
+    backlogAdd(d, "quoted", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [stats]: OMO_STATS_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["quoted (p5)"]);
+    expect(d.store.lane("quoted")!.cwd).toBe(repo);
   });
 
   test("the right checkout passes the guard, and an ad-hoc start in the wrong one is refused", async () => {
