@@ -16,7 +16,7 @@ import {
   withoutDevice,
   writeDevices,
 } from "./link-store.ts";
-import { formatDeviceTable } from "./link-table.ts";
+import { formatDeviceTable, sealLabel } from "./link-table.ts";
 import { Refusal } from "./refusal.ts";
 
 const POLL_TIMEOUT_MS = 3000;
@@ -136,6 +136,7 @@ const listDevices = async (d: Deps): Promise<number> => {
       name: device.name,
       address: device.address,
       online: status !== undefined,
+      seal: sealLabel(device),
       ...(status === undefined ? {} : { status }),
       ...(device.lastSeenAt === undefined ? {} : { lastSeenAt: device.lastSeenAt }),
     };

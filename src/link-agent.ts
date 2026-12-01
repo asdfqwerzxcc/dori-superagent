@@ -1,7 +1,12 @@
 import { hostname } from "node:os";
+import { handleExec } from "./link-agent-exec.ts";
 import { type AgentCert, ensureAgentCert } from "./link-cert.ts";
+import { bearer, json } from "./link-http.ts";
 import { isPairCode, newToken } from "./link-pair.ts";
-import { NAME_RE, authorizeAgentToken, consumePairCode, issueAgentToken } from "./link-store.ts";
+import { devicePublicKeyFrom, isDevicePublicKey, isE2eeSalt } from "./link-seal.ts";
+import { ensureAgentSealKey } from "./link-seal-store.ts";
+import { authorizeAgentToken, issueAgentToken, withTokenLock } from "./link-tokens.ts";
+import { NAME_RE, consumePairCode } from "./link-store.ts";
 import { type LinkStatus, collectStatus, systemProbe } from "./link-status.ts";
 import { Refusal } from "./refusal.ts";
 
@@ -24,16 +29,6 @@ export type AgentOptions = {
   log?: (line: string) => void;
 };
 
-const json = (status: number, body: unknown): Response =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
-const bearer = (req: Request): string | undefined => {
-  const header = req.headers.get("authorization");
-  if (header === null) return undefined;
-  const [scheme, token] = header.split(" ");
-  return scheme?.toLowerCase() === "bearer" && token !== undefined && token !== "" ? token : undefined;
-};
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const pair = async (req: Request, ctx: AgentContext): Promise<Response> => {
@@ -47,11 +42,30 @@ const pair = async (req: Request, ctx: AgentContext): Promise<Response> => {
   const code = typeof body["code"] === "string" ? body["code"] : "";
   const claimed = typeof body["name"] === "string" && body["name"] !== "" ? body["name"] : ctx.host;
   if (!NAME_RE.test(claimed)) return json(400, { error: `device name must match ${NAME_RE}` });
-  if (!isPairCode(code) || !consumePairCode(ctx.home, code, ctx.now()))
-    return json(403, { error: "pairing code rejected" });
-  const token = newToken();
-  issueAgentToken(ctx.home, claimed, token, ctx.now());
-  return json(200, { token, name: claimed, host: ctx.host, fingerprint: ctx.fingerprint });
+  const rawKey = body["deviceKey"];
+  const e2eeSalt = body["e2eeSalt"];
+  if (!isDevicePublicKey(rawKey))
+    return json(400, { error: "pair needs a public P-256 deviceKey (kty EC, crv P-256, x, y)" });
+  if (!isE2eeSalt(e2eeSalt)) return json(400, { error: "pair needs a 32-byte base64url e2eeSalt" });
+  const issued = await withTokenLock(ctx.home, async () => {
+    const agentKey = await ensureAgentSealKey(ctx.home);
+    if (!isPairCode(code) || !consumePairCode(ctx.home, code, ctx.now())) return undefined;
+    const token = newToken();
+    issueAgentToken(ctx.home, claimed, token, ctx.now(), {
+      deviceKey: devicePublicKeyFrom(rawKey),
+      e2eeSalt,
+    });
+    return { agentKey, token };
+  });
+  if (issued === undefined) return json(403, { error: "pairing code rejected" });
+  return json(200, {
+    token: issued.token,
+    name: claimed,
+    host: ctx.host,
+    fingerprint: ctx.fingerprint,
+    deviceKey: issued.agentKey.deviceKey,
+    e2eeSalt,
+  });
 };
 
 /** No token, no answer but the pairing route: /status is as closed as anything else the agent may grow later. */
@@ -67,6 +81,10 @@ export const handleAgentRequest = async (req: Request, ctx: AgentContext): Promi
       const token = bearer(req);
       if (token === undefined || !authorizeAgentToken(ctx.home, token)) return json(401, { error: "unauthorized" });
       return json(200, await ctx.status());
+    }
+    if (path === "/exec") {
+      if (req.method !== "POST") return json(405, { error: "POST /exec" });
+      return await handleExec(req, ctx);
     }
     return json(404, { error: "not found" });
   } catch (e) {

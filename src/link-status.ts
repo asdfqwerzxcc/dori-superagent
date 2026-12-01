@@ -1,7 +1,7 @@
 import { freemem, hostname, totalmem, uptime } from "node:os";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { countLiveLanes } from "./link-store.ts";
+import { countLiveLanes } from "./link-lanes.ts";
 import { Refusal } from "./refusal.ts";
 
 export type LinkStatus = {

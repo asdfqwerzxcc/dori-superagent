@@ -115,6 +115,8 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               pair this machine: the fingerprint is compared by a person, then the code
   dori devices                                poll every linked device's /status: CPU, RAM, sessions, last answer
   dori devices remove <name>                  forget a linked device
+  dori exec <device> [--cwd DIR] -- <command> [args...]
+                                              run a whitelisted command on a paired device over sealed /exec
   dori doctor [--json] [--online]             PASS/WARN/FAIL for this machine; --online also checks gh/glab auth
   dori status
 
@@ -153,6 +155,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "agent",
   "link",
   "devices",
+  "exec",
   "doctor",
 ]);
 
@@ -200,6 +203,10 @@ export function parse(argv: readonly string[]): Args {
   const flags = new Map<string, string[]>();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
+    if (a === "--") {
+      pos.push(...argv.slice(i + 1));
+      break;
+    }
     if (!a.startsWith("--")) {
       pos.push(a);
       continue;

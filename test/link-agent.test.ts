@@ -6,10 +6,18 @@ import { join } from "node:path";
 import { type AgentContext, handleAgentRequest } from "../src/link-agent.ts";
 import { agentCertPaths, ensureAgentCert } from "../src/link-cert.ts";
 import { CODE_TTL_MS, formatPairCode } from "../src/link-pair.ts";
-import { agentTokensPath, issuePairCode } from "../src/link-store.ts";
+import { agentTokensPath } from "../src/link-tokens.ts";
+import { issuePairCode } from "../src/link-store.ts";
 import type { LinkStatus } from "../src/link-status.ts";
 
 const NOW = 1_700_000_000_000;
+const DEVICE_KEY = {
+  kty: "EC",
+  crv: "P-256",
+  x: "QTWgc8n7e8hDiQWolvRgvzchK1vz-QuY_ZpgGz5jVso",
+  y: "qu6O8fHZNRJd_CTFxRUZVsRorDvKUKngwylK14v3pCQ",
+} as const;
+const SALT = "RfaIHE8Z1d61BszEexl22RMGlyDcc6NfCNKYjRoGhfc";
 const homes: string[] = [];
 const home = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "dori-agent-"));
@@ -46,7 +54,12 @@ const setup = () => {
   return { dir, cert, ctx };
 };
 
-const pairRequest = (body: unknown): Request =>
+const pairRequest = (body: Record<string, unknown>): Request =>
+  new Request("http://box2/pair", {
+    method: "POST",
+    body: JSON.stringify({ deviceKey: DEVICE_KEY, e2eeSalt: SALT, ...body }),
+  });
+const rawPairRequest = (body: unknown): Request =>
   new Request("http://box2/pair", { method: "POST", body: JSON.stringify(body) });
 const getRequest = (path: string, token?: string): Request =>
   new Request(`http://box2${path}`, {
@@ -78,11 +91,21 @@ describe("pairing and auth", () => {
     const code = issuePairCode(dir, { now: NOW, random: (n) => Buffer.alloc(n, 5) });
     const answer = await handleAgentRequest(pairRequest({ code: formatPairCode(code), name: "laptop" }), ctx);
     expect(answer.status).toBe(200);
-    const body = (await answer.json()) as { token: string; name: string; host: string; fingerprint: string };
+    const body = (await answer.json()) as {
+      token: string;
+      name: string;
+      host: string;
+      fingerprint: string;
+      deviceKey: { kty: string; crv: string; x: string; y: string };
+      e2eeSalt: string;
+    };
     expect(body.name).toBe("laptop");
     expect(body.host).toBe("box2");
     expect(body.fingerprint).toBe(ctx.fingerprint);
+    expect(body.e2eeSalt).toBe(SALT);
+    expect(body.deviceKey.kty).toBe("EC");
     expect(readFileSync(agentTokensPath(dir), "utf8")).not.toContain(body.token);
+    expect(readFileSync(agentTokensPath(dir), "utf8")).toContain(SALT);
 
     const authed = await handleAgentRequest(getRequest("/status", body.token), ctx);
     expect(authed.status).toBe(200);
@@ -90,6 +113,19 @@ describe("pairing and auth", () => {
     for (const token of [undefined, "not-a-token", `${body.token}x`])
       expect((await handleAgentRequest(getRequest("/status", token), ctx)).status).toBe(401);
     expect((await handleAgentRequest(getRequest("/status", body.token).clone(), ctx)).status).toBe(200);
+  });
+
+  test("a pair without a deviceKey or e2eeSalt is refused before the code is spent", async () => {
+    const { ctx } = setup();
+    const code = issuePairCode(ctx.home, { now: NOW });
+    expect((await handleAgentRequest(rawPairRequest({ code }), ctx)).status).toBe(400);
+    expect((await handleAgentRequest(rawPairRequest({ code, deviceKey: DEVICE_KEY }), ctx)).status).toBe(400);
+    expect((await handleAgentRequest(rawPairRequest({ code, e2eeSalt: SALT }), ctx)).status).toBe(400);
+    const good = await handleAgentRequest(pairRequest({ code }), ctx);
+    expect(good.status).toBe(200);
+    const body = (await good.json()) as { e2eeSalt: string; deviceKey: { kty: string } };
+    expect(body.e2eeSalt).toBe(SALT);
+    expect(body.deviceKey.kty).toBe("EC");
   });
 
   test("a code is one use: a replay, a typo and an expired code all answer 403", async () => {

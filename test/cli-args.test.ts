@@ -31,6 +31,12 @@ test("--name=value is that flag with that value, so it never swallows the next a
   expect(() => parse(["duty", "--once=false"])).toThrow("--once takes no value");
 });
 
+test("-- ends flag parsing so an exec command keeps its own flags", () => {
+  const a = parse(["exec", "box2", "--", "dori", "--help", "--cwd", "/x"]);
+  expect(a.pos).toEqual(["exec", "box2", "dori", "--help", "--cwd", "/x"]);
+  expect(a.flags.size).toBe(0);
+});
+
 test("--help before a command prints the usage and runs nothing", async () => {
   const { w, d } = setup();
   const before = w.calls.length;
