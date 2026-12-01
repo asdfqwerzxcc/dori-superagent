@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
+import { familyAddendum } from "./family-addendum.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
@@ -30,13 +31,15 @@ function laneSubject(d: Deps, key: string): Subject {
   const kickoff = (brief: string) => `Read your brief at ${brief} and execute it. Your lane key is ${key}.`;
   const save = (change: (l: Lane) => Lane): void => d.store.saveLane(change(d.store.lane(key) as Lane));
   const cwd = lane.worktree ?? lane.cwd;
+  const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
+  const tuned = familyAddendum(lane.model, lane.category);
   return {
     name: key,
     kind: "lane",
     from: lane.sessionRef,
     cwd,
     brief: () => readFileSync(lane.brief, "utf8"),
-    footer: prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS }),
+    footer: tuned === undefined ? footer : `${footer.trimEnd()}\n\n${tuned.text}\n`,
     logTail: lane.log.slice(-20).map((e) => `- ${new Date(e.at).toISOString()} ${e.kind}: ${e.text}`),
     ...(lane.sessionPath === undefined ? {} : { sessionPath: lane.sessionPath }),
     spec: (group) => ({

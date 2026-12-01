@@ -1,0 +1,7 @@
+bun run check      -> Checked 580 files in 482ms. No fixes applied.
+bun run typecheck  -> exit 0 (tsc --noEmit -p tsconfig.json; tsc --noEmit -p skills/dori-mode/scripts/tsconfig.json)
+bun run knip       -> Excellent, Knip found no issues.
+bun run lint:loc   -> LOC_OK 560 files
+bun run lint:ratchet -> every count matches the baseline
+bun test test/family-addenda.test.ts test/family-metric.test.ts -> 14 pass, 0 fail, 104 expect() calls
+bun run test       -> 1491 pass, 29 skip, 0 fail; Ran 1520 tests across 191 files [81.73s]
