@@ -75,6 +75,13 @@ HIGH unless the lane marked it `handed-off` with the recipient. A CLEAR verdict 
 `CLEAR/NOTES` report outcome — while the merge gate reads only CLEAR/BLOCK, so a note never blocks and a HIGH or MEDIUM
 finding never clears.
 
+The missing-evidence rule counts a skipped or todo test, an empty test body, a test that only calls the code without
+asserting and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) as
+**no evidence**: on the flash/default path a D3+ change that rests on such tests is HIGH, and on a high category an
+invariant whose only coverage is such a test is uncovered and therefore HIGH, while a stub test that is not load-bearing
+is a note. `prompts/review.md`, `prompts/review-lane.md` and `prompts/lane-footer.md` carry the same rule;
+`docs/workflow.md` mirrors it.
+
 `state/reviews/jobs/<job>.json` holds the job (`starting`, `running`, `done`, `failed`), the worker pid and start time,
 the last output line, the bytes captured, the heartbeat and the verdict or failure; the tab is recorded separately in
 `<job>.session`, so the start cannot overwrite the worker's first row. The worker rewrites the row every 30 seconds and
