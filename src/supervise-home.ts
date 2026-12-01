@@ -1,4 +1,6 @@
 import { isPluginEnabled, pluginHealth } from "./plugins/state.ts";
+import { cleanupLegacyPlugins } from "./plugins/legacy.ts";
+import { legacyPluginNames } from "./plugins/registry.ts";
 import { pluginRunEntry } from "./plugins/plugin.ts";
 import { ensureUpPlugin } from "./plugins/ensure-up.ts";
 import { pidAlive } from "./process-liveness.ts";
@@ -116,6 +118,22 @@ export async function superviseHome(home: string, opts: SuperviseHomeOptions): P
   const alive = opts.alive ?? pidAlive;
   const spawned = opts.spawn ?? spawnDetached;
   const log = opts.log ?? (() => {});
+  const currentRecord = supervisorRecord(home, "supervisor");
+  const preMerge =
+    currentRecord !== undefined &&
+    alive(currentRecord.pid) &&
+    (currentRecord.units ?? []).some((unit) => legacyPluginNames("discord-supervision").includes(unit.name));
+  if (preMerge) {
+    log("LEGACY_PLUGIN skipped=1 live_pre_merge_supervisor=1 next=dori restart");
+  } else {
+    const legacy = await cleanupLegacyPlugins(home, {
+      alive,
+      ...(opts.started === undefined ? {} : { started: opts.started }),
+      ...(opts.kill === undefined ? {} : { kill: opts.kill }),
+      ...(opts.sleep === undefined ? {} : { sleep: opts.sleep }),
+    });
+    for (const line of legacy.lines) log(line);
+  }
   const off = ensureUpOff(home);
   const enabled = isPluginEnabled(home, "ensure-up");
   const wantUp = enabled && !off;

@@ -9,7 +9,7 @@ import {
   watchedChannels,
   type DiscordMessage,
 } from "./discord.ts";
-import type { Plugin, PluginCtx } from "./plugin.ts";
+import type { PluginCtx } from "./plugin.ts";
 
 // A person's Discord message that no bot has answered is a lead problem, not a chat problem: the lead's turn may be
 // held by a child, its child may be stuck, its prompt may never have arrived, or the socket catch-up may have missed the
@@ -228,15 +228,3 @@ export async function checkSilence(
   }
   return counts;
 }
-
-export const silenceCheckPlugin: Plugin = {
-  name: "silence-check",
-  intervalMs: 60_000,
-  async run(ctx) {
-    await checkSilence(ctx);
-  },
-  status: (c) => {
-    const n = watchedChannels(readGatewayLast(c.home)).length;
-    return n === 0 ? "" : `${n} channel${n === 1 ? "" : "s"}`;
-  },
-};

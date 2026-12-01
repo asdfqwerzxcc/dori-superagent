@@ -32,14 +32,13 @@ describe("the UNITS line in dori up", () => {
       { name: "loop", pid: 13, pane: "w1:p3" },
       { name: "ensure-up", pid: 14, pane: "w1:p4" },
       { name: "update-check", pid: 15, pane: "w1:p5" },
-      { name: "gateway-catchup", pid: 16, pane: "w1:p6" },
-      { name: "silence-check", pid: 17, pane: "w1:p7" },
+      { name: "discord-supervision", pid: 16, pane: "w1:p6" },
     ]);
     const { out } = await captureIo(async () => {
       await up(d, "/w");
       return 0;
     });
-    expect(out).toContain("UNITS panes=6/7 headless=duty dead=none missing=none");
+    expect(out).toContain("UNITS panes=5/6 headless=duty dead=none missing=none");
     expect(out).not.toContain("snapshot=startup");
   });
 
@@ -54,7 +53,7 @@ describe("the UNITS line in dori up", () => {
       return 0;
     });
     expect(out).toContain(
-      "UNITS snapshot=startup panes=1/7 headless=none dead=none missing=duty,loop,ensure-up,update-check,gateway-catchup,silence-check",
+      "UNITS snapshot=startup panes=1/6 headless=none dead=none missing=duty,loop,ensure-up,update-check,discord-supervision",
     );
   });
 
@@ -68,7 +67,7 @@ describe("the UNITS line in dori up", () => {
       await up(d, "/w");
       return 0;
     });
-    expect(out).toContain("UNITS panes=1/7 headless=none dead=none missing=duty,loop,");
+    expect(out).toContain("UNITS panes=1/6 headless=none dead=none missing=duty,loop,");
     expect(out).not.toContain("snapshot=startup");
   });
 
@@ -84,15 +83,14 @@ describe("the UNITS line in dori up", () => {
       { name: "loop", pid: 13 },
       { name: "ensure-up", pid: 14, pane: "w1:p4" },
       { name: "update-check", pid: 15, pane: "w1:p5" },
-      { name: "gateway-catchup", pid: 16, pane: "w1:p6" },
-      { name: "silence-check", pid: 17, pane: "w1:p7" },
+      { name: "discord-supervision", pid: 16, pane: "w1:p6" },
     ]);
     const { out } = await captureIo(async () => {
       await up(d, "/w");
       return 0;
     });
     expect(out).toContain("loops=supervised");
-    expect(out).toContain("UNITS panes=6/7 headless=loop dead=none missing=none");
+    expect(out).toContain("UNITS panes=5/6 headless=loop dead=none missing=none");
   });
 
   test("a dead supervisor record and a headless home print no UNITS line", async () => {

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { cleanupLegacyPlugins, type LegacyCleanup } from "./plugins/legacy.ts";
 import { enabledPluginNames, isPluginEnabled, pluginHealth } from "./plugins/state.ts";
 import { ensureUpPlugin } from "./plugins/ensure-up.ts";
 import { pidAlive } from "./process-liveness.ts";
@@ -40,6 +41,8 @@ export type RestartResult = {
   readonly off: boolean;
   readonly retried: boolean;
   readonly missing: readonly string[];
+  /** `LEGACY_PLUGIN` lines from stopping the pre-merge Discord plugin processes. */
+  readonly legacy?: readonly string[];
 };
 
 /**
@@ -55,6 +58,7 @@ export function restartLines(r: RestartResult, units: "panes" | "headless"): str
     ...formatSupervised(r.health),
     formatUnitPlacement(r.health, r.expected),
     formatEnsureUp(r.ensureUp, r.off),
+    ...(r.legacy ?? []),
     ...(deduped === undefined ? [] : [deduped]),
     ...r.missing.map((part) => `RESTART MISSING ${printable(part)}`),
     verdict,
@@ -64,6 +68,7 @@ export function restartLines(r: RestartResult, units: "panes" | "headless"): str
 /** What a restart needs from outside; tests replace it to drive a partial failure and its retry without real processes. */
 type RestartIo = {
   readonly kill: () => Promise<readonly number[]>;
+  readonly cleanup: (home: string) => Promise<LegacyCleanup>;
   readonly dedupe: (home: string) => Promise<EnsureUpDedupe>;
   readonly ensure: (home: string, waitMs: number) => Promise<readonly SupervisorHealth[]>;
   readonly health: (home: string) => readonly SupervisorHealth[];
@@ -87,6 +92,7 @@ export async function restartSupervisors(
   const timeoutMs = opts.timeoutMs ?? 120_000;
   const io: RestartIo = {
     kill: () => killSupervisorTree(home),
+    cleanup: (homePath) => cleanupLegacyPlugins(homePath),
     dedupe: (homePath) => dedupeEnsureUp(homePath),
     ensure: ensureSupervisors,
     health: supervisorHealth,
@@ -99,7 +105,9 @@ export async function restartSupervisors(
   };
   const started = io.now();
   const killed = await io.kill(); // A replacement must not start while an old tree lives, or it exits as a duplicate.
-  for (let i = 0; i < 40 && killed.some(pidAlive); i++) await io.sleep(250);
+  const legacy = await io.cleanup(home);
+  const allKilled = [...killed, ...legacy.killed];
+  for (let i = 0; i < 40 && allKilled.some(pidAlive); i++) await io.sleep(250);
   // A child that was not in any record (a pane-mode loop, an idler on a held lock) is only visible now.
   const before = await io.dedupe(home);
   const keptFromCleanup = before.kept;
@@ -163,7 +171,11 @@ export async function restartSupervisors(
   const dedupeFailed = dupes.failed ?? [];
   const dedupeUnverified = dupes.unverified ?? [];
   const ok =
-    attempt.ok && (!wanted || ensureUpFinal.alive) && dedupeFailed.length === 0 && dedupeUnverified.length === 0;
+    attempt.ok &&
+    (!wanted || ensureUpFinal.alive) &&
+    dedupeFailed.length === 0 &&
+    dedupeUnverified.length === 0 &&
+    legacy.unverified.length === 0;
   const now = io.now();
   const wsAge = ageMs(beats[1]!, now);
   const missing = ok
@@ -180,11 +192,12 @@ export async function restartSupervisors(
         }),
         ...(dedupeFailed.length === 0 ? [] : [`ensure-up dedupe failed=${dedupeFailed.join(",")}`]),
         ...(dedupeUnverified.length === 0 ? [] : [`ensure-up dedupe unverified=${dedupeUnverified.join(",")}`]),
+        ...(legacy.unverified.length === 0 ? [] : [`legacy unverified=${legacy.unverified.join(",")}`]),
       ];
   return {
     ok,
     elapsedMs: now - started,
-    killed,
+    killed: allKilled,
     dupes,
     health: attempt.health,
     expected,
@@ -193,5 +206,6 @@ export async function restartSupervisors(
     off: !wanted,
     retried,
     missing,
+    ...(legacy.lines.length === 0 ? {} : { legacy: legacy.lines }),
   };
 }

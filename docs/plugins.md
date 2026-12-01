@@ -37,18 +37,31 @@ type PluginCtx = {
 | --- | --- | --- |
 | `ensure-up` | 20 s | `dori up` when `roles.json`'s lead is missing or its pane is `gone`. Reuses `src/supervisors/ensure-up.ts`; the lock directory `state/plugins/ensure-up.lock.d/` is the only gate, and `state/ensure-up.lock` is a pid mirror older releases read, never an admission check. Honours `state/ensure-up.off`. |
 | `update-check` | 5 min | Checks git and the omo/senpi packages once a day at 04:00 local (`UPDATECHECK_AT_HOUR`); notifies the lead. The 5 min tick exists so a restart cannot skip or drift the 04:00 slot (the next slot is persisted in `state/update-check-next`). |
-| `gateway-catchup` | 60 s | Delivers what Discord holds past `state/gateway-last.json` that no inbound file covers. Channels = the keys of `gateway-last.json` (or `DORI_WATCH_CHANNELS` on a cold start). |
-| `silence-check` | 60 s | Alerts the lead when a human Discord message stays unanswered: rungs at 5 min, 15 min and every 30 min after that, one per message per rung, keyed by message id in `state/silence-check.json`. Any newer bot message clears it. The alert names the message and the four causes to check: a blocked turn, a stuck child, a prompt that never arrived, a missed catch-up. |
+| `discord-supervision` | 60 s | One unit for both Discord duties, run concurrently, each under its own 30 s deadline. Catch-up: delivers what Discord holds past `state/gateway-last.json` that no inbound file covers, skipping bot messages, ids with a `state/inbound/<id>.json`, and messages younger than 10 s (the socket owns those); channels = the keys of `gateway-last.json` (or `DORI_WATCH_CHANNELS` on a cold start). Silence: alerts the lead when a human message stays unanswered, with rungs at 5 min, 15 min and every 30 min after that, one per message per rung, keyed by message id in `state/silence-check.json`; any newer bot message clears it. Each step catches its own failure and a step that outlives its deadline is skipped by the next tick, so a catch-up error or hang never suppresses an alert and a failed or hung alert never stops the sweep. |
 
-### Why `gateway-catchup` is an addition, not a move
+### Why the catch-up is a plugin addition, not a move
 
 The REST catch-up lives in `~/.dori/bin/discord-gateway.ts`, which is unversioned host code: moving it into `src/` is a
-separate lane that would have to re-test the socket path. This lane keeps the in-process timer working and adds the
-versioned plugin as a supervised backstop for the failure the timer cannot cover (a wedged or restarted gateway). The two
-cannot push one message twice: the plugin skips any message whose `state/inbound/<id>.json` already exists, and skips
-messages younger than 10 s (the socket owns those). The residual race is a message older than 10 s that the gateway's own
-timer is delivering in the same second; both paths then write the same inbound file and push the lead once each, which is
-visible in the gateway's log (its pane, or `loops.log` when running headless) as two `LEAD_PUSH` lines.
+separate lane that would have to re-test the socket path. The `discord-supervision` unit keeps that in-process timer
+working and adds the versioned sweep as a supervised backstop for the failure the timer cannot cover (a wedged or restarted
+gateway). The two cannot push one message twice: the sweep skips any message whose `state/inbound/<id>.json` already exists,
+and skips messages younger than 10 s (the socket owns those). The residual race is a message older than 10 s that the
+gateway's own timer is delivering in the same second; both paths then write the same inbound file and push the lead once
+each, which is visible in the gateway's log (its pane, or `loops.log` when running headless) as two `LEAD_PUSH` lines.
+
+### The merge and old homes
+
+`gateway-catchup` and `silence-check` are not plugin names any more; one child runs both duties, so `dori status`, the
+supervisor record, the `.tick` heartbeat and the plugin lock exist once under `discord-supervision`. Each duty keeps its
+own state: `state/gateway-last.json` is shared with the gateway and `state/silence-check.json` is the ladder's. A
+`state/plugins.json` written by an older release may still name either old plugin: the merged unit stays off while either
+name is disabled, because one unit cannot run half of itself, and `dori plugin enable discord-supervision` clears both old
+entries. The old processes are stopped, not ignored: at supervisor start and in `dori restart` (after the old tree is
+killed), a live pid whose OS start time matches an old record, lock or contender is terminated and the old files are
+removed (the `.tick` is a beat, not a start-time source); a live pid whose start time cannot be proven is kept and printed
+as `LEGACY_PLUGIN <name> ... unverified=<pids>` rather than guessed at. `dori up` skips the cleanup while a live
+pre-merge supervisor is present, prints `LEGACY_PLUGIN skipped=1 live_pre_merge_supervisor=1 next=dori restart`, and
+leaves the stack alone; run `dori restart` once after upgrading.
 
 ## Process model and files
 
@@ -64,15 +77,14 @@ is restarted after 5 s.
 | `state/plugins/<name>.lock` | plugin child | the historical compatibility file, `{ version: 1, pid, at, startedAt }`; the owner mirrors its record here so an older release's child reads a live pid and waits instead of meeting a directory. A live old-format holder with a fresh `.tick` is waited out; a dead holder, a holder whose tick is stale or missing while its claim is older than three beats, or an unreadable/truncated file is taken over (a corrupt file is replaced). A directory an earlier layout left at this path is migrated once its owner is stale |
 | `state/plugins/<name>.lock.d/owner.json` | plugin child | the lock directory: one child per plugin per home. `owner.json` is written to a temp file and renamed into place. A stale takeover takes a per-generation `O_EXCL` token, reads **only the directory's** owner inside it, and only then renames the directory, so a delayed loser cannot rename a fresh owner's lock and a dead historical file can never supply the generation. A dead holder, a 2 s start-time mismatch, or a null/corrupt start older than 30 s is stale; a fresh null start and an unreadable start are doubt and stay held. An ownerless directory is a claim in progress for 30 s, then recoverable. The rule applies to every plugin child, not only ensure-up |
 | `state/plugins/<name>.contenders/<pid>.json` | plugin child that lost the lock | `{ pid, at }` with the pid's OS start time, refreshed every 5 s; the waiting child does not write the shared tick. `dori up`/`dori restart` ends ensure-up's contenders but the kept loop (the lock holder is never ended in favour of an idle child; a failed kill stays listed as `failed=`); another plugin's contenders are left for that plugin's own host. Only a disabled plugin makes the waiting child exit |
-| `state/silence-check.json` | `silence-check` | `{ <channel>: { messageId, rung } }`, the last rung fired for that channel's newest unanswered human message |
+| `state/silence-check.json` | `discord-supervision` | `{ <channel>: { messageId, rung } }`, the last rung fired for that channel's newest unanswered human message |
 
 `dori status` prints one line per **enabled** plugin, so disabling removes exactly that line:
 
 ```
 PLUGIN ensure-up up pid=8368 hb=2s
 PLUGIN update-check up pid=3140 hb=3s (next 04:00)
-PLUGIN gateway-catchup up pid=9977 hb=4s
-PLUGIN silence-check up pid=9981 hb=5s (1 channel)
+PLUGIN discord-supervision up pid=9977 hb=4s (1 channel)
 ```
 
 A plugin is `up` only when its recorded pid is alive **and** its freshest beat is inside the 90 s window. `dori plugin
@@ -106,3 +118,10 @@ The supervisor needs no edit: it spawns `PLUGINS.map(...)`.
   disable stopping the running child.
 - `test/silence-check.test.ts`: the pure rung decision at fixed timestamps (4/6/16 min, duplicate, clear, older bot
   message), the alert block, one alert per rung through the state file, and a Discord error logging one line.
+- `test/discord-supervision.test.ts`: one registry entry, one heartbeat and one `dori status` line for the merged unit,
+  the ladder through the merged tick (6/16 min, once per rung), the socket-gap sweep's bot/inbound/10 s skips, per-step
+  failure isolation, and the legacy-disable rule.
+- `test/discord-supervision-isolation.test.ts`: a hung catch-up or silence step times out and the sibling still delivers;
+  a throwing silence step is one line and the next tick still sweeps.
+- `test/legacy-plugins.test.ts`: old record/tick/lock/contender pids are killed only on a start-time match; an unreadable
+  start is kept and reported `unverified`; a reused pid is not killed and the stale files are removed.

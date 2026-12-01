@@ -31,26 +31,27 @@ const homeWithState = (): string => {
 };
 
 const alive = (): boolean => true;
-const NAMES = ["ensure-up", "update-check", "gateway-catchup", "silence-check"];
+const NAMES = ["ensure-up", "update-check", "discord-supervision"];
 
 describe("plugin registry", () => {
   test("the registry is the explicit list, resolved by name in registry order", () => {
     expect(PLUGINS.map((p) => p.name)).toEqual(NAMES);
     expect(pluginByName("update-check")?.intervalMs).toBe(300_000);
     expect(pluginByName("ensure-up")?.intervalMs).toBe(20_000);
-    expect(pluginByName("gateway-catchup")?.intervalMs).toBe(60_000);
-    expect(pluginByName("silence-check")?.intervalMs).toBe(60_000);
+    expect(pluginByName("discord-supervision")?.intervalMs).toBe(60_000);
+    expect(pluginByName("gateway-catchup")).toBeUndefined();
+    expect(pluginByName("silence-check")).toBeUndefined();
     expect(pluginByName("nope")).toBeUndefined();
   });
 
   test("state/plugins.json disables exactly one plugin and leaves the rest enabled", () => {
     const home = homeWithState();
     expect(enabledPluginNames(home)).toEqual(NAMES);
-    writePluginsConfig(home, setPluginEnabled(home, "gateway-catchup", false));
-    expect(readPluginsConfig(home)).toEqual({ disabled: ["gateway-catchup"] });
-    expect(isPluginEnabled(home, "gateway-catchup")).toBe(false);
-    expect(enabledPluginNames(home)).toEqual(["ensure-up", "update-check", "silence-check"]);
-    writePluginsConfig(home, setPluginEnabled(home, "gateway-catchup", true));
+    writePluginsConfig(home, setPluginEnabled(home, "discord-supervision", false));
+    expect(readPluginsConfig(home)).toEqual({ disabled: ["discord-supervision"] });
+    expect(isPluginEnabled(home, "discord-supervision")).toBe(false);
+    expect(enabledPluginNames(home)).toEqual(["ensure-up", "update-check"]);
+    writePluginsConfig(home, setPluginEnabled(home, "discord-supervision", true));
     expect(enabledPluginNames(home)).toEqual(NAMES);
     expect(isPluginEnabled(home, "unregistered")).toBe(false);
   });
@@ -140,8 +141,8 @@ describe("plugin records, locks and lines", () => {
     });
     expect(pluginHealth(home, pluginByName("ensure-up")!, now + 300_000, alive).alive).toBe(false);
 
-    writePluginRecord(home, { name: "gateway-catchup", pid: 999_999, startedAt: now, at: now });
-    const dead = pluginHealth(home, pluginByName("gateway-catchup")!, now, () => false);
+    writePluginRecord(home, { name: "discord-supervision", pid: 999_999, startedAt: now, at: now });
+    const dead = pluginHealth(home, pluginByName("discord-supervision")!, now, () => false);
     expect(dead).toMatchObject({ pid: 999_999, alive: false });
   });
 
@@ -152,12 +153,11 @@ describe("plugin records, locks and lines", () => {
     expect(pluginLines(home, now + 1_000, alive)).toEqual([
       `PLUGIN ensure-up up pid=${process.pid} hb=1s`,
       `PLUGIN update-check up pid=${process.pid} hb=1s (next 04:00)`,
-      `PLUGIN gateway-catchup up pid=${process.pid} hb=1s`,
-      `PLUGIN silence-check up pid=${process.pid} hb=1s`,
+      `PLUGIN discord-supervision up pid=${process.pid} hb=1s`,
     ]);
 
     writePluginsConfig(home, setPluginEnabled(home, "update-check", false));
-    expect(pluginLines(home, now + 1_000, alive)).toHaveLength(3);
+    expect(pluginLines(home, now + 1_000, alive)).toHaveLength(2);
     expect(pluginListLines(home, now + 1_000, alive)).toContain("PLUGIN update-check disabled");
 
     writeFileSync(join(home, "state", "ensure-up.off"), "");
@@ -200,12 +200,12 @@ describe("dori plugin and dori status", () => {
         .split("\n")
         .filter((line) => line.startsWith("PLUGIN "));
 
-    expect(await pluginLinesOf()).toHaveLength(4);
+    expect(await pluginLinesOf()).toHaveLength(3);
     expect((await captureIo(async () => main(["plugin", "disable", "update-check"], d))).out).toBe(
       "PLUGIN update-check disabled",
     );
     const after = await pluginLinesOf();
-    expect(after).toHaveLength(3);
+    expect(after).toHaveLength(2);
     expect(after.some((line) => line.includes("update-check"))).toBe(false);
     expect(JSON.parse(readFileSync(join(home, "state", "plugins.json"), "utf8"))).toEqual({
       disabled: ["update-check"],
@@ -215,7 +215,7 @@ describe("dori plugin and dori status", () => {
     expect((await captureIo(async () => main(["plugin", "enable", "update-check"], d))).out).toBe(
       "PLUGIN update-check enabled",
     );
-    expect(await pluginLinesOf()).toHaveLength(4);
+    expect(await pluginLinesOf()).toHaveLength(3);
   });
 
   test("a disabled ensure-up is not waited for by the supervised half", async () => {
@@ -236,6 +236,6 @@ describe("dori plugin and dori status", () => {
       (e: unknown) => e,
     );
     expect(String((failure as Error).message)).toContain("unknown plugin ghost");
-    expect(String((failure as Error).message)).toContain("ensure-up, update-check, gateway-catchup, silence-check");
+    expect(String((failure as Error).message)).toContain("ensure-up, update-check, discord-supervision");
   });
 });
