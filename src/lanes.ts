@@ -11,7 +11,7 @@ import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
-import { openSession, type SessionRef } from "./runtime/types.ts";
+import { AGENT_SESSION_KINDS, openSession, type SessionRef } from "./runtime/types.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 
@@ -99,13 +99,14 @@ export async function startLane(
   }
   const laneCwd = worktree ?? cwd;
   const briefPath = d.store.briefPath(key);
-  const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
   const model = opts.model?.trim() || undefined;
   const category = opts.category?.trim() || undefined;
-  const tuned = familyAddendum(model, category);
-  const addendum = tuned === undefined ? "" : `\n${tuned.text}\n`;
+  let tuned: ReturnType<typeof familyAddendum>;
   let ref: SessionRef;
   try {
+    const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
+    tuned = familyAddendum(model, category);
+    const addendum = tuned === undefined ? "" : `\n${tuned.text}\n`;
     await Bun.write(briefPath, `${briefText.trimEnd()}\n\n${footer}${addendum}`);
 
     // The group is the caller's own when it runs in a session of the selected runtime (a lane opened from the lead's
@@ -117,6 +118,7 @@ export async function startLane(
       (self?.runtime === rt.kind ? self.group : undefined) ??
       (rt.kind === "herdr" ? await rt.createGroup("dori", laneCwd) : groupId(d.store.root));
     const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
+    const hosted = AGENT_SESSION_KINDS.has(rt.kind);
     ref = await openSession(
       rt,
       {
@@ -126,8 +128,11 @@ export async function startLane(
         cwd: laneCwd,
         env: { DORI_LANE: key, DORI_HOME: d.store.root },
         group,
+        ...(hosted && model !== undefined ? { model } : {}),
       },
-      `${d.agentCmd} ${shq(kickoff)}`,
+      hosted || model === undefined
+        ? `${d.agentCmd} ${shq(kickoff)}`
+        : `${d.agentCmd} --model ${shq(model)} ${shq(kickoff)}`,
     );
   } catch (e) {
     // No pane exists yet, so the tree this start made would only block a retry.
@@ -148,6 +153,7 @@ export async function startLane(
     ...(repo !== undefined && baseSha !== undefined ? { repo, baseSha, tipSha: baseSha } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(category !== undefined ? { category } : {}),
+    ...(tuned !== undefined ? { addendum: tuned.family } : {}),
     status: "working",
     createdAt: now,
     lastActivityAt: now,

@@ -5,6 +5,7 @@
 import { log, MAX_ATTEMPTS } from "./backlog.ts";
 import { repoHintFromBrief, unboundRepoFromBrief } from "./brief-repo.ts";
 import type { Deps } from "./harness.ts";
+import { loadLaneDefaults } from "./lane-defaults.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
 import { audit, HOUR } from "./loop-audit.ts";
@@ -33,6 +34,7 @@ async function pull(
   nonce: string,
 ): Promise<PullOutcome> {
   const host = d.host();
+  const laneDefaults = loadLaneDefaults(d.store.root);
   const lanes = d.store.lanes().filter((l) => isOpenLane(l.status));
   const open = lanes.length;
   const served = new Set(lanes.map((l) => l.item ?? l.key));
@@ -93,6 +95,8 @@ async function pull(
         cwd: hint ?? item.cwd,
         ...(hint !== undefined ? { repo: hint } : {}),
         item: item.id,
+        ...(laneDefaults.model !== undefined ? { model: laneDefaults.model } : {}),
+        ...(laneDefaults.category !== undefined ? { category: laneDefaults.category } : {}),
       });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);

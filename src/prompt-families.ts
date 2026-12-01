@@ -16,9 +16,10 @@ const PATTERNS: readonly (readonly [Family, RegExp])[] = [
 
 /** `opencode-go/deepseek-v4.1-flash` -> `deepseek`; a model with no known family -> undefined. */
 export const familyOf = (model: string | undefined): Family | undefined => {
-  const text = model?.trim();
+  const text = model?.trim().toLowerCase();
   if (!text) return undefined;
-  return PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+  const name = text.slice(text.lastIndexOf("/") + 1);
+  return PATTERNS.find(([, pattern]) => pattern.test(name))?.[0];
 };
 
 export const isHighCategory = (category: string | undefined): boolean => {

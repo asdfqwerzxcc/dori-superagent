@@ -58,8 +58,6 @@ When the lead says pause or stop, or a ceiling is reached, leave a checkpoint a 
 5. Report `--status waiting` with that state file path and the first action on resume, then end the turn. Do not keep working, and do not ask the human.
 6. On the next turn, read the state file before any other work and resume from its next-action line.
 
-<!-- since: 2d22d7c -->
-
 ## Family addendum: deepseek
 
 1. Read the brief's checks and stop condition before you edit; quote the line each change serves.

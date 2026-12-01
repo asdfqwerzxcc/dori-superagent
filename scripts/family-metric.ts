@@ -2,14 +2,15 @@
  * The keep-only-if-it-helps metric for the per-family prompt addenda.
  *
  * `bun scripts/family-metric.ts [--root DIR] [--from YYYY-MM-DD] [--to YYYY-MM-DD]` reads lane records and lane gate
- * receipts, groups them by model family, and prints lanes, rounds to CLEAR, BLOCK count, failed gates and median lane
- * duration. `--from`/`--to` are inclusive UTC dates; omitting them covers every record.
+ * receipts, groups tuned lanes by the addendum recorded at start, and prints lanes, rounds to CLEAR, BLOCK count, failed
+ * gates and median lane duration. `--from`/`--to` are inclusive UTC dates; omitting them covers every record. Receipts
+ * count only from the lane's start, so a restarted key's older receipts never join the new lane.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { one, parse } from "../src/cli-args.ts";
-import { FAMILIES, familyOf, type Family } from "../src/prompt-families.ts";
+import { FAMILIES, type Family } from "../src/prompt-families.ts";
 
 const DAY_MS = 86_400_000;
 const FAILED_VERDICTS: ReadonlySet<string> = new Set(["reviewer_timeout", "reviewer_empty", "review_partial"]);
@@ -27,12 +28,7 @@ export type FamilyRow = {
 
 export type MetricOptions = { readonly root: string; readonly from?: string; readonly to?: string };
 
-type LaneRecord = {
-  readonly key: string;
-  readonly model: string | undefined;
-  readonly start?: number;
-  readonly ready?: number;
-};
+type LaneRecord = { key: string; model?: string; addendum?: Family; start?: number; ready?: number };
 type Receipt = { readonly verdict: string; readonly at: number };
 type Bucket = {
   lanes: number;
@@ -45,6 +41,9 @@ type Bucket = {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
+
+const isFamily = (value: unknown): value is Family =>
+  typeof value === "string" && (FAMILIES as readonly string[]).includes(value);
 
 const timeOf = (value: unknown): number | undefined => {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -64,35 +63,50 @@ const readJson = (file: string): unknown => {
 const laneRecord = (file: string, raw: unknown): LaneRecord => {
   const named = field(raw, "key");
   const model = field(raw, "model");
+  const addendum = field(raw, "addendum");
   const start = timeOf(field(raw, "createdAt")) ?? timeOf(field(raw, "openedAt"));
   const ready = timeOf(field(field(raw, "final"), "at")) ?? timeOf(field(field(raw, "claim"), "at"));
   return {
     key: typeof named === "string" ? named : file.replace(/\.json$/, ""),
-    model: typeof model === "string" ? model : undefined,
+    ...(typeof model === "string" ? { model } : {}),
+    ...(isFamily(addendum) ? { addendum } : {}),
     ...(start === undefined ? {} : { start }),
     ...(ready === undefined ? {} : { ready }),
   };
 };
 
-const readLanes = (root: string): Map<string, LaneRecord> => {
+const readDir = (dir: string): Map<string, LaneRecord> => {
   const lanes = new Map<string, LaneRecord>();
-  for (const dir of [join(root, "lanes"), join(root, "state", "lanes")]) {
-    let files: string[];
-    try {
-      files = readdirSync(dir)
-        .filter((file) => file.endsWith(".json"))
-        .sort();
-    } catch {
-      continue;
-    }
-    for (const file of files) {
-      const raw = readJson(join(dir, file));
-      if (!isRecord(raw)) continue;
-      const lane = laneRecord(file, raw);
-      if (!lanes.has(lane.key)) lanes.set(lane.key, lane);
-    }
+  let files: string[];
+  try {
+    files = readdirSync(dir)
+      .filter((file) => file.endsWith(".json"))
+      .sort();
+  } catch {
+    return lanes;
+  }
+  for (const file of files) {
+    const raw = readJson(join(dir, file));
+    if (!isRecord(raw)) continue;
+    const lane = laneRecord(file, raw);
+    if (!lanes.has(lane.key)) lanes.set(lane.key, lane);
   }
   return lanes;
+};
+
+/** Current records win; legacy records only fill a missing model/addendum/start for the same key, never add keys. */
+const readLanes = (root: string): Map<string, LaneRecord> => {
+  const current = readDir(join(root, "lanes"));
+  const legacy = readDir(join(root, "state", "lanes"));
+  if (current.size === 0) return legacy;
+  for (const [key, lane] of current) {
+    const old = legacy.get(key);
+    if (old === undefined) continue;
+    if (lane.model === undefined && old.model !== undefined) lane.model = old.model;
+    if (lane.addendum === undefined && old.addendum !== undefined) lane.addendum = old.addendum;
+    if (lane.start === undefined && old.start !== undefined) lane.start = old.start;
+  }
+  return current;
 };
 
 const readReceipts = (root: string): Map<string, Receipt[]> => {
@@ -144,11 +158,12 @@ export const computeFamilyMetrics = (opts: MetricOptions): FamilyRow[] => {
   for (const lane of lanes.values()) {
     if (from !== undefined && (lane.start === undefined || lane.start < from)) continue;
     if (to !== undefined && (lane.start === undefined || lane.start >= to)) continue;
-    const bucket = buckets.get(familyOf(lane.model) ?? "unknown")!;
+    const bucket = buckets.get(lane.addendum ?? "unknown")!;
     bucket.lanes++;
     if (lane.start !== undefined && lane.ready !== undefined && lane.ready >= lane.start)
       bucket.durations.push(lane.ready - lane.start);
     const rounds = (receipts.get(lane.key) ?? [])
+      .filter((r) => lane.start === undefined || r.at >= lane.start)
       .filter((r) => (from === undefined || r.at >= from) && (to === undefined || r.at < to))
       .sort((a, b) => a.at - b.at);
     bucket.blocks += rounds.filter((r) => r.verdict === "BLOCK").length;

@@ -9,6 +9,13 @@ const SUMMARY_SIDE = 2_000;
 /** A lane brief is inlined because the reviewer has no tools; cap it so a huge brief cannot crowd out the diff. */
 const BRIEF_CAP = 12_000;
 const FOOTER_MARK = "## Lane rules (added by dori for lane ";
+const ADDENDUM_MARK = "\n## Family addendum:";
+
+/** The reviewer's contract: the rendered lane brief without the family addendum (procedural tuning, not the brief). */
+export function laneContract(text: string): string {
+  const at = text.indexOf(ADDENDUM_MARK);
+  return (at < 0 ? text : text.slice(0, at)).trimEnd();
+}
 
 /** Cap the user brief but keep the lane contract `startLane` appends: the footer is the contract's final copy. */
 export function capBrief(text: string): string {

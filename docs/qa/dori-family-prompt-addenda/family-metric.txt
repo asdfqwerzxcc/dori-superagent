@@ -1,11 +1,7 @@
-Fixture: synthetic lanes and receipts shaped like test/family-metric.test.ts (six families plus unknown).
+Fixture: test/family-metric.test.ts (lanes a,b,c,d; six receipts; addendum recorded on the tuned lanes).
 Command: bun scripts/family-metric.ts --root <fixture> --from 2026-11-01 --to 2026-11-10
 
 family    lanes  roundsToClear  blocks  failedGates  medianDuration
 deepseek      2              2       1            1             50m
-glm           1              -       1            0             25m
-kimi          1              1       0            0             90m
-qwen          1              2       0            1             35m
-gpt           1              1       0            0             20m
-claude        1              2       1            0             55m
+glm           1              -       1            0               -
 unknown       1              1       0            0             30m

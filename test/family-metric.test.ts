@@ -16,11 +16,19 @@ const home = (): string => {
   return root;
 };
 
-const lane = (root: string, key: string, model: string | undefined, createdAt: number, ready?: number): void => {
+const lane = (
+  root: string,
+  key: string,
+  model: string | undefined,
+  createdAt: number,
+  ready?: number,
+  addendum?: string,
+): void => {
   const record = {
     key,
     createdAt,
     ...(model === undefined ? {} : { model }),
+    ...(addendum === undefined ? {} : { addendum }),
     ...(ready === undefined ? {} : { final: { at: ready } }),
   };
   writeFileSync(join(root, "lanes", `${key}.json`), JSON.stringify(record));
@@ -42,9 +50,9 @@ const byFamily = (root: string, from?: string, to?: string) =>
 
 const fixture = (): string => {
   const root = home();
-  lane(root, "a", "opencode-go/deepseek-v4.1-flash", START, START + 40 * MIN);
-  lane(root, "b", "opencode-go/deepseek-v4.1-flash", START + DAY, START + DAY + 60 * MIN);
-  lane(root, "c", "glm-5.3-flash", START + 2 * DAY);
+  lane(root, "a", "opencode-go/deepseek-v4.1-flash", START, START + 40 * MIN, "deepseek");
+  lane(root, "b", "opencode-go/deepseek-v4.1-flash", START + DAY, START + DAY + 60 * MIN, "deepseek");
+  lane(root, "c", "glm-5.3-flash", START + 2 * DAY, undefined, "glm");
   lane(root, "d", "acme/mystery-1", START + 3 * DAY, START + 3 * DAY + 30 * MIN);
   receipt(root, "a", "a".repeat(40), "BLOCK", START + 10 * MIN);
   receipt(root, "a", "b".repeat(40), "reviewer_timeout", START + 15 * MIN);
@@ -56,7 +64,7 @@ const fixture = (): string => {
 };
 
 describe("family metric", () => {
-  test("fixture: per-family lanes, rounds to CLEAR, BLOCKs, failed gates and median duration", () => {
+  test("fixture: tuned lanes group by the addendum; unknown lanes stay separate", () => {
     const by = byFamily(fixture());
     expect(by["deepseek"]!.lanes).toBe(2);
     expect(by["deepseek"]!.roundsToClear).toBe(2);
@@ -95,8 +103,9 @@ describe("family metric", () => {
       }),
     );
     const by = byFamily(root);
-    expect(by["glm"]!.lanes).toBe(1);
-    expect(by["glm"]!.medianDurationMs).toBe(60 * MIN);
+    expect(by["unknown"]!.lanes).toBe(1);
+    expect(by["unknown"]!.medianDurationMs).toBe(60 * MIN);
+    expect(by["glm"]).toBeUndefined();
   });
 
   test("the current lanes directory wins over a duplicate key in state/lanes", () => {
@@ -106,10 +115,35 @@ describe("family metric", () => {
       join(root, "state", "lanes", "same.json"),
       JSON.stringify({ key: "same", model: "glm-5.3-flash", createdAt: START }),
     );
-    lane(root, "same", "opencode-go/deepseek-v4.1-flash", START);
+    lane(root, "same", undefined, START, undefined, "deepseek");
     const by = byFamily(root);
     expect(by["deepseek"]!.lanes).toBe(1);
     expect(by["glm"]).toBeUndefined();
+  });
+
+  test("legacy-only keys are ignored once current records exist", () => {
+    const root = home();
+    mkdirSync(join(root, "state", "lanes"), { recursive: true });
+    writeFileSync(
+      join(root, "state", "lanes", "legacy.json"),
+      JSON.stringify({ key: "legacy", model: "glm-5.3-flash", addendum: "glm", createdAt: START }),
+    );
+    lane(root, "current", undefined, START);
+    const by = byFamily(root);
+    expect(by["unknown"]!.lanes).toBe(1);
+    expect(by["glm"]).toBeUndefined();
+  });
+
+  test("receipts before a restarted lane's start never join the new run", () => {
+    const root = home();
+    lane(root, "restarted", "opencode-go/deepseek-v4.1-flash", START, START + 60 * MIN, "deepseek");
+    receipt(root, "restarted", "a".repeat(40), "CLEAR", START - 10 * MIN);
+    receipt(root, "restarted", "b".repeat(40), "BLOCK", START + 10 * MIN);
+    receipt(root, "restarted", "c".repeat(40), "CLEAR", START + 20 * MIN);
+    const by = byFamily(root);
+    expect(by["deepseek"]!.lanes).toBe(1);
+    expect(by["deepseek"]!.roundsToClear).toBe(2);
+    expect(by["deepseek"]!.blocks).toBe(1);
   });
 
   test("the CLI prints the fixture table", async () => {
@@ -131,6 +165,8 @@ describe("family metric", () => {
     expect(await proc.exited).toBe(0);
     expect(out).toContain("roundsToClear");
     expect(out).toMatch(/deepseek\s+2\s+2\s+1\s+1\s+50m/);
+    expect(out).toMatch(/glm\s+1\s+-\s+1\s+0\s+-/);
+    expect(out).toMatch(/unknown\s+1\s+1\s+0\s+0\s+30m/);
     expect(formatFamilyMetrics(computeFamilyMetrics({ root }))).toContain("unknown");
   });
 });
