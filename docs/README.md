@@ -12,6 +12,7 @@
 | [hourly-loop.md](hourly-loop.md) | 구현 | 시간당 루프: 백로그 시작·동기화·질문 |
 | [supervision.md](supervision.md) | 구현 | supervisor·watchdog·플러그인 상주 구조 |
 | [review.md](review.md) | 구현 | 리뷰 게이트와 영수증 |
+| [prompts.md](prompts.md) | 구현 | 모델 패밀리별 프롬프트 애덴덤: 선택, `family-metric.ts`, 유지/되돌림 규율 |
 | [dori-repo-ops.md](dori-repo-ops.md) | 구현 | **dori 저장소 자체** 운영(리모트·CI·잔디·재시작). 프로젝트에 복사하지 않음 |
 
 ## 컴포넌트 (이번 주 추가된 것)

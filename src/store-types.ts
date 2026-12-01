@@ -1,3 +1,4 @@
+import type { Family } from "./prompt-families.ts";
 import type { SessionRef } from "./runtime/types.ts";
 
 export type LaneStatus = "working" | "waiting" | "ready" | "done" | "lost" | "dropped";
@@ -10,7 +11,9 @@ export type LaneStatus = "working" | "waiting" | "ready" | "done" | "lost" | "dr
  * `repo`/`baseSha`/`tipSha`: the main checkout the lane lands in, the commit it started from and the commit the review
  * gate pins. `worktree`: the lane's own checkout, created at start under `<home>/worktrees/<key>`; the lane commits
  * there and `laneRepo` prefers it. A lane without a repository has neither. A lane from before the gate has no base,
- * and `dori review --lane` refuses it rather than guessing one.
+ * and `dori review --lane` refuses it rather than guessing one. `model`/`category`: what `dori start` was given; they
+ * select the prompt family addendum. `addendum`: the family file actually injected at start (absent when the tune was
+ * skipped); `scripts/family-metric.ts` groups tuned lanes by it.
  */
 export type Lane = {
   key: string;
@@ -28,6 +31,9 @@ export type Lane = {
   repo?: string;
   baseSha?: string;
   tipSha?: string;
+  model?: string;
+  category?: string;
+  addendum?: Family;
   status: LaneStatus;
   createdAt: number;
   lastActivityAt: number;

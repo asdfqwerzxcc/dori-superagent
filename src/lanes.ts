@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { briefRepoDeclaration, briefRepoHint, containsPath, laneRepoRefusal, repoHintFromBrief } from "./brief-repo.ts";
 import { shq } from "./delivery.ts";
+import { familyAddendum } from "./family-addendum.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
 import { createLaneWorktree, discardWorktree, worktreeRoot } from "./lane-worktree.ts";
@@ -26,7 +27,7 @@ export async function startLane(
   d: Deps,
   key: string,
   briefFile: string,
-  opts: { cwd?: string; repo?: string; group?: string; item?: string } = {},
+  opts: { cwd?: string; repo?: string; group?: string; item?: string; model?: string; category?: string } = {},
 ): Promise<Lane> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(key);
@@ -98,10 +99,15 @@ export async function startLane(
   }
   const laneCwd = worktree ?? cwd;
   const briefPath = d.store.briefPath(key);
-  const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
+  const model = opts.model?.trim() || undefined;
+  const category = opts.category?.trim() || undefined;
+  let tuned: ReturnType<typeof familyAddendum>;
   let ref: SessionRef;
   try {
-    await Bun.write(briefPath, `${briefText.trimEnd()}\n\n${footer}`);
+    const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
+    tuned = familyAddendum(model, category);
+    const addendum = tuned === undefined ? "" : `\n${tuned.text}\n`;
+    await Bun.write(briefPath, `${briefText.trimEnd()}\n\n${footer}${addendum}`);
 
     // The group is the caller's own when it runs in a session of the selected runtime (a lane opened from the lead's
     // workspace stays there); otherwise herdr gets a new "dori" workspace and hc this home's group label.
@@ -122,7 +128,7 @@ export async function startLane(
         env: { DORI_LANE: key, DORI_HOME: d.store.root },
         group,
       },
-      `${d.agentCmd} ${shq(kickoff)}`,
+      model === undefined ? `${d.agentCmd} ${shq(kickoff)}` : `${d.agentCmd} --model ${shq(model)} ${shq(kickoff)}`,
     );
   } catch (e) {
     // No pane exists yet, so the tree this start made would only block a retry.
@@ -141,11 +147,20 @@ export async function startLane(
     ...(item !== undefined ? { item } : {}),
     ...(worktree !== undefined ? { worktree } : {}),
     ...(repo !== undefined && baseSha !== undefined ? { repo, baseSha, tipSha: baseSha } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(category !== undefined ? { category } : {}),
+    ...(tuned !== undefined ? { addendum: tuned.family } : {}),
     status: "working",
     createdAt: now,
     lastActivityAt: now,
     nudges: 0,
-    log: [{ at: now, kind: "start", text: briefFile }],
+    log: [
+      {
+        at: now,
+        kind: "start",
+        text: tuned === undefined ? briefFile : `${briefFile} (family addendum: ${tuned.family})`,
+      },
+    ],
   };
   d.store.saveLane(lane, { revive: true });
   await tellLead(d, `[START ${key}] lane opened in ${refText(ref)}`, key);

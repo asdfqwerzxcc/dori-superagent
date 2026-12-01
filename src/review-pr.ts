@@ -11,7 +11,7 @@ import { laneRepo } from "./lane-repo.ts";
 import { savedDiffBase } from "./lane-review-binding.ts";
 import { Refusal } from "./refusal.ts";
 import { execReview, reviewTimeoutFromEnv, timeoutReason, type ReviewTimeout } from "./review-exec.ts";
-import { capBrief, capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
+import { capBrief, capReviewText, laneContract, reviewTextPath, summarizeReview } from "./review-text.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
@@ -66,7 +66,7 @@ async function laneReview(d: Deps, view: Record<string, unknown>, sha: string): 
   }
   const repo = laneRepo(lane);
   const base = (await savedDiffBase(d, lane, repo, sha)) ?? "unknown";
-  return { key, base, brief: capBrief(brief), diff, diffPath, checkout: repo };
+  return { key, base, brief: capBrief(laneContract(brief)), diff, diffPath, checkout: repo };
 }
 
 const argvLength = (argv: readonly string[]): number => argv.reduce((total, part) => total + part.length + 1, 0);
