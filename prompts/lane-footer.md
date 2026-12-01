@@ -21,7 +21,7 @@ Changes that need invariants are triggered by `DIFFICULTY: D3|D4`, an `## Invari
 - **flash/default on D3+** (a `DIFFICULTY: D3|D4` brief or an `## Invariants` section, with no high category named): (a) list each invariant with its failure mode; (b) add one test per invariant and capture the failing output on the pre-fix code; (c) fix only what those tests demand; (d) report per invariant the test name and the before/after output.
 - **deep-high / ultrabrain / architect** (even when the brief is D3+): no procedure is enforced; invariants and their evidence are expected deliverables. Document each invariant and cover it with a test. The gate checks that outcome only and does not block for a missed step.
 
-A skipped or todo test, a test whose body is empty, and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) count as **no evidence**. On the flash/default path a D3+ change that rests on such tests is a HIGH finding (same slot as the existing missing-evidence rule); on a high category, note it in the findings.
+A skipped or todo test, a test whose body is empty, a test that only calls the code without asserting, and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) count as **no evidence**. On the flash/default path a D3+ change that rests on such tests is a HIGH finding (same slot as the existing missing-evidence rule). On a high category, an invariant whose only coverage is such a test is uncovered and therefore a HIGH finding; a stub test that is not load-bearing is noted in the findings.
 
 ### Prohibitions
 

@@ -45,7 +45,15 @@ Lee: "이게 나의 정형적인 워크플로우가 될 거야. 어떠한 프로
 > - **flash/default on D3+** (a `DIFFICULTY: D3|D4` brief or an `## Invariants` section, with no high category named): (a) list each invariant with its failure mode; (b) add one test per invariant and capture the failing output on the pre-fix code; (c) fix only what those tests demand; (d) report per invariant the test name and the before/after output.
 > - **deep-high / ultrabrain / architect** (even when the brief is D3+): no procedure is enforced; invariants and their evidence are expected deliverables. Document each invariant and cover it with a test. The gate checks that outcome only and does not block for a missed step.
 
-리뷰 게이트는 flash/default D3+에서 실패-선행 증거가 없으면 HIGH로 보고 `VERDICT: BLOCK`하고, 상위 카테고리는 결과만 검사한다(불변조건 문서화 + 각각 테스트 커버, 과정 미준수로 BLOCK하지 않음). `prompts/review.md`와 `prompts/review-lane.md`가 같은 미러를 갖는다.
+리뷰 게이트는 flash/default D3+에서 실패-선행 증거가 없으면 HIGH로 보고 `VERDICT: BLOCK`하고, 상위 카테고리는 결과만 검사한다(불변조건 문서화 + 각각 테스트 커버, 과정 미준수로 BLOCK하지 않음). `prompts/review.md`와 `prompts/review-lane.md`가 같은 미러를 갖는다. 스텁 테스트 규칙도 같은 미러를 갖는다: flash/default D3+에서는 이런 테스트에 기대는 변경이 HIGH이고, 상위 카테고리에서 불변조건의 유일한 커버리지가 스텁 테스트면 미커버 HIGH이며, 로드베어링이 아닌 스텁 테스트만 노트로 남는다(노트는 게이트를 막지 않는다).
+
+### 스텁 테스트는 증거가 아니다
+
+건너뛴(`test.skip`)·투두 테스트, 본문이 빈 테스트, 코드만 호출하고 단언하지 않는 테스트, 실패할 수 없는 단언(상수 조건, 예외를 삼키는 try/catch, 출력만 하는 테스트)은 **증거가 아니다**. 문구의 단일 소스는 `prompts/lane-footer.md`의 "Invariants (D3+)" 문단이고, 같은 문장을 여기에도 둔다:
+
+> A skipped or todo test, a test whose body is empty, a test that only calls the code without asserting, and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) count as **no evidence**. On the flash/default path a D3+ change that rests on such tests is a HIGH finding (same slot as the existing missing-evidence rule). On a high category, an invariant whose only coverage is such a test is uncovered and therefore a HIGH finding; a stub test that is not load-bearing is noted in the findings.
+
+`prompts/review.md`와 `prompts/review-lane.md`가 같은 문장을 미러하고, 리뷰 게이트는 flash/default D3+에서 이런 테스트에 기대는 변경을 HIGH로 판정한다.
 
 ### 호스트 전역 프로세스 킬 금지
 
