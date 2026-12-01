@@ -1,7 +1,7 @@
 # dori link — 계정·ssh 없이 LAN 기기 연결 (v1)
 
 Lee 결정(2026-11-20): ssh 대신 **페어링**이 기본. ssh(`dori remote`)는 폴백으로 남는다.
-이 문서는 v1(상태 채널)만 다룬다. `/exec`, 원경 세션 시작, mDNS 자동 발견은 다음 레인이다.
+이 문서는 페어링과 상태 채널을 다룬다. 봉인(E2EE) 요청 채널과 `/exec`는 [link.md](link.md)에 있다.
 
 ## 명령
 
@@ -53,12 +53,13 @@ dori devices remove box2
 | 에이전트 인증서·키 | `$DORI_HOME/state/agent-cert.pem`, `state/agent-key.pem` |
 | 1회용 코드(해시) | `$DORI_HOME/state/agent-pair.json` |
 | 발급 토큰(해시) | `$DORI_HOME/state/agent-tokens.json` |
+| 에이전트 E2EE 키(개인) | `$DORI_HOME/state/agent-e2ee.json` |
 | 연결된 기기(토큰·지문·인증서) | `$DORI_HOME/config/devices.json` |
 
 `devices.json`은 클라이언트 쪽 비밀이다. 0600으로 쓰고, 리포에 커밋하지 않는다.
 
 ## 이번 범위가 아닌 것
 
-- `/exec`, 원경 세션 시작, 원경 레인 — 다음 레인에서 이 채널 위에 올린다.
+- 봉인 `/exec`는 [link.md](link.md)에 구현됐다. 원경 세션 시작과 원경 레인은 다음 레인이다.
 - 서비스 설치(윈도우 서비스/systemd), mDNS 자동 발견 — v2.
 - 지문 대신 ssh 호스트 키를 쓰는 하이브리드 — ssh는 `dori remote`로 남겨 둔다.

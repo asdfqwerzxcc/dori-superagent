@@ -22,6 +22,7 @@
 | [sop.md](sop.md) | 구현 | SOP 정의/런, 한 번들=한 게이트, MR 근거 게시와 `sop sync` 영수증 |
 | [bundle.md](bundle.md) | 구현 | 명시적 묶음 모드: 레인 영수증 게이트, `bundle land`로 MR 1개, `merge --bundle` |
 | [dori-link.md](dori-link.md) | 구현 | LAN 페어링(8자 코드+지문), `dori devices` |
+| [link.md](link.md) | 구현 | 봉인(E2EE) 페어 링크, `/exec` 와이어 포맷, 화이트리스트, 리플레이, 거부 매트릭스 |
 | [portable-install.md](portable-install.md) | 구현 | 새 머신/회사 PC 준비물, `dori doctor`, `DORI_HOME` 분리 |
 | [plugins.md](plugins.md) | 구현 | 플러그인 레지스트리 |
 | [runtime.md](runtime.md) | 구현 | herdr/hc 런타임 추상 |

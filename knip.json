@@ -8,6 +8,7 @@
     "test/fixtures/out-of-tree-*.ts",
     "test/fixtures/signal-review.ts",
     "test/fixtures/ensure-up-*.ts",
+    "test/fixtures/link-exec-*.ts",
     "skills/dori-mode/scripts/test/**/*.test.ts",
     "skills/dori-mode/scripts/test/record-fetch.ts",
     "skills/dori-mode/scripts/test/fixtures/fake-senpi.ts"

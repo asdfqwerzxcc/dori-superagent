@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { runBundle } from "./bundle-cli.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { runLink } from "./cli-link.ts";
+import { runExec } from "./cli-exec.ts";
 import { runBoard } from "./cli-board.ts";
 import { runSop } from "./cli-sop.ts";
 import { pluginCommand } from "./cli-plugins.ts";
@@ -196,6 +197,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return pluginCommand(d.store.root, x, a.pos[2]);
     case "remote":
       return runRemote(d, a, x);
+    case "exec":
+      return runExec(d, a);
     case "agent":
     case "link":
     case "devices":

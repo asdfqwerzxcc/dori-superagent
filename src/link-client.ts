@@ -2,6 +2,7 @@ import { connect, type TLSSocket } from "node:tls";
 import { request as httpsRequest } from "node:https";
 import { fingerprintOfDer, fingerprintOfPem, pemFromDer } from "./link-cert.ts";
 import { type Addr, formatAddr, normalizeCode, parseAddr } from "./link-pair.ts";
+import { type DevicePublicKey, devicePublicKeyFrom, newDeviceKey, newSalt } from "./link-seal.ts";
 import { type LinkDevice, NAME_RE } from "./link-store.ts";
 import { type LinkStatus, parseStatus } from "./link-status.ts";
 import { Refusal } from "./refusal.ts";
@@ -65,7 +66,7 @@ export const probePeer = (address: string, timeoutMs = DEFAULT_TIMEOUT_MS): Prom
     });
   });
 
-const ask = async (
+export const askAgent = async (
   address: string,
   pin: Pin,
   req: { method: "GET" | "POST"; path: string; body?: unknown; headers?: Record<string, string> },
@@ -145,7 +146,7 @@ const jsonOf = (address: string, answer: HttpAnswer): Record<string, unknown> =>
 
 export const readStatus = async (device: LinkDevice, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<LinkStatus> => {
   const pin: Pin = { cert: device.cert, fingerprint: device.fingerprint };
-  const answer = await ask(
+  const answer = await askAgent(
     device.address,
     pin,
     { method: "GET", path: "/status", headers: { authorization: `Bearer ${device.token}` } },
@@ -158,19 +159,26 @@ export const readStatus = async (device: LinkDevice, timeoutMs = DEFAULT_TIMEOUT
 
 export const pairDevice = async (address: string, opts: PairRequest): Promise<Paired> => {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const keys = await newDeviceKey();
+  const e2eeSalt = newSalt();
   const peer = await probePeer(address, timeoutMs);
   if (opts.expected !== undefined) assertFingerprint(opts.expected, peer.fingerprint);
   else if (opts.confirm === undefined)
     throw new Refusal("no fingerprint to check against and no terminal to confirm it on: pass --fingerprint");
   else if (!(await opts.confirm(peer))) throw new Refusal("pairing cancelled: the fingerprint was not confirmed");
 
-  const answer = await ask(
+  const answer = await askAgent(
     address,
     peer,
     {
       method: "POST",
       path: "/pair",
-      body: { code: normalizeCode(opts.code), ...(opts.name === undefined ? {} : { name: opts.name }) },
+      body: {
+        code: normalizeCode(opts.code),
+        ...(opts.name === undefined ? {} : { name: opts.name }),
+        deviceKey: keys.deviceKey,
+        e2eeSalt,
+      },
     },
     timeoutMs,
   );
@@ -184,6 +192,14 @@ export const pairDevice = async (address: string, opts: PairRequest): Promise<Pa
   const presented = body["fingerprint"];
   if (typeof presented !== "string") throw new Refusal(`${address} answered /pair without its fingerprint`);
   assertFingerprint(peer.fingerprint, presented);
+  if (body["e2eeSalt"] !== e2eeSalt)
+    throw new Refusal(`${address} answered /pair with a different e2eeSalt: refusing the pair`);
+  let deviceKey: DevicePublicKey;
+  try {
+    deviceKey = devicePublicKeyFrom(body["deviceKey"]);
+  } catch {
+    throw new Refusal(`${address} answered /pair without a public P-256 deviceKey: refusing the pair`);
+  }
   const claimed = typeof body["name"] === "string" ? body["name"] : opts.name;
   const name = claimed !== undefined && NAME_RE.test(claimed) ? claimed : "device";
   return {
@@ -196,6 +212,11 @@ export const pairDevice = async (address: string, opts: PairRequest): Promise<Pa
       cert: peer.cert,
       token,
       addedAt: opts.now,
+      deviceKey,
+      e2eeSalt,
+      devicePrivateKey: keys.privateKey,
+      sendCounter: 0,
+      replyCounter: 0,
     },
   };
 };

@@ -1,19 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { readJson } from "./json-file.ts";
 import { fingerprintOfPem } from "./link-cert.ts";
 import {
-  CODE_TTL_MS,
-  type PairCode,
-  codeHash,
-  newPairCode,
-  pairCodeMatches,
-  parseAddr,
-  tokenHash,
-  tokenMatches,
-} from "./link-pair.ts";
+  type DevicePrivateJwk,
+  type DevicePublicKey,
+  devicePrivateKeyFrom,
+  devicePublicKeyFrom,
+  isE2eeSalt,
+} from "./link-seal.ts";
+import { CODE_TTL_MS, type PairCode, codeHash, newPairCode, pairCodeMatches, parseAddr } from "./link-pair.ts";
 import { Refusal } from "./refusal.ts";
+import { writeSecret } from "./secret-file.ts";
 
 export type LinkDevice = {
   name: string;
@@ -23,10 +22,13 @@ export type LinkDevice = {
   token: string;
   addedAt: number;
   lastSeenAt?: number;
+  deviceKey?: DevicePublicKey;
+  e2eeSalt?: string;
+  devicePrivateKey?: DevicePrivateJwk;
+  sendCounter?: number;
+  replyCounter?: number;
 };
 export type DeviceConfig = { devices: LinkDevice[] };
-export type AgentToken = { name: string; hash: string; issuedAt: number };
-export type AgentTokens = { tokens: AgentToken[] };
 
 export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
 const FINGERPRINT_RE = /^[0-9a-f]{2}(?::[0-9a-f]{2}){31}$/;
@@ -34,18 +36,40 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{40,}$/;
 const PEM_RE = /^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----\s*$/;
 
 export const devicesPath = (home: string): string => join(home, "config", "devices.json");
-export const agentTokensPath = (home: string): string => join(home, "state", "agent-tokens.json");
 export const pairCodePath = (home: string): string => join(home, "state", "agent-pair.json");
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Secrets stay owner-only wherever the filesystem honours modes; a failed chmod is never a reason to write plainly. */
-const writeSecret = (path: string, value: unknown): void => {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+const sealKey = (v: unknown, at: string): DevicePublicKey | undefined => {
+  if (v === undefined) return undefined;
+  try {
+    return devicePublicKeyFrom(v);
+  } catch {
+    throw new Refusal(`${at} must be a public P-256 JWK`);
+  }
+};
+
+const sealPrivateKey = (v: unknown, at: string): DevicePrivateJwk | undefined => {
+  if (v === undefined) return undefined;
+  try {
+    return devicePrivateKeyFrom(v);
+  } catch {
+    throw new Refusal(`${at} must be a P-256 private JWK`);
+  }
+};
+
+const sealSalt = (v: unknown, at: string): string | undefined => {
+  if (v === undefined) return undefined;
+  if (!isE2eeSalt(v)) throw new Refusal(`${at} must be 32 base64url bytes`);
+  return v;
+};
+
+const sealCounter = (v: unknown, at: string): number | undefined => {
+  if (v === undefined) return undefined;
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+    throw new Refusal(`${at} must be a non-negative integer`);
+  return v;
 };
 
 const text = (v: unknown, at: string): string => {
@@ -73,6 +97,11 @@ const parseDevice = (raw: unknown, at: string): LinkDevice => {
   const token = text(raw["token"], `${at}.token`);
   if (!TOKEN_RE.test(token)) throw new Refusal(`${at}.token is not a dori pairing token`);
   const lastSeenAt = raw["lastSeenAt"] === undefined ? undefined : finite(raw["lastSeenAt"], `${at}.lastSeenAt`);
+  const deviceKey = sealKey(raw["deviceKey"], `${at}.deviceKey`);
+  const e2eeSalt = sealSalt(raw["e2eeSalt"], `${at}.e2eeSalt`);
+  const devicePrivateKey = sealPrivateKey(raw["devicePrivateKey"], `${at}.devicePrivateKey`);
+  const sendCounter = sealCounter(raw["sendCounter"], `${at}.sendCounter`);
+  const replyCounter = sealCounter(raw["replyCounter"], `${at}.replyCounter`);
   return {
     name,
     address,
@@ -81,6 +110,11 @@ const parseDevice = (raw: unknown, at: string): LinkDevice => {
     token,
     addedAt: finite(raw["addedAt"], `${at}.addedAt`),
     ...(lastSeenAt === undefined ? {} : { lastSeenAt }),
+    ...(deviceKey === undefined ? {} : { deviceKey }),
+    ...(e2eeSalt === undefined ? {} : { e2eeSalt }),
+    ...(devicePrivateKey === undefined ? {} : { devicePrivateKey }),
+    ...(sendCounter === undefined ? {} : { sendCounter }),
+    ...(replyCounter === undefined ? {} : { replyCounter }),
   };
 };
 
@@ -125,46 +159,6 @@ export const markSeen = (config: DeviceConfig, name: string, at: number): Device
   devices: config.devices.map((d) => (d.name === name ? { ...d, lastSeenAt: at } : d)),
 });
 
-const parseAgentTokens = (raw: unknown): AgentTokens => {
-  if (!isRecord(raw) || !Array.isArray(raw["tokens"]))
-    throw new Refusal("agent-tokens.json must be an object with a tokens array");
-  return {
-    tokens: raw["tokens"].map((t, i) => {
-      if (!isRecord(t)) throw new Refusal(`tokens[${i}] must be an object`);
-      const hash = text(t["hash"], `tokens[${i}].hash`);
-      if (!/^[0-9a-f]{64}$/.test(hash)) throw new Refusal(`tokens[${i}].hash must be a sha256 hex digest`);
-      return {
-        name: text(t["name"], `tokens[${i}].name`),
-        hash,
-        issuedAt: finite(t["issuedAt"], `tokens[${i}].issuedAt`),
-      };
-    }),
-  };
-};
-
-export const readAgentTokens = (home: string): AgentTokens => {
-  const path = agentTokensPath(home);
-  if (!existsSync(path)) return { tokens: [] };
-  try {
-    return parseAgentTokens(readJson<unknown>(path));
-  } catch (e) {
-    throw e instanceof Refusal ? new Refusal(`${path}: ${e.message}`) : new Refusal(`${path}: ${message(e)}`);
-  }
-};
-
-/** The agent keeps only the digest: a copy of agent-tokens.json never authenticates anyone. */
-export const issueAgentToken = (home: string, name: string, token: string, now: number): void => {
-  const config = readAgentTokens(home);
-  writeSecret(agentTokensPath(home), {
-    tokens: [...config.tokens.filter((t) => t.name !== name), { name, hash: tokenHash(token), issuedAt: now }],
-  });
-};
-
-export const agentTokenHashes = (home: string): string[] => readAgentTokens(home).tokens.map((t) => t.hash);
-
-export const authorizeAgentToken = (home: string, token: string): boolean =>
-  tokenMatches(agentTokenHashes(home), token);
-
 export const issuePairCode = (
   home: string,
   opts: { now: number; random?: (size: number) => Buffer } = { now: Date.now() },
@@ -195,22 +189,4 @@ export const consumePairCode = (home: string, code: string, now: number): boolea
   if (!pairCodeMatches(record, code, now)) return false;
   rmSync(pairCodePath(home), { force: true });
   return true;
-};
-
-const ACTIVE_LANE = new Set(["working", "waiting", "ready"]);
-
-export const countLiveLanes = (home: string): number => {
-  const dir = join(home, "lanes");
-  if (!existsSync(dir)) return 0;
-  let live = 0;
-  for (const file of readdirSync(dir)) {
-    if (!file.endsWith(".json")) continue;
-    try {
-      const lane = JSON.parse(readFileSync(join(dir, file), "utf8")) as { status?: unknown };
-      if (ACTIVE_LANE.has(String(lane.status))) live += 1;
-    } catch {
-      // A half-written lane file is not a session.
-    }
-  }
-  return live;
 };

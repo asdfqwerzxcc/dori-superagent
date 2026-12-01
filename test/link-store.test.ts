@@ -3,18 +3,23 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateAgentCert } from "../src/link-cert.ts";
+import { countLiveLanes } from "../src/link-lanes.ts";
 import { CODE_TTL_MS, newToken } from "../src/link-pair.ts";
+import { newDeviceKey, newSalt } from "../src/link-seal.ts";
 import {
-  type DeviceConfig,
-  type LinkDevice,
   agentTokenHashes,
   agentTokensPath,
   authorizeAgentToken,
+  findAgentToken,
+  issueAgentToken,
+  readAgentTokens,
+} from "../src/link-tokens.ts";
+import {
+  type DeviceConfig,
+  type LinkDevice,
   consumePairCode,
-  countLiveLanes,
   devicesPath,
   findDevice,
-  issueAgentToken,
   issuePairCode,
   markSeen,
   pairCodePath,
@@ -88,6 +93,18 @@ describe("agent tokens", () => {
     issueAgentToken(dir, "laptop", second, NOW + 1);
     expect(agentTokenHashes(dir)).toHaveLength(1);
     expect(authorizeAgentToken(dir, second)).toBe(true);
+  });
+
+  test("a sealed token stores the peer key and salt, and a match returns the record", async () => {
+    const dir = home();
+    const token = newToken();
+    const keys = await newDeviceKey();
+    const salt = newSalt();
+    issueAgentToken(dir, "laptop", token, NOW, { deviceKey: keys.deviceKey, e2eeSalt: salt });
+    const record = findAgentToken(readAgentTokens(dir), token);
+    expect(record?.deviceKey).toEqual(keys.deviceKey);
+    expect(record?.e2eeSalt).toBe(salt);
+    expect(findAgentToken(readAgentTokens(dir), newToken())).toBeUndefined();
   });
 });
 
