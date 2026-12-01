@@ -177,4 +177,18 @@ describe("a hung or throwing Discord step never suppresses its sibling", () => {
     await Bun.sleep(1);
     expect(silenceDeliveries).toBe(1);
   });
+
+  test("a permanently hung step asks for a restart after three stalled ticks", async () => {
+    const home = homeWithState();
+    const logs: string[] = [];
+    const never = new Promise<DiscordMessage[]>(() => {});
+    const io: SupervisionIo = {
+      catchUp: { ...caughtIo([], []), fetchMessages: () => never },
+      silence: silenceIo([], []),
+    };
+    const ctx = ctxWith(home, logs);
+    expect((await superviseDiscord(ctx, io, 20)).restart).toBeUndefined();
+    expect((await superviseDiscord(ctx, io, 20)).restart).toBeUndefined();
+    expect((await superviseDiscord(ctx, io, 20)).restart).toBe("catch-up");
+  });
 });

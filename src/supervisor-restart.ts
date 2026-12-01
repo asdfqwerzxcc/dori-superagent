@@ -104,9 +104,10 @@ export async function restartSupervisors(
     ...opts.io,
   };
   const started = io.now();
+  const killed = await io.kill(); // A replacement must not start while an old tree lives, or it exits as a duplicate.
   const legacy = await io.cleanup(home);
-  const killed = [...legacy.killed, ...(await io.kill())]; // A replacement must not start while an old tree lives, or it exits as a duplicate.
-  for (let i = 0; i < 40 && killed.some(pidAlive); i++) await io.sleep(250);
+  const allKilled = [...killed, ...legacy.killed];
+  for (let i = 0; i < 40 && allKilled.some(pidAlive); i++) await io.sleep(250);
   // A child that was not in any record (a pane-mode loop, an idler on a held lock) is only visible now.
   const before = await io.dedupe(home);
   const keptFromCleanup = before.kept;
@@ -196,7 +197,7 @@ export async function restartSupervisors(
   return {
     ok,
     elapsedMs: now - started,
-    killed,
+    killed: allKilled,
     dupes,
     health: attempt.health,
     expected,

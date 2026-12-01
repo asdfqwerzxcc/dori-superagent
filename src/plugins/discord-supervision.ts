@@ -18,13 +18,19 @@ const NO_SILENCE: SilenceCounts = { channels: 0, alerts: 0, cleared: 0, errors: 
 
 /** A step that outlives one heartbeat is hung: the tick reports it and runs the next one instead of waiting forever. */
 export const STEP_TIMEOUT_MS = 30_000;
+/** Three consecutive stalled ticks ask the supervisor to restart the child, so a permanent hang is not silent. */
+const MAX_STALLS = 3;
 
-export type SupervisionCounts = { readonly catchUp: CatchUpCounts; readonly silence: SilenceCounts };
+export type SupervisionCounts = {
+  readonly catchUp: CatchUpCounts;
+  readonly silence: SilenceCounts;
+  readonly restart?: "catch-up" | "silence";
+};
 export type SupervisionIo = { readonly catchUp?: CatchUpIo; readonly silence?: SilenceIo };
 
 type Step<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly timedOut: boolean; readonly error?: string };
+  | { readonly ok: false; readonly timedOut: boolean; readonly busy?: boolean; readonly error?: string };
 
 /** Races one step against the deadline; a late rejection has a handler, so a timeout never becomes an unhandled throw. */
 async function bounded<T>(work: Promise<T>, timeoutMs: number): Promise<Step<T>> {
@@ -47,6 +53,8 @@ const watchingLogged = new Set<string>();
 
 /** A step that outlived its deadline is still running; the next tick skips it rather than start a second copy. */
 const inFlight = new Map<string, Promise<unknown>>();
+/** Consecutive stalled ticks per home and step; a success clears the count. */
+const stalls = new Map<string, number>();
 
 /** One tick: both duties start together, each against its own deadline, so a hung or throwing step never stops the other. */
 export async function superviseDiscord(
@@ -56,7 +64,12 @@ export async function superviseDiscord(
 ): Promise<SupervisionCounts> {
   const step = <T>(key: string, work: () => Promise<T>): Promise<Step<T>> => {
     if (inFlight.has(key))
-      return Promise.resolve({ ok: false, timedOut: false, error: "previous step still running; skipped" });
+      return Promise.resolve({
+        ok: false,
+        timedOut: false,
+        busy: true,
+        error: "previous step still running; skipped",
+      });
     const running = work();
     inFlight.set(key, running);
     void running.then(
@@ -69,6 +82,14 @@ export async function superviseDiscord(
     step(`${ctx.home}\0catch-up`, () => catchUp(ctx, io.catchUp)),
     step(`${ctx.home}\0silence`, () => checkSilence(ctx, io.silence)),
   ]);
+  const note = (key: string, outcome: Step<unknown>): number => {
+    const next = outcome.ok ? 0 : (stalls.get(key) ?? 0) + 1;
+    stalls.set(key, next);
+    return next;
+  };
+  const caughtStalls = note(`${ctx.home}\0catch-up`, caughtStep);
+  const silenceStalls = note(`${ctx.home}\0silence`, silenceStep);
+  const restart = caughtStalls >= MAX_STALLS ? "catch-up" : silenceStalls >= MAX_STALLS ? "silence" : undefined;
   if (!caughtStep.ok) {
     ctx.log(
       caughtStep.timedOut
@@ -90,6 +111,7 @@ export async function superviseDiscord(
   return {
     catchUp: caughtStep.ok ? caughtStep.value : NO_CAUGHT,
     silence: silenceStep.ok ? silenceStep.value : NO_SILENCE,
+    ...(restart === undefined ? {} : { restart }),
   };
 }
 
@@ -97,7 +119,11 @@ export const discordSupervisionPlugin: Plugin = {
   name: "discord-supervision",
   intervalMs: 60_000,
   async run(ctx) {
-    await superviseDiscord(ctx);
+    const counts = await superviseDiscord(ctx);
+    if (counts.restart !== undefined) {
+      ctx.log(`PLUGIN_WARN discord-supervision restarting after ${MAX_STALLS} stalled ticks (${counts.restart})`);
+      process.exit(1);
+    }
   },
   status: (c) => {
     const n = watchedChannels(readGatewayLast(c.home)).length;

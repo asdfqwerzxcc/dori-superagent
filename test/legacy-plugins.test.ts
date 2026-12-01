@@ -160,6 +160,38 @@ describe("stopping the pre-merge Discord plugin processes", () => {
     expect(result.lines[0]).toContain("killed=none unverified=3333 removed=0");
   });
 
+  test("a conflict stays doubt when a later source matches the first start", async () => {
+    const home = homeWithPlugins();
+    fakeHome(home, "gateway-catchup", 4444, 1_000_000);
+    write(home, "gateway-catchup.lock", {
+      version: 1,
+      token: "t",
+      pid: 4444,
+      at: 1_000_000,
+      startedAt: 1_002_000,
+    });
+    write(home, "gateway-catchup.lock.d/owner.json", {
+      version: 1,
+      token: "t",
+      pid: 4444,
+      at: 1_000_000,
+      startedAt: 1_000_000,
+    });
+    let kills = 0;
+    const result = await cleanupLegacyPlugins(home, {
+      alive: () => true,
+      started: () => 1_000_000,
+      kill: () => {
+        kills += 1;
+        return true;
+      },
+      sleep: async () => {},
+    });
+    expect(kills).toBe(0);
+    expect(result.unverified).toEqual([4444]);
+    expect(result.lines[0]).toContain("killed=none unverified=4444 removed=0");
+  });
+
   test("the supervisor start path prints the cleanup lines", async () => {
     const lines: string[] = [];
     let called = 0;

@@ -37,6 +37,7 @@ const pathsOf = (home: string, name: string): string[] => {
 };
 
 type Owned = { readonly pid: number; readonly startedAt: number | null };
+type Candidate = { readonly pid: number; readonly starts: Set<number> };
 
 const numberOrNull = (value: unknown): number | null => {
   const n = Number(value);
@@ -74,32 +75,36 @@ const contendersOf = (home: string, name: string): Owned[] => {
   return out;
 };
 
-/** Every pid the old unit's files name, with the best start time any of them proves (conflicting starts are doubt). */
-const candidatesOf = (home: string, name: string): Map<number, Owned> => {
-  const candidates = new Map<number, Owned>();
+/** The historical `<name>.lock` mirror is a start source even when the lock directory shadows it for the owner. */
+const historicalLockOf = (home: string, name: string): Owned | null => {
+  try {
+    const raw = JSON.parse(readFileSync(join(home, "state", "plugins", `${name}.lock`), "utf8")) as {
+      pid?: unknown;
+      startedAt?: unknown;
+    };
+    return { pid: Number(raw.pid), startedAt: numberOrNull(raw.startedAt) };
+  } catch {
+    return null;
+  }
+};
+
+/** Every pid the old unit's files name and every start any file proves; two different starts stay doubt. */
+const candidatesOf = (home: string, name: string): Map<number, Candidate> => {
+  const candidates = new Map<number, Candidate>();
   const put = (owned: Owned | null): void => {
     if (owned === null || !Number.isInteger(owned.pid) || owned.pid <= 0) return;
     const previous = candidates.get(owned.pid);
-    if (previous === undefined) {
-      candidates.set(owned.pid, owned);
-      return;
-    }
-    const startedAt =
-      previous.startedAt === null
-        ? owned.startedAt
-        : owned.startedAt === null
-          ? previous.startedAt
-          : previous.startedAt === owned.startedAt
-            ? previous.startedAt
-            : null;
-    candidates.set(owned.pid, { pid: owned.pid, startedAt });
+    const starts = previous?.starts ?? new Set<number>();
+    if (owned.startedAt !== null) starts.add(owned.startedAt);
+    candidates.set(owned.pid, { pid: owned.pid, starts });
   };
   const record = readPluginRecord(home, name);
   if (record !== undefined) put({ pid: record.pid, startedAt: numberOrNull(record.startedAt) });
   const tick = readPluginTick(home, name);
   if (tick !== undefined) put({ pid: tick.pid, startedAt: null });
   const lock = readPluginLock(home, name);
-  if (lock !== undefined) put({ pid: lock.pid, startedAt: lock.startedAt });
+  if (lock !== undefined) put({ pid: lock.pid, startedAt: numberOrNull(lock.startedAt) });
+  put(historicalLockOf(home, name));
   put(ownerOf(home, name));
   for (const contender of contendersOf(home, name)) put(contender);
   return candidates;
@@ -127,12 +132,18 @@ export async function cleanupLegacyPlugins(home: string, deps: LegacyCleanupDeps
     const unsettled: number[] = [];
     for (const candidate of candidatesOf(home, name).values()) {
       if (candidate.pid === process.pid || !alive(candidate.pid)) continue;
-      const actual = started(candidate.pid);
-      if (candidate.startedAt === null || actual === null) {
+      const starts = [...candidate.starts];
+      if (starts.length > 1) {
         unsettled.push(candidate.pid);
         continue;
       }
-      if (Math.abs(actual - candidate.startedAt) > START_SLACK_MS) continue;
+      const recorded = starts[0] ?? null;
+      const actual = started(candidate.pid);
+      if (recorded === null || actual === null) {
+        unsettled.push(candidate.pid);
+        continue;
+      }
+      if (Math.abs(actual - recorded) > START_SLACK_MS) continue;
       if (kill(candidate.pid)) nameKilled.push(candidate.pid);
       else unsettled.push(candidate.pid);
     }

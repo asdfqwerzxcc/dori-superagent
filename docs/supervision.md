@@ -293,8 +293,9 @@ one 60 s tick. Both duties keep
 their own state (`state/gateway-last.json` with the gateway, `state/silence-check.json` alone) and their own log prefixes
 (`GATEWAY_CATCHUP`, `SILENCE_CHECK`). A `state/plugins.json` that still disables either old name keeps the merged unit
 off until `dori plugin enable discord-supervision` clears it; see [plugins.md](plugins.md). Run `dori restart` once after
-upgrading: the supervisor start and `dori restart` stop start-time-matched old plugin processes and remove their files,
-while `dori up` leaves a live pre-merge supervisor alone.
+upgrading: `dori restart` kills the old tree first and then stops start-time-matched old plugin processes and removes
+their files; `dori up` skips the cleanup while a live pre-merge supervisor is present and prints
+`LEGACY_PLUGIN skipped=1 live_pre_merge_supervisor=1 next=dori restart`.
 
 ## Tests on Windows
 
