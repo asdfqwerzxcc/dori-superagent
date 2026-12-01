@@ -125,6 +125,46 @@ describe("backlog repo hints", () => {
       });
     });
 
+  test("a bare teams path resolves against the harness home", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "design");
+    mkdirSync(repo, { recursive: true });
+    const brief = join(d.store.root, "bare-team.md");
+    writeFileSync(brief, "# Work\n\nRepo: teams/design\n");
+    backlogAdd(d, "bare-team", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: DESIGN_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["bare-team (p5)"]);
+    expect(d.store.lane("bare-team")!.cwd).toBe(repo);
+  });
+
+  test("an absolute declaration resolves where it points, not under the harness home", async () => {
+    const { w, d } = setup();
+    const custom = join(d.store.root, "other", "teams", "pairbridge");
+    mkdirSync(custom, { recursive: true });
+    const brief = join(d.store.root, "custom-abs.md");
+    writeFileSync(brief, `# Device\n\nRepo: ${custom}\n`);
+    backlogAdd(d, "custom-abs", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [custom]: PAIRBRIDGE_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["custom-abs (p5)"]);
+    expect(d.store.lane("custom-abs")!.cwd).toBe(custom);
+  });
+
+  test("a declaration whose checkout is missing is refused before a lane", async () => {
+    const { d } = setup();
+    const missing = join(d.store.root, "elsewhere", "teams", "design");
+    const brief = join(d.store.root, "custom-missing.md");
+    writeFileSync(brief, `# Card\n\nRepo: ${missing}\n`);
+    backlogAdd(d, "custom-missing", brief, { cwd: d.store.root });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start custom-missing failed"))).toContain(`no directory ${missing}`);
+    expect(d.store.lane("custom-missing")).toBeUndefined();
+  });
+
   test("a harness brief that merely discusses team markers does not start in a team checkout", async () => {
     const { w, d } = setup();
     const design = join(d.store.root, "teams", "design");
@@ -159,25 +199,15 @@ describe("backlog repo hints", () => {
     expect(d.store.lane("cross-team")).toBeUndefined();
   });
 
-  test("a marker quoted in a code span or a fenced block does not trigger a refusal", async () => {
-    const { w, d } = setup();
-    const repo = join(d.store.root, "plain-checkout");
-    mkdirSync(repo, { recursive: true });
-    const stats = join(d.store.root, "teams", "omo-stats");
-    mkdirSync(stats, { recursive: true });
-    const brief = join(d.store.root, "quoted.md");
-    writeFileSync(
-      brief,
-      "---\nrepo: " +
-        repo +
-        "\n---\n\n# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``; this lane stays put.\n\n```\nRepo: teams/pairbridge\n```\n",
-    );
-    backlogAdd(d, "quoted", brief, { cwd: d.store.root });
-    fakeGit(w, { head: "a".repeat(40) });
-    gitAtCwd(w, { [stats]: OMO_STATS_ORIGIN });
+  test("a code-quoted marker still refuses through the guard", async () => {
+    const { d } = setup();
+    const brief = join(d.store.root, "quoted-mixed.md");
+    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``.\n");
+    backlogAdd(d, "quoted-mixed", brief, { cwd: d.store.root });
     const run = await loopTick(d, { force: true });
-    expect(run.started).toEqual(["quoted (p5)"]);
-    expect(d.store.lane("quoted")!.cwd).toBe(repo);
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start quoted-mixed failed"))).toContain("belongs to teams/design");
+    expect(d.store.lane("quoted-mixed")).toBeUndefined();
   });
 
   test("a fence closes at a longer run and a declaration after it still binds", async () => {
@@ -185,7 +215,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "omo-stats");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "fence-close.md");
-    writeFileSync(brief, `# Notes\n\n\`\`\`\nthe ds-v4/ example\n\`\`\`\`\nRepo: ${repo}\n`);
+    writeFileSync(brief, `# Notes\n\n\`\`\`\nan example\n\`\`\`\`\nRepo: ${repo}\n`);
     backlogAdd(d, "fence-close", brief, { cwd: d.store.root });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [repo]: OMO_STATS_ORIGIN });
@@ -209,18 +239,15 @@ describe("backlog repo hints", () => {
     expect(d.store.lane("missing-team")).toBeUndefined();
   });
 
-  test("a brief that only quotes markers in code starts in its cwd and logs repo=default", async () => {
+  test("a brief that only quotes one team in code is left to the guard", async () => {
     const { d } = setup();
     const brief = join(d.store.root, "quoted-plain.md");
-    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``.\n");
+    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats`.\n");
     backlogAdd(d, "quoted-plain", brief, { cwd: d.store.root });
     const run = await loopTick(d, { force: true });
-    expect(run.started).toEqual(["quoted-plain (p5)"]);
-    expect(d.store.lane("quoted-plain")!.cwd).toBe(d.store.root);
-    expect(d.store.item("quoted-plain")!.log.at(-1)).toMatchObject({
-      kind: "start",
-      text: "lane opened by the hourly loop (repo=default)",
-    });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start quoted-plain failed"))).toContain("belongs to teams/omo-stats");
+    expect(d.store.lane("quoted-plain")).toBeUndefined();
   });
 
   test("a front-matter repo wins over a body declaration", async () => {
@@ -367,6 +394,9 @@ describe("brief body declarations", () => {
       undefined,
     ],
     ["does not bind a URL", "Repo: https://example.com/teams/design\n", undefined],
+    ["does not bind a protocol-relative URL", "Repo: //example.com/teams/design\n", undefined],
+    ["does not bind a Repo: line inside a multi-line code span", "The marker is `\nRepo: teams/design\n`\n", undefined],
+    ["does not bind a Repo: line inside an HTML comment", "<!--\nRepo: teams/design\n-->\n", undefined],
     ["does not bind a markdown link", "Repo: [teams/design](https://example.com)\n", undefined],
     ["does not bind bold markup", "Repo: **teams/design**\n", undefined],
     ["does not bind a backticked path", "Repo: `teams/design`\n", undefined],

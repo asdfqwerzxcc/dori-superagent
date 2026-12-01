@@ -19,9 +19,9 @@ export function briefRepo(text: string): string | undefined {
 }
 
 /** The checkout a brief file points a lane at: its front-matter `repo:` line resolved beside the brief (absolute paths
- * pass through), else the team checkout its body declares resolved against `home`. An unreadable brief has no hint;
- * startLane reports the missing file in its own words. `home` is the harness home a body declaration resolves against;
- * without it only the front-matter key counts. */
+ * pass through), else the team checkout its body declares. A bare `teams/<team>` declaration resolves against `home`;
+ * a drive, root or relative path resolves as written (beside the brief). An unreadable brief has no hint; startLane
+ * reports the missing file and a missing checkout in its own words. Without `home` only the front-matter key counts. */
 export function repoHintFromBrief(file: string, home?: string): string | undefined {
   let text: string;
   try {
@@ -33,11 +33,15 @@ export function repoHintFromBrief(file: string, home?: string): string | undefin
   if (hint !== undefined) return resolve(dirname(file), hint);
   if (home === undefined) return undefined;
   const team = briefRepoDeclaration(text);
-  return team === undefined ? undefined : resolve(home, team.repo);
+  if (team === undefined) return undefined;
+  return team.path.startsWith("teams/") ? resolve(home, team.path) : resolve(dirname(file), team.path);
 }
 
 /** The team checkout a brief names, with the marker that named it and the origin repo that also identifies it. */
 export type BriefRepoHint = { readonly marker: string; readonly repo: string; readonly origin: string };
+
+/** A body declaration: the hint plus the path token exactly as the brief wrote it. */
+export type BriefRepoDeclaration = BriefRepoHint & { readonly path: string };
 
 // Only these paths bind a brief to a repo today. `ds-v4/` is the design system's directory inside `teams/design`.
 const HINTS: readonly (BriefRepoHint & { readonly re: RegExp })[] = [
@@ -79,18 +83,19 @@ function withoutFences(text: string): string {
   return out.join("\n");
 }
 
-/** `text` with fenced blocks and inline code spans blanked out: a marker quoted in prose is an example, not a claim. */
-const withoutCode = (text: string): string =>
+/** `text` with fenced blocks, HTML comments and inline code spans blanked out: a `Repo:` line in any of them is an
+ * example, not a declaration. Other markdown containers are not modeled; this scan stays lexical. */
+const withoutExamples = (text: string): string =>
   withoutFences(text)
-    .split(/\r?\n/)
-    .map((line) => line.replace(/(`+)[\s\S]*?\1/g, " "))
-    .join("\n");
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/(`+)[\s\S]*?\1/g, " ");
 
-/** The path a declaration token names, with a trailing period or comma dropped; undefined for markup, a URL, or a token
- * that does not start at a drive, root, `teams/` or a relative `.`/`..`. */
+/** The path a declaration token names, with a trailing period or comma dropped; undefined for markup, a protocol-relative
+ * or scheme URL, or a token that does not start at a drive, root, `teams/` or a relative `.`/`..`. */
 const declaredPath = (token: string): string | undefined => {
   const path = token.replace(/[.,]$/, "");
-  if (DECLARED_MARKUP.test(path) || /https?:\/\//i.test(path) || !DECLARED_START.test(path)) return undefined;
+  if (DECLARED_MARKUP.test(path) || path.startsWith("//") || path.includes("://") || !DECLARED_START.test(path))
+    return undefined;
   return path;
 };
 
@@ -102,26 +107,28 @@ const hintOfPath = (path: string): BriefRepoHint | undefined => {
 };
 
 /** The team checkout a brief's body declares on a column-0 `Repo:` line, and only when every declaration names the same
- * team. A list, quote, indented or fenced line, a link, bold text or a URL is not a declaration and binds nothing, so a
- * brief that merely discusses a team is left for the guard to refuse rather than started in that checkout. */
-export function briefRepoDeclaration(text: string): BriefRepoHint | undefined {
-  const declared = new Map<string, BriefRepoHint>();
-  for (const line of withoutFences(text.replace(FRONT_MATTER, "")).split(/\r?\n/)) {
+ * team. The scan is purely lexical: lists, quotes, indented lines, markup, URLs, fenced blocks, HTML comments and code
+ * spans (including multi-line spans) are blanked or rejected, while other containers such as a blockquote lazy
+ * continuation are not modeled. A brief that merely discusses a team is left for the guard to refuse. */
+export function briefRepoDeclaration(text: string): BriefRepoDeclaration | undefined {
+  const declared = new Map<string, BriefRepoDeclaration>();
+  for (const line of withoutExamples(text.replace(FRONT_MATTER, "")).split(/\r?\n/)) {
     const token = DECLARATION.exec(line)?.[1];
     if (token === undefined) continue;
     const path = declaredPath(token);
     if (path === undefined) continue;
     const hint = hintOfPath(path);
     if (hint === undefined) continue;
-    if (!declared.has(hint.repo)) declared.set(hint.repo, hint);
+    if (!declared.has(hint.repo)) declared.set(hint.repo, { ...hint, path });
   }
   return declared.size === 1 ? [...declared.values()][0] : undefined;
 }
 
-/** The team checkout a brief's text names anywhere outside code, whichever marker it uses; undefined when it names none.
- * This is the guard's reading: a refusal is safer than a wrong checkout, so a prose mention still counts here. */
+/** The team checkout a brief's text names anywhere outside the front matter, whichever marker it uses; undefined when it
+ * names none. This is the guard's reading: a code span, a fenced block or running prose still counts, because a refusal
+ * is safer than a wrong checkout. */
 export function briefRepoHint(text: string): BriefRepoHint | undefined {
-  const body = withoutCode(text.replace(FRONT_MATTER, "")).replace(/\\/g, "/").toLowerCase();
+  const body = text.replace(FRONT_MATTER, "").replace(/\\/g, "/").toLowerCase();
   const found = HINTS.find((hint) => hint.re.test(body));
   return found === undefined ? undefined : { marker: found.marker, repo: found.repo, origin: found.origin };
 }
