@@ -1,7 +1,8 @@
-bun run check      -> Checked 581 files in 494ms. No fixes applied.
+bun run check      -> Checked 581 files in 603ms. No fixes applied.
 bun run typecheck  -> exit 0 (tsc --noEmit -p tsconfig.json; tsc --noEmit -p skills/dori-mode/scripts/tsconfig.json)
 bun run knip       -> Excellent, Knip found no issues.
 bun run lint:loc   -> LOC_OK 561 files
 bun run lint:ratchet -> every count matches the baseline
-bun test test/family-addenda.test.ts test/family-metric.test.ts -> 21 pass, 0 fail, 141 expect() calls
-bun run test       -> 1498 pass, 29 skip, 0 fail; Ran 1527 tests across 191 files [75.47s]
+bun test test/family-addenda.test.ts test/family-metric.test.ts test/migrate.test.ts -> 35 pass, 0 fail, 228 expect() calls
+bun run test       -> 1498 pass, 29 skip, 0 fail; Ran 1527 tests across 191 files [98.51s]
+bun run test:skill -> 440 pass, 5 skip, 42 fail; identical on base 2d22d7c in this worktree (pre-existing Windows environment failures, not a regression)

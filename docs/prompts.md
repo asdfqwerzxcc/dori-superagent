@@ -6,8 +6,8 @@ before/after metric pair says it helps.
 ## Selection
 
 `dori start <key> --brief <file> --model <model> [--category <category>]` records `model`, `category` and the injected
-`addendum` on the lane record (`<home>/lanes/<key>.json`). The model is passed to the session: `omo-host` gets it in
-`CreateSpec.model`, a terminal runtime gets `--model <model>` in the agent command. `--category` is dori-side only.
+`addendum` on the lane record (`<home>/lanes/<key>.json`). The main `dori start` runtime is terminal, so it passes
+`--model <model>` in the agent command. `--category` is dori-side only.
 
 The rendered prompt is the brief, then the lane footer, then `prompts/families/<family>.md` when all three hold:
 
@@ -17,10 +17,17 @@ The rendered prompt is the brief, then the lane footer, then `prompts/families/<
 
 Otherwise the lane prompt is unchanged: no model, an unknown family, a high tier, or a missing/unreadable file is a
 no-op. The lane log records the chosen family once at start, and `addendum` records the family that was actually
-injected. A migrated lane keeps its addendum because the handoff footer is rebuilt from the lane record.
+injected. A migrated lane keeps its addendum because the handoff footer is rebuilt from the lane record's
+`addendum`, and the replacement command carries the lane's `--model`.
 
 The lead passes `--model` per lane (see `prompts/lead.md`). The hourly loop reads the optional `laneModel` and
 `laneCategory` from `<home>/config.json`; without them it starts lanes with no model, exactly as before.
+
+## Scope
+
+The tune applies to lanes opened by `dori start`. The vendored Dori-mode skill's separate `launch` path
+(`skills/dori-mode/scripts/src/launch.ts`) is out of scope for this tune: it has its own footer and registry and no
+category, so it neither injects the addendum nor feeds the main metric's tuned cohort. A future change can port it.
 
 ## The files
 
@@ -44,7 +51,7 @@ record; legacy-only keys are ignored once current records exist. Lane gate recei
 
 Prints one row per family, grouping by the lane's recorded `addendum` (a lane without one is `unknown`, because the tune
 was skipped or never existed). Receipts are joined by lane key and count only from the lane's start, so a restarted
-key's older receipts never join the new run. Prints:
+key's older receipts never join the new run; the receipt's head is the reviewed tip, not a join key. Prints:
 
 - **lanes** — lane records started in the range;
 - **roundsToClear** — median count of receipts up to and including the first CLEAR (lanes that cleared only);

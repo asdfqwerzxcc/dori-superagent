@@ -44,7 +44,7 @@ describe("family addenda", () => {
     expect(JSON.stringify(lane).match(/family addendum/g)).toHaveLength(1);
   });
 
-  test.each(["deep-high", "ultrabrain", "architect"])("category %s gets goals, not an addendum", async (category) => {
+  test.each([...HIGH_CATEGORIES])("category %s gets goals, not an addendum", async (category) => {
     const { d, brief } = setup();
     const lane = await startLane(d, `high-${category}`, brief, { group: "w1", model: DEEPSEEK, category });
     const text = await Bun.file(lane.brief).text();
@@ -99,15 +99,18 @@ describe("family addenda", () => {
     expect(await Bun.file(lane.brief).text()).toContain(ADDENDUM);
   });
 
-  test("a migrated lane keeps its family addendum in the handoff footer", async () => {
+  test("a migrated lane keeps its addendum and carries its model", async () => {
     const { w, d, lane, opts } = migrateWorld();
-    d.store.saveLane({ ...lane, model: DEEPSEEK });
+    d.store.saveLane({ ...lane, model: DEEPSEEK, addendum: "deepseek" });
     expect(await migrate(d, { lane: "k" }, opts())).toBe(0);
     const start = w.hc.sent[0]!.text;
+    expect(start).toContain("--model");
+    expect(start).toContain(DEEPSEEK);
     const handoff = /Read your brief at (\S+) and execute it/.exec(start)![1]!;
     const text = readFileSync(handoff, "utf8");
     expect(text).toContain(ADDENDUM);
     expect(text).not.toContain("<!-- since:");
+    expect(d.store.lane("k")!.addendum).toBe("deepseek");
   });
 
   test("the model string decides the family, last path segment first", () => {
@@ -162,9 +165,13 @@ describe("family addenda", () => {
       checkout: "c",
       ...CEILING_VARS,
     });
+    const lead = readFileSync(join(ROOT, "prompts", "lead.md"), "utf8");
+    const docs = readFileSync(join(ROOT, "docs", "prompts.md"), "utf8");
     for (const category of HIGH_CATEGORIES) {
       expect(laneFooter).toContain(`\`${category}\``);
       expect(reviewLane).toContain(`\`${category}\``);
+      expect(lead).toContain(`\`${category}\``);
+      expect(docs).toContain(`\`${category}\``);
     }
   });
 

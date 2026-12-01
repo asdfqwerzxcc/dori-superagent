@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
-import { familyAddendum } from "./family-addendum.ts";
+import { familyFile } from "./family-addendum.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
@@ -32,7 +32,7 @@ function laneSubject(d: Deps, key: string): Subject {
   const save = (change: (l: Lane) => Lane): void => d.store.saveLane(change(d.store.lane(key) as Lane));
   const cwd = lane.worktree ?? lane.cwd;
   const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
-  const tuned = familyAddendum(lane.model, lane.category);
+  const tuned = lane.addendum === undefined ? undefined : familyFile(lane.addendum);
   return {
     name: key,
     kind: "lane",
@@ -48,9 +48,11 @@ function laneSubject(d: Deps, key: string): Subject {
       container: "tab",
       cwd,
       env: { DORI_LANE: key, DORI_HOME: d.store.root },
+      ...(lane.model === undefined ? {} : { model: lane.model }),
       ...(group === undefined ? {} : { group }),
     }),
-    command: (brief) => `${d.agentCmd} ${shq(kickoff(brief))}`,
+    command: (brief) =>
+      `${d.agentCmd}${lane.model === undefined ? "" : ` --model ${shq(lane.model)}`} ${shq(kickoff(brief))}`,
     setHold: (on) => save(({ migration: _, ...l }) => (on ? { ...l, migration: true } : l)),
     switchTo: (ref) =>
       save((l) => ({ ...l, sessionRef: ref, migratedFrom: [...(l.migratedFrom ?? []), l.sessionRef] })),

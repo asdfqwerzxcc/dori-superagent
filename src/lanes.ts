@@ -11,7 +11,7 @@ import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
-import { AGENT_SESSION_KINDS, openSession, type SessionRef } from "./runtime/types.ts";
+import { openSession, type SessionRef } from "./runtime/types.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 
@@ -118,7 +118,6 @@ export async function startLane(
       (self?.runtime === rt.kind ? self.group : undefined) ??
       (rt.kind === "herdr" ? await rt.createGroup("dori", laneCwd) : groupId(d.store.root));
     const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
-    const hosted = AGENT_SESSION_KINDS.has(rt.kind);
     ref = await openSession(
       rt,
       {
@@ -128,11 +127,8 @@ export async function startLane(
         cwd: laneCwd,
         env: { DORI_LANE: key, DORI_HOME: d.store.root },
         group,
-        ...(hosted && model !== undefined ? { model } : {}),
       },
-      hosted || model === undefined
-        ? `${d.agentCmd} ${shq(kickoff)}`
-        : `${d.agentCmd} --model ${shq(model)} ${shq(kickoff)}`,
+      model === undefined ? `${d.agentCmd} ${shq(kickoff)}` : `${d.agentCmd} --model ${shq(model)} ${shq(kickoff)}`,
     );
   } catch (e) {
     // No pane exists yet, so the tree this start made would only block a retry.

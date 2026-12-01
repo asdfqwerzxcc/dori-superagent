@@ -4,7 +4,8 @@
  * `bun scripts/family-metric.ts [--root DIR] [--from YYYY-MM-DD] [--to YYYY-MM-DD]` reads lane records and lane gate
  * receipts, groups tuned lanes by the addendum recorded at start, and prints lanes, rounds to CLEAR, BLOCK count, failed
  * gates and median lane duration. `--from`/`--to` are inclusive UTC dates; omitting them covers every record. Receipts
- * count only from the lane's start, so a restarted key's older receipts never join the new lane.
+ * are joined by lane key and count only from the lane's start, so a restarted key's older receipts never join the new
+ * lane; the receipt's head is the reviewed tip, not a join key.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
