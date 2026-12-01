@@ -12,6 +12,7 @@ import { Store, type HostLoad } from "../src/store.ts";
 import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
+import { paneList } from "./fake-panes.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
@@ -20,7 +21,7 @@ export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
  * `screen` is what `pane read` returns; undefined makes the read fail. `agent` is the agent name `pane get` reports
  * (default "pi"), `pgid` the foreground process group `pane process-info` reports (default 101).
  */
-type Pane = {
+export type Pane = {
   status: AgentStatus;
   received: string[];
   ran: string[];
@@ -166,6 +167,7 @@ export class World {
       this.addPane(pane, "shell");
       return ok({ pane: { pane_id: pane, tab_id: "w1:t1", workspace_id: "w1" } });
     }
+    if (group === "pane" && verb === "list") return ok({ panes: paneList(this.panes) });
     const pane = id ? this.panes.get(id) : undefined;
     if (!pane) return { code: 1, stdout: "", stderr: `pane_not_found ${id}` };
     if (group === "pane" && verb === "get") {

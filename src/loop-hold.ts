@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { readJson, writeJson } from "./json-file.ts";
+import { LOOP_SWEEP_LIMIT, sweepFinishedPanes, type SweepResult } from "./pane-sweep.ts";
 import { refText, sameSession } from "./refs.ts";
 import type { HostLoad, Lane, LoopRun } from "./store-types.ts";
 
@@ -63,13 +64,25 @@ export async function reclaimMemory(d: Deps, run: LoopRun): Promise<void> {
   const closed: string[] = [];
   const failed: string[] = [];
   await closeLandedLanes(d, closed, failed);
+  let swept: SweepResult | undefined;
+  let sweepError: string | undefined;
+  try {
+    swept = await sweepFinishedPanes(d, { limit: LOOP_SWEEP_LIMIT });
+  } catch (e) {
+    // A runtime that cannot be listed must not stop the reclaim the loop can still do.
+    sweepError = e instanceof Error ? (e.message.split("\n")[0] ?? e.message) : String(e);
+  }
   const after = d.host();
   run.reclaimed ??= [];
+  if (swept !== undefined) run.reclaimed.push(`closed ${swept.closed} finished pane(s)`);
+  if (sweepError !== undefined) run.reclaimed.push(`pane sweep failed: ${sweepError}`);
   run.reclaimed.push(
     `memory reclaim: closed ${closed.length} landed lane(s), failed ${failed.length}; ` +
       `mem free ${before.memFreePct}% (${before.memFreeMb} MB) -> ${after.memFreePct}% (${after.memFreeMb} MB)`,
   );
   run.reclaimed.push(...closed, ...failed);
+  for (const e of swept?.entries ?? [])
+    if (e.outcome === "failed") run.reclaimed.push(`pane ${e.pane} close failed: ${e.detail ?? "unknown error"}`);
 }
 
 export type HoldNotice = { readonly key: string; readonly text: string };

@@ -13,6 +13,7 @@ import { status, up } from "./cli-up.ts";
 import { done, pruneLaneRecords, ready, report, startLane } from "./lanes.ts";
 import { leadRestart } from "./cli-lead-restart.ts";
 import { runLabels } from "./labels.ts";
+import { sweepFinishedPanes, sweepLines } from "./pane-sweep.ts";
 import { runStale } from "./stale.ts";
 import { listWorktrees, pruneWorktrees } from "./worktrees.ts";
 import { isPrId, mergeGate } from "./gate.ts";
@@ -178,6 +179,10 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       if (sub === "list") await listWorktrees(d);
       else if (sub === "prune") await pruneWorktrees(d);
       else throw new Refusal(`unknown worktrees command ${sub}\n\n${USAGE}`);
+      return 0;
+    }
+    case "sweep": {
+      for (const line of sweepLines(await sweepFinishedPanes(d, { dryRun: a.flags.has("dry-run") }))) console.log(line);
       return 0;
     }
     case "migrate":
