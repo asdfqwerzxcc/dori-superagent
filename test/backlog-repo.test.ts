@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { briefRepoDeclaration } from "../src/brief-repo.ts";
 import { backlogAdd } from "../src/backlog.ts";
 import { startLane } from "../src/lanes.ts";
 import { loopTick } from "../src/loop.ts";
@@ -123,20 +124,6 @@ describe("backlog repo hints", () => {
         text: `lane opened by the hourly loop (repo=${repo})`,
       });
     });
-
-  test("a backticked body declaration still verifies the checkout origin", async () => {
-    const { w, d } = setup();
-    const repo = join(d.store.root, "teams", "pairbridge");
-    mkdirSync(repo, { recursive: true });
-    const brief = join(d.store.root, "pairbridge-quoted-repo.md");
-    writeFileSync(brief, `# Device\n\nRepo: \`${repo}\` (clone if missing).\n`);
-    backlogAdd(d, "pairbridge-quoted-repo", brief, { cwd: d.store.root });
-    fakeGit(w, { head: "a".repeat(40) });
-    gitAtCwd(w, { [repo]: PAIRBRIDGE_ORIGIN });
-    const run = await loopTick(d, { force: true });
-    expect(run.started).toEqual(["pairbridge-quoted-repo (p5)"]);
-    expect(d.store.lane("pairbridge-quoted-repo")!.cwd).toBe(repo);
-  });
 
   test("a harness brief that merely discusses team markers does not start in a team checkout", async () => {
     const { w, d } = setup();
@@ -364,4 +351,36 @@ describe("backlog repo hints", () => {
       text: "lane opened by the hourly loop (repo=default)",
     });
   });
+});
+
+describe("brief body declarations", () => {
+  const cases: readonly [name: string, text: string, repo: string | undefined][] = [
+    [
+      "does not bind a brief that only discusses markers",
+      '# any "ds-v4/" mention binds teams/design\n\nA brief for teams/omo-stats that mentions ds-v4/.\n',
+      undefined,
+    ],
+    ["does not bind a Repo: line indented four spaces", "    Repo: teams/design\n", undefined],
+    [
+      "does not bind a Repo: line inside a fence after a list entry",
+      "1. Example:\n```\nRepo: teams/design\n```\n",
+      undefined,
+    ],
+    ["does not bind a URL", "Repo: https://example.com/teams/design\n", undefined],
+    ["does not bind a markdown link", "Repo: [teams/design](https://example.com)\n", undefined],
+    ["does not bind bold markup", "Repo: **teams/design**\n", undefined],
+    ["does not bind a backticked path", "Repo: `teams/design`\n", undefined],
+    ["does not bind a lookalike prefix", "Repo: myteams/design\n", undefined],
+    ["does not bind two declarations for different teams", "Repo: teams/design\nRepo: teams/omo-stats\n", undefined],
+    ["binds a column-0 teams path", "Repo: teams/design\n", "teams/design"],
+    ["binds a relative path and drops a trailing comma", "repo: ./teams/design, branch off main\n", "teams/design"],
+    [
+      "binds a drive path and drops a trailing period",
+      "Repo: C:/work/teams/omo-stats. Land after #21.\n",
+      "teams/omo-stats",
+    ],
+    ["binds an absolute path", "Repo: /srv/teams/pairbridge\n", "teams/pairbridge"],
+    ["binds a parent-relative path", "Repo: ../teams/design\n", "teams/design"],
+  ];
+  for (const [name, text, repo] of cases) test(name, () => expect(briefRepoDeclaration(text)?.repo).toBe(repo));
 });

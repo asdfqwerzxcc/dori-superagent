@@ -63,8 +63,7 @@ export async function startLane(
   const repo = await resolveLaneRepo(d, cwd);
   // A design or omo-stats brief must not be lifted into another checkout: a hint locates one but never excuses a wrong one.
   const declared = opts.repo ?? hinted;
-  // The same reading the guard uses: an explicit body declaration first, a prose mention only as a fallback.
-  const team = briefRepoDeclaration(briefText) ?? briefRepoHint(briefText);
+  const team = briefRepoHint(briefText);
   const origin = team !== undefined && repo !== undefined ? await repoOrigin(d, repo) : undefined;
   const refusal = laneRepoRefusal({
     brief: briefText,

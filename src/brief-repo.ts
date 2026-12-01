@@ -51,9 +51,11 @@ const HINTS: readonly (BriefRepoHint & { readonly re: RegExp })[] = [
 // least as long (CommonMark), so a four-tick block is not closed by three.
 const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/;
-const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
-const REPO_LABEL = /^repo\s*:\s*/i;
-const FIRST_TOKEN = /^[`"']?([^\s`"']+)/;
+// A body declaration is exactly one line at column 0: `Repo:` or `repo:` and one plain path token. Lists, quotes,
+// indented or fenced lines, markup and URLs are not declarations, so no other shape is parsed.
+const DECLARATION = /^(?:Repo|repo):[ \t]*(\S+)/;
+const DECLARED_START = /^(?:\.{1,2}\/|\/|[A-Za-z]:|teams\/)/;
+const DECLARED_MARKUP = /[`*[\]()<>]/;
 
 /** `text` without fenced blocks: a block closes at a fence of the same character at least as long as its opener, and an
  * unclosed block runs to the end of the text. */
@@ -84,34 +86,33 @@ const withoutCode = (text: string): string =>
     .map((line) => line.replace(/(`+)[\s\S]*?\1/g, " "))
     .join("\n");
 
-/** The team hint a path names, whichever marker it uses; undefined when it names none. */
-const hintOf = (token: string): BriefRepoHint | undefined => {
-  const path = token.replace(/\\/g, "/").toLowerCase();
-  const found = HINTS.find((hint) => hint.re.test(path));
+/** The path a declaration token names, with a trailing period or comma dropped; undefined for markup, a URL, or a token
+ * that does not start at a drive, root, `teams/` or a relative `.`/`..`. */
+const declaredPath = (token: string): string | undefined => {
+  const path = token.replace(/[.,]$/, "");
+  if (DECLARED_MARKUP.test(path) || /https?:\/\//i.test(path) || !DECLARED_START.test(path)) return undefined;
+  return path;
+};
+
+/** The team hint a declared path names, matched at a path boundary so `myteams/design` is not `teams/design`. */
+const hintOfPath = (path: string): BriefRepoHint | undefined => {
+  const normalized = path.replace(/\\/g, "/").toLowerCase();
+  const found = HINTS.find((hint) => new RegExp(`(^|/)${hint.re.source}`).test(normalized));
   return found === undefined ? undefined : { marker: found.marker, repo: found.repo, origin: found.origin };
 };
 
-/** The team checkout a brief's body declares on a line of its own — a `Repo:`/`repo:` line with a path, or a line that
- * starts with the path — and only when every declaration names the same team. A mention in running prose or an example
- * in a fenced block binds nothing, so a brief that merely discusses a team is left for the guard to refuse rather than
- * started in that checkout. */
+/** The team checkout a brief's body declares on a column-0 `Repo:` line, and only when every declaration names the same
+ * team. A list, quote, indented or fenced line, a link, bold text or a URL is not a declaration and binds nothing, so a
+ * brief that merely discusses a team is left for the guard to refuse rather than started in that checkout. */
 export function briefRepoDeclaration(text: string): BriefRepoHint | undefined {
   const declared = new Map<string, BriefRepoHint>();
-  for (const raw of withoutFences(text.replace(FRONT_MATTER, "")).split(/\r?\n/)) {
-    const line = raw.trimStart().replace(LIST_MARKER, "");
-    const labelled = REPO_LABEL.test(line);
-    const value = labelled ? line.replace(REPO_LABEL, "") : line;
-    const token = FIRST_TOKEN.exec(value);
-    if (token?.[1] === undefined) continue;
-    const hint = hintOf(token[1]);
+  for (const line of withoutFences(text.replace(FRONT_MATTER, "")).split(/\r?\n/)) {
+    const token = DECLARATION.exec(line)?.[1];
+    if (token === undefined) continue;
+    const path = declaredPath(token);
+    if (path === undefined) continue;
+    const hint = hintOfPath(path);
     if (hint === undefined) continue;
-    if (!labelled) {
-      const after = value
-        .slice(token[0].length)
-        .replace(/^[`"']/, "")
-        .trimStart();
-      if (after !== "" && !/^[([:,.;—–-]/.test(after)) continue;
-    }
     if (!declared.has(hint.repo)) declared.set(hint.repo, hint);
   }
   return declared.size === 1 ? [...declared.values()][0] : undefined;
@@ -172,9 +173,7 @@ export function laneRepoRefusal(check: RepoCheck): string | undefined {
       `refusing to start: repo hint ${check.declared} is not a git checkout (git found no repository at ${cwd}); ` +
       `the lane was not started and nothing was written`
     );
-  // An explicit body declaration is the brief's own claim and outranks a prose mention; a brief that only mentions a
-  // team in prose still counts, because a refusal is safer than a wrong checkout.
-  const team = briefRepoDeclaration(check.brief) ?? briefRepoHint(check.brief);
+  const team = briefRepoHint(check.brief);
   if (team !== undefined && !matchesTeamRepo(team, check.origin))
     return (
       `refusing to start: a brief that names ${team.marker} belongs to ${team.repo} (origin ${team.origin}), ` +
