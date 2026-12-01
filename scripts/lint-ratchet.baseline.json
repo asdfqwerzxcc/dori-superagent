@@ -11,6 +11,9 @@
   "skills/dori-mode/scripts/test/worklog-records.test.ts": {
     "dori-testing/no-flake-masking": 1
   },
+  "test/discord-supervision-isolation.test.ts": {
+    "dori-testing/no-fixed-sleep": 2
+  },
   "test/e2e-hc.test.ts": {
     "dori-testing/no-flake-masking": 5
   },
@@ -21,6 +24,9 @@
     "dori-testing/no-flake-masking": 2
   },
   "test/module-graph.test.ts": {
+    "dori-testing/no-flake-masking": 1
+  },
+  "test/review-signals.test.ts": {
     "dori-testing/no-flake-masking": 1
   }
 }

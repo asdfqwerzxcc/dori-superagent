@@ -78,19 +78,60 @@ describe("backlog repo hints", () => {
     expect(d.store.item("old-item")!.log.at(-1)!.text).toContain(`repo=${repo}`);
   });
 
-  test("a design brief without a hint is refused by the loop with the repo message", async () => {
-    const { d } = setup();
+  test("a design brief whose team checkout has another origin is refused with the repo message", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "design");
+    mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "design.md");
-    writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
+    writeFileSync(brief, `# Card\n\nRepo: ${repo}\n`);
     backlogAdd(d, "design-no-hint", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: DORI_ORIGIN });
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual([]);
     const finding = run.findings.find((f) => f.startsWith("start design-no-hint failed"));
-    expect(finding).toContain("names ds-v4/");
-    expect(finding).toContain("teams/design");
+    expect(finding).toContain("names teams/design");
+    expect(finding).toContain("belongs to teams/design");
     expect(finding).toContain("repo:");
     expect(d.store.lane("design-no-hint")).toBeUndefined();
     expect(d.store.item("design-no-hint")).toMatchObject({ status: "open", startFailures: 1 });
+  });
+
+  test("a body marker naming another team still refuses the lane", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "design");
+    mkdirSync(repo, { recursive: true });
+    const brief = join(d.store.root, "cross-team.md");
+    writeFileSync(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
+    backlogAdd(d, "cross-team", brief, { cwd: d.store.root, repo });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: DESIGN_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start cross-team failed"))).toContain("belongs to teams/omo-stats");
+    expect(d.store.lane("cross-team")).toBeUndefined();
+  });
+
+  test("a code-quoted marker still refuses through the guard", async () => {
+    const { d } = setup();
+    const brief = join(d.store.root, "quoted-mixed.md");
+    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``.\n");
+    backlogAdd(d, "quoted-mixed", brief, { cwd: d.store.root });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start quoted-mixed failed"))).toContain("belongs to teams/design");
+    expect(d.store.lane("quoted-mixed")).toBeUndefined();
+  });
+
+  test("a brief that only quotes one team in code is left to the guard", async () => {
+    const { d } = setup();
+    const brief = join(d.store.root, "quoted-plain.md");
+    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats`.\n");
+    backlogAdd(d, "quoted-plain", brief, { cwd: d.store.root });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start quoted-plain failed"))).toContain("belongs to teams/omo-stats");
+    expect(d.store.lane("quoted-plain")).toBeUndefined();
   });
 
   test("the right checkout passes the guard, and an ad-hoc start in the wrong one is refused", async () => {
