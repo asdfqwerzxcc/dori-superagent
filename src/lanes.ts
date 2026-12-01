@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { briefRepoHint, laneRepoRefusal, repoHintFromBrief } from "./brief-repo.ts";
+import { briefRepoDeclaration, briefRepoHint, containsPath, laneRepoRefusal, repoHintFromBrief } from "./brief-repo.ts";
 import { shq } from "./delivery.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
@@ -48,12 +48,23 @@ export async function startLane(
   const cwd = resolve(opts.cwd ?? opts.repo ?? hinted ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
-  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
+  const briefText = readFileSync(briefFile, "utf8");
+  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+    // A body declaration that resolves to $DORI_HOME/teams/<team> names the checkout the operator has to create.
+    const team = briefRepoDeclaration(briefText);
+    const teamPath = team === undefined ? undefined : resolve(d.store.root, team.repo);
+    if (team !== undefined && teamPath !== undefined && containsPath(teamPath, cwd) && containsPath(cwd, teamPath))
+      throw new Refusal(
+        `no directory ${cwd}\n` +
+          `the brief names ${team.marker} (origin ${team.origin}); clone that checkout into ${teamPath}, or pass --repo <checkout> to override it`,
+      );
+    throw new Refusal(`no directory ${cwd}`);
+  }
   const repo = await resolveLaneRepo(d, cwd);
   // A design or omo-stats brief must not be lifted into another checkout: a hint locates one but never excuses a wrong one.
-  const briefText = readFileSync(briefFile, "utf8");
   const declared = opts.repo ?? hinted;
-  const team = briefRepoHint(briefText);
+  // The same reading the guard uses: an explicit body declaration first, a prose mention only as a fallback.
+  const team = briefRepoDeclaration(briefText) ?? briefRepoHint(briefText);
   const origin = team !== undefined && repo !== undefined ? await repoOrigin(d, repo) : undefined;
   const refusal = laneRepoRefusal({
     brief: briefText,

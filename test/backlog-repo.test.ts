@@ -84,15 +84,15 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "design");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "design.md");
-    writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
+    writeFileSync(brief, `# Card\n\nRepo: ${repo}\n`);
     backlogAdd(d, "design-no-hint", brief, { cwd: d.store.root });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [repo]: DORI_ORIGIN });
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual([]);
     const finding = run.findings.find((f) => f.startsWith("start design-no-hint failed"));
-    expect(finding).toContain("names ds-v4/");
-    expect(finding).toContain("teams/design");
+    expect(finding).toContain("names teams/design");
+    expect(finding).toContain("belongs to teams/design");
     expect(finding).toContain("repo:");
     expect(d.store.lane("design-no-hint")).toBeUndefined();
     expect(d.store.item("design-no-hint")).toMatchObject({ status: "open", startFailures: 1 });
@@ -103,12 +103,12 @@ describe("backlog repo hints", () => {
     ["omo-stats", OMO_STATS_ORIGIN],
     ["pairbridge", PAIRBRIDGE_ORIGIN],
   ] as const)
-    test(`a brief whose body names ${team} starts its lane in that checkout`, async () => {
+    test(`a brief whose body declares ${team} starts its lane in that checkout`, async () => {
       const { w, d } = setup();
       const repo = join(d.store.root, "teams", team);
       mkdirSync(repo, { recursive: true });
       const brief = join(d.store.root, `${team}-body.md`);
-      writeFileSync(brief, `# Work\n\nRepo: C:/Users/USER/.dori/teams/${team} (clone if missing).\n`);
+      writeFileSync(brief, `# Work\n\nRepo: ${repo} (clone if missing).\n`);
       const item = backlogAdd(d, `${team}-body`, brief, { cwd: d.store.root });
       expect(item.repo).toBeUndefined();
       fakeGit(w, { head: "a".repeat(40) });
@@ -118,7 +118,44 @@ describe("backlog repo hints", () => {
       const lane = d.store.lane(`${team}-body`)!;
       expect(lane.cwd).toBe(repo);
       expect(lane.repo).toBe(repo);
+      expect(d.store.item(`${team}-body`)!.log.at(-1)).toMatchObject({
+        kind: "start",
+        text: `lane opened by the hourly loop (repo=${repo})`,
+      });
     });
+
+  test("a backticked body declaration still verifies the checkout origin", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "pairbridge");
+    mkdirSync(repo, { recursive: true });
+    const brief = join(d.store.root, "pairbridge-quoted-repo.md");
+    writeFileSync(brief, `# Device\n\nRepo: \`${repo}\` (clone if missing).\n`);
+    backlogAdd(d, "pairbridge-quoted-repo", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: PAIRBRIDGE_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["pairbridge-quoted-repo (p5)"]);
+    expect(d.store.lane("pairbridge-quoted-repo")!.cwd).toBe(repo);
+  });
+
+  test("a harness brief that merely discusses team markers does not start in a team checkout", async () => {
+    const { w, d } = setup();
+    const design = join(d.store.root, "teams", "design");
+    mkdirSync(design, { recursive: true });
+    const brief = join(d.store.root, "footgun.md");
+    writeFileSync(
+      brief,
+      '# Brief repo hint: any "ds-v4/" mention binds the lane to teams/design\n\n' +
+        "A brief for teams/omo-stats that mentions the vendored ds-v4/ folder is refused.\n",
+    );
+    backlogAdd(d, "footgun", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [design]: DESIGN_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    expect(run.findings.find((f) => f.startsWith("start footgun failed"))).toContain("names ds-v4/");
+    expect(d.store.lane("footgun")).toBeUndefined();
+  });
 
   test("a body marker naming another team still refuses the lane", async () => {
     const { w, d } = setup();
@@ -135,7 +172,7 @@ describe("backlog repo hints", () => {
     expect(d.store.lane("cross-team")).toBeUndefined();
   });
 
-  test("a marker quoted in a code span or a fenced block does not bind the brief", async () => {
+  test("a marker quoted in a code span or a fenced block does not trigger a refusal", async () => {
     const { w, d } = setup();
     const repo = join(d.store.root, "plain-checkout");
     mkdirSync(repo, { recursive: true });
@@ -154,6 +191,65 @@ describe("backlog repo hints", () => {
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual(["quoted (p5)"]);
     expect(d.store.lane("quoted")!.cwd).toBe(repo);
+  });
+
+  test("a fence closes at a longer run and a declaration after it still binds", async () => {
+    const { w, d } = setup();
+    const repo = join(d.store.root, "teams", "omo-stats");
+    mkdirSync(repo, { recursive: true });
+    const brief = join(d.store.root, "fence-close.md");
+    writeFileSync(brief, `# Notes\n\n\`\`\`\nthe ds-v4/ example\n\`\`\`\`\nRepo: ${repo}\n`);
+    backlogAdd(d, "fence-close", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [repo]: OMO_STATS_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["fence-close (p5)"]);
+    expect(d.store.lane("fence-close")!.cwd).toBe(repo);
+  });
+
+  test("a body hint whose team checkout is missing names the team, the clone path and --repo", async () => {
+    const { d } = setup();
+    const missing = join(d.store.root, "teams", "pairbridge");
+    const brief = join(d.store.root, "missing-team.md");
+    writeFileSync(brief, `# Device\n\nRepo: ${missing}\n`);
+    backlogAdd(d, "missing-team", brief, { cwd: d.store.root });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual([]);
+    const finding = run.findings.find((f) => f.startsWith("start missing-team failed"));
+    expect(finding).toContain("the brief names teams/pairbridge");
+    expect(finding).toContain("clone that checkout into");
+    expect(finding).toContain("--repo");
+    expect(d.store.lane("missing-team")).toBeUndefined();
+  });
+
+  test("a brief that only quotes markers in code starts in its cwd and logs repo=default", async () => {
+    const { d } = setup();
+    const brief = join(d.store.root, "quoted-plain.md");
+    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``.\n");
+    backlogAdd(d, "quoted-plain", brief, { cwd: d.store.root });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["quoted-plain (p5)"]);
+    expect(d.store.lane("quoted-plain")!.cwd).toBe(d.store.root);
+    expect(d.store.item("quoted-plain")!.log.at(-1)).toMatchObject({
+      kind: "start",
+      text: "lane opened by the hourly loop (repo=default)",
+    });
+  });
+
+  test("a front-matter repo wins over a body declaration", async () => {
+    const { w, d } = setup();
+    const front = join(d.store.root, "design-clone");
+    mkdirSync(front, { recursive: true });
+    const body = join(d.store.root, "teams", "design");
+    mkdirSync(body, { recursive: true });
+    const brief = join(d.store.root, "precedence.md");
+    writeFileSync(brief, `---\nrepo: ${front}\n---\n\n# Card\n\nRepo: ${body}\n`);
+    backlogAdd(d, "precedence", brief, { cwd: d.store.root });
+    fakeGit(w, { head: "a".repeat(40) });
+    gitAtCwd(w, { [front]: DESIGN_ORIGIN });
+    const run = await loopTick(d, { force: true });
+    expect(run.started).toEqual(["precedence (p5)"]);
+    expect(d.store.lane("precedence")!.cwd).toBe(front);
   });
 
   test("the right checkout passes the guard, and an ad-hoc start in the wrong one is refused", async () => {

@@ -19,9 +19,9 @@ export function briefRepo(text: string): string | undefined {
 }
 
 /** The checkout a brief file points a lane at: its front-matter `repo:` line resolved beside the brief (absolute paths
- * pass through), else the team checkout its body names resolved against `home`. An unreadable brief has no hint;
- * startLane reports the missing file in its own words. `home` is the harness home a body marker resolves against; without
- * it only the front-matter key counts. */
+ * pass through), else the team checkout its body declares resolved against `home`. An unreadable brief has no hint;
+ * startLane reports the missing file in its own words. `home` is the harness home a body declaration resolves against;
+ * without it only the front-matter key counts. */
 export function repoHintFromBrief(file: string, home?: string): string | undefined {
   let text: string;
   try {
@@ -32,7 +32,7 @@ export function repoHintFromBrief(file: string, home?: string): string | undefin
   const hint = briefRepo(text);
   if (hint !== undefined) return resolve(dirname(file), hint);
   if (home === undefined) return undefined;
-  const team = briefRepoHint(text);
+  const team = briefRepoDeclaration(text);
   return team === undefined ? undefined : resolve(home, team.repo);
 }
 
@@ -47,18 +47,78 @@ const HINTS: readonly (BriefRepoHint & { readonly re: RegExp })[] = [
   { re: /teams\/pairbridge(?![\w-])/, marker: "teams/pairbridge", repo: "teams/pairbridge", origin: "pairbridge" },
 ];
 
-// A fenced block: its opening fence line through the closing fence, or the end of the text when it never closes.
-const FENCE = /(?:^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]{0,3}\1[ \t]*\r?(?=\n|$)|$)/g;
+// A fenced block opens at up to three spaces and three or more backticks or tildes; its closer is the same character at
+// least as long (CommonMark), so a four-tick block is not closed by three.
+const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const FENCE_CLOSE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/;
+const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
+const REPO_LABEL = /^repo\s*:\s*/i;
+const FIRST_TOKEN = /^[`"']?([^\s`"']+)/;
 
-/** `text` with fenced blocks and inline code spans blanked out: a marker quoted as an example never binds the brief. */
+/** `text` without fenced blocks: a block closes at a fence of the same character at least as long as its opener, and an
+ * unclosed block runs to the end of the text. */
+function withoutFences(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = FENCE_OPEN.exec(lines[i] ?? "")?.[1];
+    if (open === undefined) {
+      out.push(lines[i] ?? "");
+      continue;
+    }
+    let close = i + 1;
+    for (; close < lines.length; close++) {
+      const run = FENCE_CLOSE.exec(lines[close] ?? "")?.[1];
+      if (run !== undefined && run[0] === open[0] && run.length >= open.length) break;
+    }
+    out.push("");
+    i = close;
+  }
+  return out.join("\n");
+}
+
+/** `text` with fenced blocks and inline code spans blanked out: a marker quoted in prose is an example, not a claim. */
 const withoutCode = (text: string): string =>
-  text
-    .replace(FENCE, "\n")
+  withoutFences(text)
     .split(/\r?\n/)
     .map((line) => line.replace(/(`+)[\s\S]*?\1/g, " "))
     .join("\n");
 
-/** The team checkout a brief's text names, whichever marker it uses; undefined when it names none. */
+/** The team hint a path names, whichever marker it uses; undefined when it names none. */
+const hintOf = (token: string): BriefRepoHint | undefined => {
+  const path = token.replace(/\\/g, "/").toLowerCase();
+  const found = HINTS.find((hint) => hint.re.test(path));
+  return found === undefined ? undefined : { marker: found.marker, repo: found.repo, origin: found.origin };
+};
+
+/** The team checkout a brief's body declares on a line of its own — a `Repo:`/`repo:` line with a path, or a line that
+ * starts with the path — and only when every declaration names the same team. A mention in running prose or an example
+ * in a fenced block binds nothing, so a brief that merely discusses a team is left for the guard to refuse rather than
+ * started in that checkout. */
+export function briefRepoDeclaration(text: string): BriefRepoHint | undefined {
+  const declared = new Map<string, BriefRepoHint>();
+  for (const raw of withoutFences(text.replace(FRONT_MATTER, "")).split(/\r?\n/)) {
+    const line = raw.trimStart().replace(LIST_MARKER, "");
+    const labelled = REPO_LABEL.test(line);
+    const value = labelled ? line.replace(REPO_LABEL, "") : line;
+    const token = FIRST_TOKEN.exec(value);
+    if (token?.[1] === undefined) continue;
+    const hint = hintOf(token[1]);
+    if (hint === undefined) continue;
+    if (!labelled) {
+      const after = value
+        .slice(token[0].length)
+        .replace(/^[`"']/, "")
+        .trimStart();
+      if (after !== "" && !/^[([:,.;—–-]/.test(after)) continue;
+    }
+    if (!declared.has(hint.repo)) declared.set(hint.repo, hint);
+  }
+  return declared.size === 1 ? [...declared.values()][0] : undefined;
+}
+
+/** The team checkout a brief's text names anywhere outside code, whichever marker it uses; undefined when it names none.
+ * This is the guard's reading: a refusal is safer than a wrong checkout, so a prose mention still counts here. */
 export function briefRepoHint(text: string): BriefRepoHint | undefined {
   const body = withoutCode(text.replace(FRONT_MATTER, "")).replace(/\\/g, "/").toLowerCase();
   const found = HINTS.find((hint) => hint.re.test(body));
@@ -112,7 +172,9 @@ export function laneRepoRefusal(check: RepoCheck): string | undefined {
       `refusing to start: repo hint ${check.declared} is not a git checkout (git found no repository at ${cwd}); ` +
       `the lane was not started and nothing was written`
     );
-  const team = briefRepoHint(check.brief);
+  // An explicit body declaration is the brief's own claim and outranks a prose mention; a brief that only mentions a
+  // team in prose still counts, because a refusal is safer than a wrong checkout.
+  const team = briefRepoDeclaration(check.brief) ?? briefRepoHint(check.brief);
   if (team !== undefined && !matchesTeamRepo(team, check.origin))
     return (
       `refusing to start: a brief that names ${team.marker} belongs to ${team.repo} (origin ${team.origin}), ` +
