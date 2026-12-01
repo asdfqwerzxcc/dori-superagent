@@ -21,8 +21,16 @@ import { unitMode } from "./supervisors/unit-mode.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 import { scanWorktrees } from "./worktrees.ts";
 
+/** True when the supervisor itself is up; its units, and the loops, are then supervised. */
 const supervisorAlive = (root: string): boolean =>
   supervisorHealth(root).some((h) => h.name === "supervisor" && h.alive);
+
+/**
+ * True when every recorded supervisor is up, the watchdog included. `ensureSupervisors` skips a live record and waits
+ * only for what it spawned, so asking it under a healthy pair stays instant; a missing or dead watchdog would otherwise
+ * stay DOWN until `dori restart`.
+ */
+const supervisorsAlive = (root: string): boolean => supervisorHealth(root).every((h) => h.alive);
 
 /** A supervisor younger than this may still be registering its units, so its UNITS line is a startup snapshot. */
 const STARTUP_WINDOW_MS = 30_000;
@@ -73,7 +81,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   const previous = d.store.roles().lead;
   if (leadRestartBusy(d.store.root)) {
     // The kill -> shell -> relaunch window is legitimate: a second lead here would split the conversation.
-    await supervise(d, !supervisorAlive(d.store.root));
+    await supervise(d, !supervisorsAlive(d.store.root));
     console.log("UP lead restart in progress; not opening a second lead");
     return;
   }
@@ -84,22 +92,22 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   const liveness = check?.liveness;
   if (previous !== undefined && (liveness === "alive" || liveness === "unverified")) {
     if (liveness === "alive") clearLeadStarting(d.store.root);
-    // A dead supervisor is the one thing this path must start; an alive one is left exactly as it is.
-    const state = await supervise(d, !supervisorAlive(d.store.root));
+    // A dead supervisor or watchdog is what this path must start; a live one is left exactly as it is.
+    const state = await supervise(d, !supervisorsAlive(d.store.root));
     console.log(`UP lead ${liveness}; ensuring units only (lead=${refText(previous)}) units=${units}`);
     showUnitPlacement(d, state, units);
     return;
   }
   const start = leadStarting(d.store.root);
   if (!retireOld && start.starting) {
-    await supervise(d, !supervisorAlive(d.store.root));
+    await supervise(d, !supervisorsAlive(d.store.root));
     console.log(`UP lead starting (attempts=${start.attempts}); not opening another lead`);
     return;
   }
   // D2: a pane whose TUI exited still exists, and herdr may keep calling it `working`. It is typed into only at a proven
   // empty prompt, once ever, with the snapshot confirmed 300 ms later; anything unproven is replaced below.
   if (previous !== undefined && liveness === "shell" && (await reviveLeadInPane(d, previous, agent("lead.md"), cwd))) {
-    const state = await supervise(d, !supervisorAlive(d.store.root));
+    const state = await supervise(d, !supervisorsAlive(d.store.root));
     console.log(`UP lead revived in ${refText(previous)} (no agent in the pane); units=${units}`);
     showUnitPlacement(d, state, units);
     return;
@@ -145,7 +153,8 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     d.store.clearRole("duty-loop");
     d.store.clearRole("hourly-loop");
     console.log("UP loops are supervised; skipping the loop panes (lead+duty only)");
-    const state = await supervise(d, false);
+    // The supervisor runs the loops; a dead watchdog beside it is still this path's to start.
+    const state = await supervise(d, !supervisorsAlive(d.store.root));
     console.log(
       `UP runtime=${rt.kind} lead=${refText(lead)} duty=${refText(duty)} loops=supervised ensure-up=${ensureLine(state)} units=${units}`,
     );
