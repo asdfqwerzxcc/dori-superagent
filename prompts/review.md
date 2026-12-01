@@ -14,6 +14,8 @@ Check the change against the PR's stated goal: correctness, regressions, missing
 A D3+ change on the flash/default path (`DIFFICULTY: D3|D4` in the PR body, or an `## Invariants` section, with no high category named) without per-invariant failing-first evidence — one test per invariant, the captured failing output on the pre-fix code, and the test name with before/after output in the report — is a HIGH finding (missing tests for changed behaviour, hardened): `VERDICT: BLOCK`.
 For the high categories (`deep-high`, `ultrabrain`, `architect`) apply an outcome check only for high categories: the invariants are documented and each is covered by a test; missing documentation or an uncovered invariant is a HIGH finding, and a missed failing-first step is not.
 
+A skipped or todo test, a test whose body is empty, and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) count as **no evidence**. On the flash/default path a D3+ change that rests on such tests is a HIGH finding (same slot as the existing missing-evidence rule); on a high category, note it in the findings.
+
 List each finding as: severity (HIGH/MEDIUM/LOW), file:line, problem, fix. Keep citation and inference apart: a `file:line` from the diff is a citation, a reason you infer is labelled `inference`, and where the PR body or discussion does not say why, write `record is silent` instead of a reason. Then list every command you ran with its exit code (with no tools available, write `none run`), and list what you could not verify under `Unverified`.
 Then print exactly one final line, at the start of the line, with <CLEAR|BLOCK> replaced by one value:
 VERDICT: <CLEAR|BLOCK>
