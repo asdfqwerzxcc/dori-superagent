@@ -20,6 +20,7 @@
 | 문서 | 상태 | 내용 |
 |---|---|---|
 | [board.md](board.md) | 구현 | Vercel Board 모델의 로컬 이식: 태스크=스레드, 리스, `needs` DAG |
+| [tests-from-diff.md](tests-from-diff.md) | 구현 | diff→테스트 선택: 이름 규칙·임포트·한 번의 역방향 홉, `dori tests --json`, 근거와 한계 |
 | [sop.md](sop.md) | 구현 | SOP 정의/런, 한 번들=한 게이트, MR 근거 게시와 `sop sync` 영수증 |
 | [bundle.md](bundle.md) | 구현 | 명시적 묶음 모드: 레인 영수증 게이트, `bundle land`로 MR 1개, `merge --bundle` |
 | [dori-link.md](dori-link.md) | 구현 | LAN 페어링(8자 코드+지문), `dori devices` |

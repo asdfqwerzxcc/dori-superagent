@@ -123,6 +123,8 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               run a whitelisted command on a paired device over sealed /exec
   dori doctor [--json] [--online]             PASS/WARN/FAIL for this machine; --online also checks gh/glab auth
   dori status
+  dori tests [--diff <range>] [--json]        the test files a diff reaches: name convention, imports, one reverse
+                                              hop; prints the ready-to-run bun test line (default origin/main...HEAD)
 
 --text may be omitted to read the message from stdin.
 send, report and ready exit 3 and print HELD <target> when the delivery may or may not have reached the pane:
@@ -162,6 +164,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "devices",
   "exec",
   "doctor",
+  "tests",
 ]);
 
 /** Prints the line for a delivery that did not land now and returns the exit code: HELD 3, everything else 0. */
