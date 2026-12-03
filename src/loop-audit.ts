@@ -1,5 +1,7 @@
-// The hourly loop's audit pass: open lanes whose session is gone, READY lanes left open, lanes silent for hours.
+// The hourly loop's audit pass: open lanes whose session is gone, READY lanes left open, lanes silent for hours,
+// and LOST lanes nobody closed.
 import type { Deps } from "./harness.ts";
+import { lostAt } from "./lane-watch.ts";
 import { refText } from "./refs.ts";
 import type { AgentStatus } from "./runtime/types.ts";
 import type { Lane, LoopRun } from "./store-types.ts";
@@ -17,6 +19,15 @@ const lastReport = (lane: Lane): number =>
 export async function audit(d: Deps, run: LoopRun): Promise<void> {
   const now = d.now();
   for (const lane of d.store.lanes()) {
+    // A lost lane has no pane left to probe and nothing will close it on its own: report it with its age and the one
+    // documented exit until an operator drops it. Read-only, like every other audit finding.
+    if (lane.status === "lost") {
+      const age = hours(now - lostAt(lane));
+      run.findings.push(
+        `${lane.key} lost ${age}h ago, pane ${refText(lane.sessionRef)} gone: dori done --drop ${lane.key} --reason <text>`,
+      );
+      continue;
+    }
     if (lane.status !== "working" && lane.status !== "waiting" && lane.status !== "ready") continue;
     let st: AgentStatus;
     try {

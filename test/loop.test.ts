@@ -178,6 +178,7 @@ describe("hourly loop", () => {
       "finished READY 4h ago, not closed: dori done finished",
       "fresh working, no report for 4h",
       "quiet working, no report for 4h",
+      `vanished lost 0h ago, pane ${gone.paneId} gone: dori done --drop vanished --reason <text>`,
       "wait-ci waiting 4h on: WAITING: CI on acme/app#3",
     ]);
     const lanesAfter = laneFiles(d);

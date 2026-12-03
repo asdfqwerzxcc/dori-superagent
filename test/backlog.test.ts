@@ -190,7 +190,7 @@ describe("hardening", () => {
     w.clock += HOUR;
     const run = await loopTick(d);
     expect(run.synced[0]).toBe("mixed reopened (lane lost, attempt 1)");
-    expect(run.findings[0]).toStartWith("start mixed failed");
+    expect(run.findings.some((f) => f.startsWith("start mixed failed"))).toBe(true);
     expect(d.store.item("mixed")).toMatchObject({ attempts: 1, startFailures: 1 });
     expect(d.store.item("mixed")!.decision).toBeUndefined();
   });

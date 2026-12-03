@@ -199,11 +199,14 @@ export async function landWorktree(d: Deps, lane: Lane): Promise<string> {
 
 /**
  * Closes a lane and removes its worktree and branch without landing anything on `main`. The explicit exit for a lane
- * whose base moved, or for abandoned work: it never merges, and an unclean tree refuses removal with git's reason.
+ * whose base moved, or for abandoned work: it never merges, and a dirty tree refuses the drop before the pane is
+ * closed, naming every file, so a refusal never leaves a lane with no pane and nothing watching it.
  */
 export async function dropLane(d: Deps, lane: Lane, reason: string): Promise<string> {
   if (lane.status === "done") throw new Refusal(`lane ${lane.key} is already done`);
   if (!reason.trim()) throw new Refusal("done --drop needs a non-empty --reason");
+  // The same preflight `done` runs, before anything is destroyed. A worktree already gone has nothing left to keep.
+  if (lane.worktree !== undefined && existsSync(lane.worktree)) await assertCleanWorktree(d, lane);
   const failures = cancelLaneReviews(d.store.root, lane.key, { legacyKill: legacyKillEnabled() });
   if (failures.length > 0)
     process.stderr.write(`dori: lane ${lane.key}: could not kill reviewer tree(s): ${failures.join("; ")}\n`);

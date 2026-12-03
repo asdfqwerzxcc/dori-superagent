@@ -14,6 +14,10 @@ export const WORKING_STALE_MS = 5 * 60_000;
 export const watched = (lane: Lane): boolean =>
   (lane.status === "working" || lane.status === "waiting") && lane.migration !== true;
 
+/** When the lane was recorded lost (the `lost` entry duty wrote), else the last time it showed activity. */
+export const lostAt = (lane: Lane): number =>
+  lane.log.reduce((at, e) => (e.kind === "lost" ? Math.max(at, e.at) : at), lane.lastActivityAt);
+
 const SCREEN_LINES = 40;
 const WALK_LIMIT = 4_000;
 const SKIP = new Set([

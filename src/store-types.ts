@@ -48,7 +48,18 @@ export type Lane = {
   watch?: LaneWatch;
   log: {
     at: number;
-    kind: "start" | "report" | "ready" | "nudge" | "stuck" | "demoted" | "done" | "lost" | "dropped";
+    kind:
+      | "start"
+      | "report"
+      | "ready"
+      | "nudge"
+      | "stuck"
+      | "demoted"
+      | "done"
+      | "lost"
+      | "lost-reminder"
+      | "lost-after-ready"
+      | "dropped";
     text: string;
   }[];
 };
@@ -187,6 +198,8 @@ export type LoopRun = {
     lanes: number;
     maxLanes: number;
     adhoc: string[];
+    /** LOST lanes, with how long ago each was recorded lost; they are not open, but they are not closed either. */
+    lost?: { key: string; hours: number }[];
     items: { open: number; decide: number; running: number };
     host: HostLoad;
   };
