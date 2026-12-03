@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { shq } from "./delivery.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
+import { inboxList } from "./inbox-held.ts";
 import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
@@ -101,6 +102,8 @@ export async function ready(
   if (evidence.some((e) => !e.trim())) throw new Refusal("READY --evidence is empty: give a PR, a receipt or a file");
   if (!text.trim()) throw new Refusal("READY needs the final answer text");
   const lane = openLane(d, key);
+  const unread = unreadRefusal(d, key);
+  if (unread) throw new Refusal(unread);
   const now = d.now();
   lane.status = "ready";
   lane.final = { text, evidence: [...evidence], at: now };
@@ -115,6 +118,26 @@ export async function ready(
     lane_minutes: Math.min(Math.floor((now - lane.createdAt) / 60_000), 10_080),
   });
   return sent;
+}
+
+/**
+ * A message leaves a session's inbox only once it is delivered, so anything still in the lane's inbox is a message the
+ * lane has not read: READY would answer without it. Queued and typed entries arrive when the pane goes idle; a held one
+ * may or may not have arrived, and only the lane knows which.
+ */
+function unreadRefusal(d: Deps, key: string): string | undefined {
+  const { paneId, entries } = inboxList(d, key);
+  if (entries.length === 0) return undefined;
+  const lines = entries.map((e) => {
+    const line = `  ${e.index} ${e.state} from ${e.from} queued ${new Date(e.at).toISOString()} ${e.preview}`;
+    return e.state === "held"
+      ? `${line}\n    if it reached you: dori inbox ack ${paneId} ${e.index}; if not: dori inbox resend ${paneId} ${e.index}`
+      : line;
+  });
+  return (
+    `READY refused: ${entries.length} message(s) sent to lane ${key} have not been read yet:\n${lines.join("\n")}\n` +
+    "End this turn so they are delivered (they arrive when your pane is idle), act on them, then send READY again."
+  );
 }
 
 export async function done(d: Deps, key: string): Promise<void> {

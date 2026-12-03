@@ -74,7 +74,8 @@ esac
   setMode("clear");
   const first = await run("review", "o/r#123");
   expect(first.code).toBe(0);
-  expect(first.out).toContain(`REVIEW o/r#123 head=${head} verdict=CLEAR`);
+  expect(first.out).toContain(`REVIEW o/r#123 head=${head} self-check passed`);
+  expect(first.out).not.toContain("CLEAR");
   expect(await merge()).toEqual({ code: 0, message: `MERGE_OK o/r#123 head=${head} (dry run)` });
 
   setMode("noverdict");
@@ -100,6 +101,6 @@ esac
   setMode("block");
   const blocked = await run("review", "o/r#123");
   expect(blocked.code).toBe(1);
-  expect(blocked.out).toContain(`REVIEW o/r#123 head=${head} verdict=BLOCK`);
+  expect(blocked.out).toContain(`REVIEW o/r#123 head=${head} self-check blocked`);
   await refused(`review at ${head.slice(0, 12)} is BLOCK`);
 });

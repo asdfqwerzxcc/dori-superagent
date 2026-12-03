@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { Refusal } from "../src/refusal.ts";
+import { dutyTick } from "../src/duty.ts";
+import { send } from "../src/inbox.ts";
+import { releaseHeld } from "../src/inbox-held.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
 import { href } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
@@ -69,6 +72,46 @@ describe("lanes", () => {
       await expect(ready(d, "fix-login", "fixed", evidence)).rejects.toThrow("--evidence is empty");
     expect(d.store.lane("fix-login")!.status).toBe("working");
     expect(lead.received).toEqual([]);
+  });
+
+  test("ready refuses while a lead message still waits in the lane's inbox, naming it; after delivery it goes through", async () => {
+    const { w, d, lead, brief } = setup();
+    const lane = await startLane(d, "fix-login", brief, { group: "w1" });
+    const pane = w.panes.get(lane.paneId)!;
+    pane.status = "working";
+    expect(await send(d, "fix-login", "wait: also cover the logout path", "cli")).toBe("QUEUED");
+    lead.received.length = 0;
+    const refused = ready(d, "fix-login", "fixed", ["https://github.com/o/r/pull/1"]);
+    await expect(refused).rejects.toThrow(Refusal);
+    await expect(refused).rejects.toThrow(
+      /READY refused: 1 message\(s\).*\n {2}1 queued from cli queued .*"wait: also cover the logout path"/,
+    );
+    expect(d.store.lane("fix-login")!.status).toBe("working");
+    expect(lead.received).toEqual([]);
+
+    pane.status = "idle";
+    await dutyTick(d);
+    expect(pane.received).toContain("wait: also cover the logout path");
+    await ready(d, "fix-login", "fixed", ["https://github.com/o/r/pull/1"]);
+    expect(d.store.lane("fix-login")!.status).toBe("ready");
+    expect(lead.received.at(-1)).toStartWith("[READY fix-login] fixed");
+  });
+
+  test("ready refuses on a held message until the lane acks it, and says how", async () => {
+    const { d, lead, brief } = setup();
+    const lane = await startLane(d, "fix-login", brief, { group: "w1" });
+    const at = d.now();
+    d.store.saveInbox(lane.sessionRef, [
+      { at, from: "cli", text: "stop before pushing", attempt: { at, state: "ambiguous", detail: "timeout" } },
+    ]);
+    lead.received.length = 0;
+    await expect(ready(d, "fix-login", "fixed", ["https://github.com/o/r/pull/1"])).rejects.toThrow(
+      `1 held from cli queued ${new Date(at).toISOString()} "stop before pushing"\n    if it reached you: dori inbox ack ${lane.paneId} 1`,
+    );
+    expect(lead.received).toEqual([]);
+    releaseHeld(d, "fix-login", 1, "ack");
+    await ready(d, "fix-login", "fixed", ["https://github.com/o/r/pull/1"]);
+    expect(d.store.lane("fix-login")!.status).toBe("ready");
   });
 });
 
