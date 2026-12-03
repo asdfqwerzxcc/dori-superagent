@@ -96,6 +96,20 @@ describe("dori up", () => {
     expect(out).toStartWith("UP runtime=hc lead=hc:t1 duty=hc:t2 loop=hc:t3 hourly=hc:t4 ");
   });
 
+  test("the lead started in another project gets an existing package-absolute QA template path", async () => {
+    const w = new World();
+    const d = w.deps();
+    await captureIo(async () => {
+      await up(d, d.store.root);
+      return 0;
+    });
+    const rendered = readFileSync(join(d.store.root, "prompts", "lead.md"), "utf8");
+    const template = join(import.meta.dir, "..", "examples", "brief.md");
+    const paths = Array.from(rendered.matchAll(/`([^`]+)`/g), (match) => match[1]);
+    expect(paths).toContain(template);
+    expect(await Bun.file(template).exists()).toBe(true);
+  });
+
   test("a --cwd that is not a directory is refused before any session opens or role is set", async () => {
     const w = new World();
     const d = w.deps();
