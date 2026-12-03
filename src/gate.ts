@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { loadHooks, substitute } from "./hooks.ts";
+import { REVIEWER_TOOLS, reviewSandbox } from "./review-sandbox.ts";
 import { scanVerdicts } from "./verdict.ts";
 import type { MergeOutcome } from "./telemetry.ts";
 
@@ -36,6 +37,7 @@ export async function review(
   const sha = await headSha(d, pr);
   const release = d.store.lockReceipt(pr.id, sha, d.now());
   if (!release) throw new Refusal(`a review or merge is already in progress at head ${sha.slice(0, 12)}`);
+  let sandbox: string | undefined;
   try {
     // Clear first: an in-flight, interrupted or failed attempt at this head must never stay merge-eligible.
     d.store.clearReceipt(pr.id, sha);
@@ -43,10 +45,12 @@ export async function review(
     const hook = loadHooks(d.store.root).reviewCommand;
     const vars = { pr: pr.id, repo: pr.repo, number: String(pr.number), sha };
     const text = prompt("review.md", vars);
+    // The built-in reviewer reads its own throwaway checkout with read-only tools; a hook is the operator's own command.
+    if (!hook) sandbox = await reviewSandbox(d, pr.repo, pr.number, sha);
     const [cmd, ...argv] = hook
       ? substitute(hook, { ...vars, text })
-      : [d.agentCmd, "-p", "--no-session", ...(model ? ["--model", model] : []), text];
-    const res = await d.exec(cmd ?? d.agentCmd, argv);
+      : [d.agentCmd, "-p", "--no-session", "--tools", REVIEWER_TOOLS, ...(model ? ["--model", model] : []), text];
+    const res = await d.exec(cmd ?? d.agentCmd, argv, sandbox ? { cwd: sandbox } : undefined);
     const scan = scanVerdicts(res.stdout);
     if (res.code !== 0 || scan.kind !== "verdict") {
       const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.noverdict.txt`;
@@ -72,6 +76,7 @@ export async function review(
     d.usage.record({ name: "dori.review_completed", verdict });
     return { verdict, sha };
   } finally {
+    if (sandbox) rmSync(sandbox, { recursive: true, force: true });
     release();
   }
 }

@@ -32,7 +32,7 @@ export class World {
   panes = new Map<string, Pane>();
   /** The hc terminals, for deps({ runtime: "hc" }); its calls are recorded in `calls` too. */
   hc = new FakeHc();
-  calls: { cmd: string; argv: readonly string[] }[] = [];
+  calls: { cmd: string; argv: readonly string[]; cwd?: string }[] = [];
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50 };
   next = 1;
@@ -68,7 +68,10 @@ export class World {
     },
     flush: async () => {},
   };
-  /** every command other than herdr, hc and gh: the reviewer, and lifecycle hooks */
+  /** what `gh pr diff` prints for every PR */
+  prDiff = "diff --git a/x b/x";
+  git: (argv: readonly string[]) => { code: number; stdout: string; stderr?: string } = () => ({ code: 0, stdout: "" });
+  /** every command other than herdr, hc, gh and git: the reviewer, and lifecycle hooks */
   reviewer: (argv: readonly string[]) => { code: number; stdout: string; stderr?: string } = () => ({
     code: 0,
     stdout: "VERDICT: CLEAR",
@@ -81,7 +84,7 @@ export class World {
   }
 
   exec: Exec = async (cmd, argv, options) => {
-    this.calls.push({ cmd, argv });
+    this.calls.push({ cmd, argv, ...(options?.cwd === undefined ? {} : { cwd: options.cwd }) });
     if (cmd === "slow-hook" && this.hang) {
       let killed = false;
       const kill = new Promise<void>((resolve) =>
@@ -96,7 +99,9 @@ export class World {
       await Promise.race([this.hang, kill]);
       if (killed) return { code: 143, stdout: "", stderr: "terminated" };
     }
+    if (cmd === "gh" && argv[1] === "diff") return { code: 0, stdout: this.prDiff, stderr: "" };
     if (cmd === "gh") return { stderr: "", ...this.gh(argv) };
+    if (cmd === "git") return { stderr: "", ...this.git(argv) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
     if (cmd !== "herdr") return { stderr: "", ...this.reviewer(argv) };
     const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });

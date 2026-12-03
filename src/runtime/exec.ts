@@ -6,12 +6,14 @@ export type ExecResult = { readonly code: number; readonly stdout: string; reado
 export type ExecOptions = {
   readonly onSpawn?: (proc: { kill(): void }) => void;
   readonly stdin?: string;
+  readonly cwd?: string;
 };
 export type Exec = (cmd: string, argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
 
 export const spawnExec: Exec = async (cmd, argv, options) => {
   const proc = Bun.spawn([cmd, ...argv], {
     env: process.env,
+    ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
     stdout: "pipe",
     stderr: "pipe",
     stdin: options?.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
