@@ -79,12 +79,12 @@ test's name with both outputs in the report; a change without that is HIGH. For 
 `architect` the check is the outcome only: the invariants are documented and each is covered by a test, and a missed
 failing-first step is not a finding.
 
-A skipped or todo test, an empty test body, a test that only calls the code without asserting and an assertion that
-cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) count as **no evidence**: on the
-flash/default path a D3+ change that rests on such tests is HIGH, and on a high category an invariant whose only
-coverage is such a test is uncovered and therefore HIGH, while a stub test that is not load-bearing is a note.
-`prompts/review.md`, `prompts/review-lane.md` and `prompts/lane-footer.md` carry the same rule; `docs/workflow.md`
-mirrors it.
+The missing-evidence rule counts a skipped or todo test, an empty test body, a test that only calls the code without
+asserting and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints)
+as **no evidence**: on the flash/default path a D3+ change that rests on such tests is HIGH, and on a high category an
+invariant whose only coverage is such a test is uncovered and therefore HIGH, while a stub test that is not
+load-bearing is a note. `prompts/review.md`, `prompts/review-lane.md` and `prompts/lane-footer.md` carry the same
+rule; `docs/workflow.md` mirrors it.
 
 Each finding names its severity (HIGH/MEDIUM/LOW), the named reason below when one fits, the `file:line`, the problem
 and the fix. A `file:line` or a command the reviewer ran is a citation; an inferred reason is labelled `inference`, and
