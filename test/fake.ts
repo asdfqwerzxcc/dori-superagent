@@ -33,11 +33,24 @@ export type Pane = {
   shellPid?: number;
 };
 
+/** A git subcommand, past the global options the trees use: `-c key=value` and `-C <path>`. */
+const gitVerb = (argv: readonly string[]): string | undefined => {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "-c" || arg === "-C") i++;
+    else if (!arg.startsWith("-")) return arg;
+  }
+  return undefined;
+};
+
+/** The review sandbox's own checkout verbs: `git init`, `fetch` and a detached `checkout`. */
+const SANDBOX_VERBS = new Set(["init", "fetch", "checkout"]);
+
 export class World {
   panes = new Map<string, Pane>();
   /** The hc terminals, for deps({ runtime: "hc" }); its calls are recorded in `calls` too. */
   hc = new FakeHc();
-  calls: { cmd: string; argv: readonly string[] }[] = [];
+  calls: { cmd: string; argv: readonly string[]; cwd?: string }[] = [];
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50, memFreeMb: 4096 };
   next = 1;
@@ -77,6 +90,11 @@ export class World {
     stdout: "",
     stderr: "not a git repository",
   });
+  /** answers for the review sandbox's own `git init`, `fetch` and `checkout`; the default is a clean checkout. */
+  sandboxGit: (argv: readonly string[]) => { code: number; stdout: string; stderr?: string } = () => ({
+    code: 0,
+    stdout: "",
+  });
   usage: TelemetryEvent[] = [];
   dutyCounts: DutyCounts[] = [];
   touches = 0;
@@ -115,7 +133,7 @@ export class World {
   supervised: SupervisedState = { health: [], ensureUp: { alive: false }, off: true };
 
   exec: Exec = async (cmd, argv, options) => {
-    this.calls.push({ cmd, argv });
+    this.calls.push({ cmd, argv, ...(options?.cwd === undefined ? {} : { cwd: options.cwd }) });
     if (cmd === "slow-hook" && this.hang) {
       let killed = false;
       const kill = new Promise<void>((resolve) =>
@@ -134,6 +152,7 @@ export class World {
       const r = this.gh(argv);
       return { code: r.code, stdout: r.stdout, stderr: r.stderr ?? "" };
     }
+    if (cmd === "git" && SANDBOX_VERBS.has(gitVerb(argv) ?? "")) return { stderr: "", ...this.sandboxGit(argv) };
     if (cmd === "git") return { stderr: "", ...this.git(argv, options?.stdin) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
     if (cmd !== "herdr") {

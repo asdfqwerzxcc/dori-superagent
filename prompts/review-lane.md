@@ -9,7 +9,7 @@ The complete diff, saved at {{diffPath}} as the artifact this verdict will be at
 ```diff
 {{diff}}
 ```
-The lane's checkout is {{checkout}}. Everything you need is above; do not modify any files and do not run commands (write `none run` for the command list).
+The lane's checkout at this tip is {{checkout}}; under the built-in reviewer your working directory is a throwaway copy of it holding pr.md (the PR text), pr.diff (the same diff) and repo/ (that checkout), and your read-only tools are read, grep, find and ls. Run no commands (write `none run` for the command list).
 
 Check the change against the lane's contract: correctness, regressions, missing tests for changed behaviour, security issues (secrets, injection, unsafe shell use), and scope creep. Ignore style nits a formatter would fix.
 

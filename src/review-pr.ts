@@ -2,23 +2,22 @@
 // receipt. Kept out of the merge gate so the gate stays a rule module and this stays the process that feeds it.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gh, headSha, parsePr } from "./gate.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { loadHooks, loadReviewSettings, substitute } from "./hooks.ts";
-import { laneRepo } from "./lane-repo.ts";
-import { savedDiffBase } from "./lane-review-binding.ts";
 import { Refusal } from "./refusal.ts";
 import { execReview, reviewTimeoutFromEnv, timeoutReason, type ReviewTimeout } from "./review-exec.ts";
-import { capBrief, capReviewText, laneContract, reviewTextPath, summarizeReview } from "./review-text.ts";
+import { laneReview } from "./review-source.ts";
+import { removeReviewSandbox, REVIEWER_TOOLS, reviewSandbox } from "./review-sandbox.ts";
+import { capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 
 /** Windows caps one CreateProcess command line near 32,767 chars; leave room for the executable and its flags. */
 const HOOK_ARGV_LIMIT = 30_000;
-const LANE_BRANCH_RE = /^lane\/([a-z][a-z0-9-]{1,40})$/;
 
 /** A timeout with its outcome, so a failed kill is retried and the row names the kept partial-output file. */
 export class ReviewTimeoutError extends Error {
@@ -29,44 +28,6 @@ export class ReviewTimeoutError extends Error {
   ) {
     super(message);
   }
-}
-
-type LaneReview = {
-  readonly key: string;
-  readonly base: string;
-  readonly brief: string;
-  readonly diff: string;
-  readonly diffPath: string;
-  readonly checkout: string;
-};
-
-/**
- * A lane PR is reviewed from the saved lane diff and the lane's brief — the artifact and contract that `--attest`
- * binds — instead of the server-rendered PR diff. A PR that is not a lane branch, or whose head has no saved diff,
- * returns undefined and is reviewed as an ordinary PR.
- */
-async function laneReview(d: Deps, view: Record<string, unknown>, sha: string): Promise<LaneReview | undefined> {
-  const key = LANE_BRANCH_RE.exec(String(view["headRefName"] ?? ""))?.[1];
-  if (key === undefined) return undefined;
-  const lane = d.store.lane(key);
-  if (lane === undefined) return undefined;
-  const diffPath = d.store.laneDiffPath(key, sha);
-  let diff: string;
-  try {
-    diff = readFileSync(diffPath, "utf8");
-  } catch {
-    return undefined;
-  }
-  let brief: string;
-  try {
-    brief = readFileSync(lane.brief, "utf8").trim();
-  } catch (e) {
-    const why = e instanceof Error ? e.message : String(e);
-    throw new Error(`lane ${key}: cannot read its brief at ${lane.brief} (${why}); the reviewer needs the contract`);
-  }
-  const repo = laneRepo(lane);
-  const base = (await savedDiffBase(d, lane, repo, sha)) ?? "unknown";
-  return { key, base, brief: capBrief(laneContract(brief)), diff, diffPath, checkout: repo };
 }
 
 const argvLength = (argv: readonly string[]): number => argv.reduce((total, part) => total + part.length + 1, 0);
@@ -97,6 +58,7 @@ export async function review(
   const sha = await headSha(d, pr);
   const release = d.store.lockReceipt(pr.id, sha, d.now());
   if (!release) throw new Refusal(`a review or merge is already in progress at head ${sha.slice(0, 12)}`);
+  let sandbox: string | undefined;
   try {
     // Clear first: an in-flight, interrupted or failed attempt at this head must never stay merge-eligible.
     d.store.clearReceipt(pr.id, sha);
@@ -108,12 +70,16 @@ export async function review(
     );
     const lane = await laneReview(d, view, sha);
     const diff = lane === undefined ? await gh(d, ["pr", "diff", String(pr.number), "--repo", pr.repo]) : "";
+    const title = `${String(view.title ?? "")}\n\n${String(view.body ?? "")}`.trim();
+    // The built-in reviewer reads a throwaway checkout with read-only tools; a hook is the operator's own command.
+    if (hook === undefined)
+      sandbox = await reviewSandbox(d, { repo: pr.repo, number: pr.number, sha, pr: title, diff: lane?.diff ?? diff });
     const vars = {
       pr: pr.id,
       repo: pr.repo,
       number: String(pr.number),
       sha,
-      title: `${String(view.title ?? "")}\n\n${String(view.body ?? "")}`.trim(),
+      title,
       diff: lane?.diff ?? diff,
       ...CEILING_VARS,
       ...(lane === undefined
@@ -124,7 +90,7 @@ export async function review(
             tip: sha,
             brief: lane.brief,
             diffPath: lane.diffPath,
-            checkout: lane.checkout,
+            checkout: sandbox === undefined ? lane.checkout : join(sandbox, "repo"),
           }),
     };
     const text = prompt(lane === undefined ? "review.md" : "review-lane.md", vars);
@@ -139,6 +105,7 @@ export async function review(
     // hidden child and uses taskkill /T.
     const execOptions = (stdin?: string): ExecOptions => ({
       group: true,
+      ...(sandbox === undefined ? {} : { cwd: sandbox }),
       ...(callbacks ?? {}),
       ...(stdin === undefined ? {} : { stdin }),
       ...(opts.onSpawn === undefined ? {} : { onSpawn: (p) => opts.onSpawn?.(p.pid) }),
@@ -160,7 +127,7 @@ export async function review(
     } else {
       // `-` makes omo prepend stdin to the prompt, so a large diff never has to fit in the OS argv.
       cmd = d.agentCmd;
-      argv = ["-p", "--no-session", "-nt", ...(model ? ["--model", model] : []), "-"];
+      argv = ["-p", "--no-session", "--tools", REVIEWER_TOOLS, ...(model ? ["--model", model] : []), "-"];
       stdin = text;
     }
     const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
@@ -205,9 +172,12 @@ export async function review(
     const fallbackName = `fallback reviewer (${fallback ?? "none"})`;
     const retryRun =
       scanFirst.kind === "none" && fallback !== undefined && fallback !== model
-        ? await runReviewer(fallbackName, d.agentCmd, ["-p", "--no-session", "--model", fallback, "-"], text).catch(
-            () => undefined,
-          )
+        ? await runReviewer(
+            fallbackName,
+            d.agentCmd,
+            ["-p", "--no-session", "--tools", REVIEWER_TOOLS, "--model", fallback, "-"],
+            text,
+          ).catch(() => undefined)
         : undefined;
     if (retryRun?.kind === "timeout") throw timeoutError(fallbackName, retryRun);
     const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;
@@ -245,6 +215,7 @@ export async function review(
     d.usage.record({ name: "dori.review_completed", verdict });
     return { verdict, sha };
   } finally {
+    if (sandbox !== undefined) removeReviewSandbox(sandbox);
     release();
   }
 }

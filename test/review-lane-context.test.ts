@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ready, startLane } from "../src/lanes.ts";
 import { review } from "../src/review-pr.ts";
@@ -30,10 +30,15 @@ function capture(w: World): () => string {
   let text = "";
   w.reviewer = (_argv, options) => {
     text = String(options?.stdin ?? "");
+    lastCwd = w.calls.at(-1)!.cwd;
+    lastSandboxDiff = lastCwd === undefined ? undefined : readFileSync(join(lastCwd, "pr.diff"), "utf8");
     return { code: 0, stdout: "VERDICT: CLEAR" };
   };
   return () => text;
 }
+
+let lastCwd: string | undefined;
+let lastSandboxDiff: string | undefined;
 
 const ghDiffCalls = (w: World): number => w.calls.filter((call) => call.cmd === "gh" && call.argv[1] === "diff").length;
 
@@ -55,6 +60,7 @@ describe("lane review prompt", () => {
     expect(text).toContain("Fix the flaky login test.");
     expect(text).toContain("+export const x = 1;");
     expect(text).not.toContain("{{");
+    expect(lastSandboxDiff).toBe(diff);
     expect(ghDiffCalls(w)).toBe(0);
   });
 
