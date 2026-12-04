@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
+import { runBuild } from "./builds.ts";
 import { runBundle } from "./bundle-cli.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { runLink } from "./cli-link.ts";
@@ -30,6 +31,7 @@ import { Refusal } from "./refusal.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
 import { ConfigError as RuntimeConfigError, RuntimeChoiceError } from "./runtime/select.ts";
+import { requirePlacement } from "./placement.ts";
 import { unitMode } from "./supervisors/unit-mode.ts";
 import { restartLines, restartSupervisors } from "./supervisor-restart.ts";
 
@@ -60,7 +62,9 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       const workspace = one(a, "workspace");
       const model = one(a, "model");
       const category = one(a, "category");
-      const lane = await startLane(d, need(x, "lane key"), need(one(a, "brief"), "--brief"), {
+      const brief = need(one(a, "brief"), "--brief");
+      requirePlacement(brief);
+      const lane = await startLane(d, need(x, "lane key"), brief, {
         ...(cwd !== undefined ? { cwd } : {}),
         ...(workspace !== undefined ? { group: workspace } : {}),
         ...(model !== undefined ? { model } : {}),
@@ -187,6 +191,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
     }
     case "migrate":
       return runMigrate(d, a);
+    case "build":
+      return runBuild(d, a, x);
     case "lead-restart":
       return leadRestart(d, a, x);
     case "restart": {

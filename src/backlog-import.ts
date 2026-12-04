@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import type { Deps } from "./harness.ts";
 import { backlogAdd } from "./backlog-item.ts";
+import { placementLines, placementProblem } from "./placement.ts";
 import { Refusal } from "./refusal.ts";
 
 type Issue = { number: number; title: string; body: string; labels: { name: string }[] };
@@ -38,12 +39,16 @@ function quotedIssue(text: string): string {
     .join("\n");
 }
 
-/** The brief written for an imported issue: the body is labelled and quoted as content, never pasted as instructions. */
+/**
+ * The brief written for an imported issue: the body is labelled and quoted as content, never pasted as instructions.
+ * The issue's Placement lines stay unquoted at the top, where the lane gate reads the brief's own voice.
+ */
 function importedBrief(repo: string, issue: Issue): string {
   const body = issue.body.trim() ? quotedIssue(issue.body) : "> (the issue body is empty)";
   const title = issue.title.replace(/\s+/g, " ").trim() || `issue ${issue.number}`;
+  const placement = placementLines(issue.body).join("\n");
   return (
-    `# ${title}\n\nSource: https://github.com/${repo}/issues/${issue.number}\n\n` +
+    `${placement}\n\n# ${title}\n\nSource: https://github.com/${repo}/issues/${issue.number}\n\n` +
     `${IMPORTED_HEADING}\n\n${IMPORTED_NOTICE}\n\n${body}\n`
   );
 }
@@ -67,7 +72,7 @@ export async function backlogImport(
   repo: string,
   label = "dori",
   cwd?: string,
-): Promise<{ added: string[]; capped: boolean }> {
+): Promise<{ added: string[]; needsPlacement: string[]; capped: boolean }> {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Refusal(`repo must look like owner/repo, got ${repo}`);
   const r = await d.exec("gh", [
     "issue",
@@ -86,6 +91,7 @@ export async function backlogImport(
   if (r.code !== 0) throw new Error(`gh issue list failed: ${(r.stderr || r.stdout).trim()}`);
   const known = new Set(d.store.items().map((i) => i.source));
   const added: string[] = [];
+  const needsPlacement: string[] = [];
   const issues = JSON.parse(r.stdout) as Issue[];
   for (const issue of issues) {
     const source = `${repo}#${issue.number}`;
@@ -96,6 +102,10 @@ export async function backlogImport(
     const clash = d.store.item(id);
     if (clash && clash.source !== source)
       throw new Refusal(`import id ${id} for ${source} is already used by ${clash.source ?? "a hand-added item"}`);
+    if (placementProblem(issue.body)) {
+      needsPlacement.push(source);
+      continue;
+    }
     const brief = d.store.loopPath(`import-${id}.md`);
     writeFileSync(brief, importedBrief(repo, issue));
     backlogAdd(d, id, brief, {
@@ -110,5 +120,5 @@ export async function backlogImport(
     rmSync(brief, { force: true });
     added.push(id);
   }
-  return { added, capped: issues.length >= IMPORT_LIMIT };
+  return { added, needsPlacement, capped: issues.length >= IMPORT_LIMIT };
 }

@@ -9,6 +9,7 @@ import { loadLaneDefaults } from "./lane-defaults.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
 import { lostAt } from "./lane-watch.ts";
+import { placementReady } from "./placement.ts";
 import { audit, HOUR } from "./loop-audit.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS } from "./loop-caps.ts";
 import { clearHold, holdNotice, memoryLow, notifyHold, reclaimMemory, type PullOutcome } from "./loop-hold.ts";
@@ -39,10 +40,10 @@ async function pull(
   const lanes = d.store.lanes().filter((l) => isOpenLane(l.status));
   const open = lanes.length;
   const served = new Set(lanes.map((l) => l.item ?? l.key));
-  const candidates = d.store
-    .items()
-    .filter((i) => i.status === "open" && !i.decision && !served.has(i.id))
-    .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const candidates = placementReady(
+    d.store.items().filter((i) => i.status === "open" && !i.decision && !served.has(i.id)),
+    run.findings,
+  ).sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const base: PullOutcome = {
     candidates: candidates.length,
     waiting: candidates.length,

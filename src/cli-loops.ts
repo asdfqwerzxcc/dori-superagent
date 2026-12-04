@@ -8,6 +8,7 @@ import {
 } from "./backlog.ts";
 import { need, one, textOf, USAGE, type Args } from "./cli-args.ts";
 import { dutyTick } from "./duty.ts";
+import { requirePlacement } from "./placement.ts";
 import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
@@ -126,7 +127,9 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
     const cwd = one(a, "cwd");
     const repo = one(a, "repo");
     const decision = one(a, "decision");
-    const item = backlogAdd(d, id, need(one(a, "brief"), "--brief"), {
+    const brief = need(one(a, "brief"), "--brief");
+    requirePlacement(brief);
+    const item = backlogAdd(d, id, brief, {
       ...(title !== undefined ? { title } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
       ...(repo !== undefined ? { repo } : {}),
@@ -151,13 +154,17 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
     backlogDrop(d, id, one(a, "text"));
     console.log(`DROPPED ${id}`);
   } else if (x === "import") {
-    const { added, capped } = await backlogImport(
+    const { added, needsPlacement, capped } = await backlogImport(
       d,
       need(a.pos[2], "owner/repo"),
       one(a, "label") ?? "dori",
       one(a, "cwd"),
     );
     console.log(`IMPORTED ${added.length}${added.length ? `: ${added.join(", ")}` : ""}`);
+    if (needsPlacement.length)
+      console.log(
+        `NEEDS PLACEMENT ${needsPlacement.join(", ")}: add a 'Placement: web | app:vault | app:bridge | app:confirm | none' line to the issue body and import again (app:* also needs a 'Why app:' line)`,
+      );
     if (capped)
       console.error(
         `WARNING: gh returned ${IMPORT_LIMIT} issues, the import limit; some labelled issues may be missing`,

@@ -70,7 +70,7 @@ test.skipIf(!realAgent)(
     await herdr("pane", "run", lead, "cat");
     await dori("role", "lead", lead);
     const brief = join(home, "brief.md");
-    writeFileSync(brief, "E2E-BRIEF say hello\n");
+    writeFileSync(brief, "E2E-BRIEF say hello\nPlacement: none\n");
 
     const fake = resolve(import.meta.dir, "fixtures/fake-agent.sh");
     const doriCmd = `DORI_HOME=${shq(home)} DORI_HERDR_SESSION=${session} DORI_TELEMETRY=0 bun ${shq(cli)}`;
@@ -107,7 +107,7 @@ test.skipIf(!realAgent)(
     await herdr("pane", "run", lead, "cat");
     await dori("role", "lead", lead);
     const brief = join(home, "loop-brief.md");
-    writeFileSync(brief, "E2E-LOOP-BRIEF\n");
+    writeFileSync(brief, "E2E-LOOP-BRIEF\nPlacement: none\n");
     expect(await dori("backlog", "add", "loop-item", "--brief", brief, "--cwd", home, "--priority", "2")).toContain(
       "ADDED loop-item p2",
     );

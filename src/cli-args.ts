@@ -99,6 +99,13 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori migrate [--to hc|herdr] (--lane K | --role lead|duty|duty-loop|hourly-loop | --all) [--dry-run]
                [--wait-minutes N] [--resume]  hand sessions over to another runtime; MIGRATED, SKIP, DEFERRED,
                                               or MIGRATE_ROLLBACK (exit 3) per session
+  dori build pass <version> --commit SHA --platform mac|linux|windows --machine M --sha256 HEX
+                  --passed install,service,new-dori,first-answer --service-path PATH --evidence FILE
+                                              QA lane: record a real-machine pass of this exact build
+  dori build handoff <version> --commit SHA --platform P --url URL --to MACHINE --sha256 HEX [--name F]
+                                              hand a build to the owner: download privately into
+                                              MACHINE's Downloads and check sha256; refused without a complete
+                                              pass for the same version, commit, platform and artifact sha256
   dori restart                                restart the supervisor tree; waits for a fresh heartbeat and all five units
   dori lead-restart [--dry-run] [--force] [--session FILE] [--drain-timeout SECONDS]
                                               find the lead by the pane's process tree, kill it, and relaunch the same session
@@ -153,6 +160,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "labels",
   "stale",
   "migrate",
+  "build",
   "restart",
   "lead-restart",
   "plugin",

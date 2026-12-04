@@ -1,5 +1,6 @@
 import { MessengerError } from "./http.ts";
 import type { Slack } from "./slack.ts";
+import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
 import { type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
@@ -17,13 +18,15 @@ type Msg = {
   readonly user?: string;
   readonly text?: string;
   readonly bot_id?: string;
+  readonly app_id?: string;
+  readonly bot_profile?: { readonly app_id?: string };
+  readonly subtype?: string;
   readonly channel?: string;
 };
 type ThreadView = { readonly root_msg?: Msg & { readonly channel?: string }; readonly unread_replies?: readonly Msg[] };
 type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly mention_count?: number };
 
-export type InboundOptions = {
-  readonly selfUserId: string;
+export type InboundOptions = SlackIdentity & {
   readonly threadsViewLimit?: number;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
@@ -65,7 +68,7 @@ export const pollSlackInbound = async (
     seen.add(k);
     out.push(i);
   };
-  const fromOthers = (m: Msg) => m.user !== undefined && m.user !== opts.selfUserId && !m.bot_id;
+  const fromOthers = (m: Msg) => fromOtherSlackIdentity(m, opts);
 
   const limit = opts.threadsViewLimit ?? 20;
   const view = (await userTokenOnly(

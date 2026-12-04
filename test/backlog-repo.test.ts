@@ -8,6 +8,8 @@ import { fakeGit } from "./fake-git.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./loop-setup.ts";
 
+const writeBrief = (path: string, text: string): void => writeFileSync(path, `${text}\nPlacement: none\n`);
+
 const DESIGN_ORIGIN = "https://github.com/asdfqwerzxcc/dori-design-system.git";
 const OMO_STATS_ORIGIN = "https://github.com/asdfqwerzxcc/omo-stats.git";
 const DORI_ORIGIN = "https://github.com/sisyphuslabs/dori-superagent.git";
@@ -36,7 +38,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "design");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "design-card.md");
-    writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
+    writeBrief(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
     const item = backlogAdd(d, "design-card", brief, { cwd: d.store.root, repo });
     expect(item.repo).toBe(repo);
     fakeGit(w, { head: "a".repeat(40) });
@@ -58,10 +60,10 @@ describe("backlog repo hints", () => {
     const dir = join(d.store.root, "briefs");
     mkdirSync(join(dir, "checkout"), { recursive: true });
     const brief = join(dir, "design-card.md");
-    writeFileSync(brief, "---\nrepo: checkout\n---\n\n# Card\n");
+    writeBrief(brief, "---\nrepo: checkout\n---\n\n# Card\n");
     expect(backlogAdd(d, "front-matter", brief).repo).toBe(join(dir, "checkout"));
     const absolute = join(dir, "checkout");
-    writeFileSync(brief, `---\nrepo: "${absolute}"\n---\n\n# Card\n`);
+    writeBrief(brief, `---\nrepo: "${absolute}"\n---\n\n# Card\n`);
     expect(backlogAdd(d, "front-matter-abs", brief).repo).toBe(absolute);
   });
 
@@ -70,7 +72,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "design");
     mkdirSync(repo, { recursive: true });
     const item = add("old-item");
-    writeFileSync(item.brief, `---\nrepo: ${repo}\n---\n\n# Card\n`);
+    writeBrief(item.brief, `---\nrepo: ${repo}\n---\n\n# Card\n`);
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w);
     await loopTick(d, { force: true });
@@ -83,7 +85,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "design");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "design.md");
-    writeFileSync(brief, `# Card\n\nRepo: ${repo}\n`);
+    writeBrief(brief, `# Card\n\nRepo: ${repo}\n`);
     backlogAdd(d, "design-no-hint", brief, { cwd: d.store.root });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [repo]: DORI_ORIGIN });
@@ -102,7 +104,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "design");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "cross-team.md");
-    writeFileSync(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
+    writeBrief(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
     backlogAdd(d, "cross-team", brief, { cwd: d.store.root, repo });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [repo]: DESIGN_ORIGIN });
@@ -115,7 +117,7 @@ describe("backlog repo hints", () => {
   test("a code-quoted marker still refuses through the guard", async () => {
     const { d } = setup();
     const brief = join(d.store.root, "quoted-mixed.md");
-    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``.\n");
+    writeBrief(brief, "# Notes\n\nNever start in `teams/omo-stats` or ``ds-v4/``.\n");
     backlogAdd(d, "quoted-mixed", brief, { cwd: d.store.root });
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual([]);
@@ -126,7 +128,7 @@ describe("backlog repo hints", () => {
   test("a brief that only quotes one team in code is left to the guard", async () => {
     const { d } = setup();
     const brief = join(d.store.root, "quoted-plain.md");
-    writeFileSync(brief, "# Notes\n\nNever start in `teams/omo-stats`.\n");
+    writeBrief(brief, "# Notes\n\nNever start in `teams/omo-stats`.\n");
     backlogAdd(d, "quoted-plain", brief, { cwd: d.store.root });
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual([]);
@@ -139,7 +141,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "omo-stats");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "stats.md");
-    writeFileSync(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
+    writeBrief(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [repo]: OMO_STATS_ORIGIN });
     expect((await startLane(d, "stats-ok", brief, { cwd: repo, group: "w1" })).cwd).toBe(repo);
@@ -159,7 +161,7 @@ describe("backlog repo hints", () => {
     const wrong = join(d.store.root, "dori-clone");
     mkdirSync(wrong, { recursive: true });
     const brief = join(d.store.root, "design-hinted.md");
-    writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
+    writeBrief(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
     backlogAdd(d, "design-wrong-hint", brief, { cwd: d.store.root, repo: wrong });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [wrong]: DORI_ORIGIN });
@@ -177,7 +179,7 @@ describe("backlog repo hints", () => {
     const clone = join(d.store.root, "design-clone");
     mkdirSync(clone, { recursive: true });
     const brief = join(d.store.root, "design-clone.md");
-    writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
+    writeBrief(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
     backlogAdd(d, "design-origin", brief, { cwd: d.store.root, repo: clone });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [clone]: DESIGN_ORIGIN });
@@ -191,7 +193,7 @@ describe("backlog repo hints", () => {
     const nested = join(d.store.root, "teams", "design", "teams", "omo-stats");
     mkdirSync(nested, { recursive: true });
     const brief = join(d.store.root, "nested.md");
-    writeFileSync(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
+    writeBrief(brief, "# Budgets\n\nSee teams/omo-stats/budgets.\n");
     backlogAdd(d, "nested-omo", brief, { cwd: d.store.root, repo: nested });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w, { [nested]: DORI_ORIGIN });
@@ -208,7 +210,7 @@ describe("backlog repo hints", () => {
     const repo = join(d.store.root, "teams", "design");
     mkdirSync(repo, { recursive: true });
     const brief = join(d.store.root, "design-no-origin.md");
-    writeFileSync(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
+    writeBrief(brief, "# Card\n\nMatch the ds-v4/ reference.\n");
     backlogAdd(d, "design-no-origin", brief, { cwd: d.store.root, repo });
     fakeGit(w, { head: "a".repeat(40) });
     gitAtCwd(w);
@@ -224,7 +226,7 @@ describe("backlog repo hints", () => {
     const plain = join(d.store.root, "plain-dir");
     mkdirSync(plain, { recursive: true });
     const brief = join(d.store.root, "plain.md");
-    writeFileSync(brief, "# Plain\n");
+    writeBrief(brief, "# Plain\n");
     backlogAdd(d, "not-git", brief, { cwd: d.store.root, repo: plain });
     const run = await loopTick(d, { force: true });
     expect(run.started).toEqual([]);

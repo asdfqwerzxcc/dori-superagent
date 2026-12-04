@@ -7,6 +7,7 @@ import { prompt, type Deps } from "./harness.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
 import { createLaneWorktree, discardWorktree, worktreeRoot } from "./lane-worktree.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
+import { unreadRefusal } from "./lane-ready-unread.ts";
 import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
@@ -214,6 +215,8 @@ export async function ready(
   if (evidence.some((e) => !e.trim())) throw new Refusal("READY --evidence is empty: give a PR, a receipt or a file");
   if (!text.trim()) throw new Refusal("READY needs the final answer text");
   const lane = openLane(d, key);
+  const unread = unreadRefusal(d, key);
+  if (unread) throw new Refusal(unread);
   const now = d.now();
   lane.status = "ready";
   lane.final = { text, evidence: [...evidence], at: now };

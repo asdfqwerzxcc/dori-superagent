@@ -117,7 +117,7 @@ test.skipIf(!both)(
     await herdr("pane", "run", lead, "cat");
     await dori({}, "role", "lead", lead);
     const brief = join(root, "brief.md");
-    writeFileSync(brief, "E2E-MIGRATE-BRIEF\n");
+    writeFileSync(brief, "E2E-MIGRATE-BRIEF\nPlacement: none\n");
     const onHerdr = { DORI_RUNTIME: "herdr", DORI_AGENT_CMD: "sh -c 'exec cat' lane" };
     const started = await dori(
       onHerdr,

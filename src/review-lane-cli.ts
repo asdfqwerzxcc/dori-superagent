@@ -107,7 +107,8 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
   }
   const prId = need(x, "PR");
   const r = await review(d, prId, one(a, "model") ?? loadReviewSettings(d.store.root).model);
-  console.log(`REVIEW ${prId} head=${r.sha} verdict=${r.verdict}`);
+  // A self-check, not a review: the receipt keeps CLEAR for the merge gate, but the printed word is never CLEAR.
+  console.log(`REVIEW ${prId} head=${r.sha} ${r.verdict === "CLEAR" ? "self-check passed" : "self-check blocked"}`);
   return r.verdict === "CLEAR" ? 0 : 1;
 }
 
