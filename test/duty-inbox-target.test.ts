@@ -8,8 +8,8 @@ describe("duty inbox targets", () => {
   test("a queued message for a lost lane's pane is dropped once, not retried every tick", async () => {
     const { w, d, brief } = setup();
     const lane = await startLane(d, "dead-pane", brief, { group: "w1" });
-    // An earlier tick saw the pane disappear and marked the lane lost. A lost lane is terminal (`dori start`
-    // refuses its key), so no pane will ever read this message.
+    // An earlier tick saw the pane disappear and marked the lane lost. Its queued text is dropped once: the lost
+    // lane's pane is gone, and a retry opens a new session with a new inbox.
     w.panes.delete(lane.paneId);
     const lost = d.store.lane("dead-pane")!;
     d.store.saveLane({

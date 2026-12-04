@@ -92,7 +92,7 @@ export class Store extends StoreRecords {
 
   /**
    * The lane that can still take a message for this session. `lost` is terminal like `done`/`dropped`: the pane is
-   * gone and `dori start` refuses the key, so only a run of the duty loop would keep retrying its inbox.
+   * gone, so only a run of the duty loop would keep retrying its inbox. A retry under the key gets a new session.
    */
   laneBySession(ref: SessionRef): Lane | undefined {
     return this.lanes().find(

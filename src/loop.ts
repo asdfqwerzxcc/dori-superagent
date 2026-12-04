@@ -185,6 +185,11 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
     const reconciled = await sync(d, run);
     await audit(d, run);
     const pulled = await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
+    // The audit ran before the pull: a LOST lane this run started again is no longer lost, so its age line would be stale.
+    run.findings = run.findings.filter((f) => {
+      const key = /^(\S+) lost \d+h ago, pane /.exec(f)?.[1];
+      return key === undefined || d.store.lane(key)?.status === "lost";
+    });
     ask(d, run);
     // A stale running item resolved by sync is reported, not just listed: the operator may need to fix why the lane
     // vanished. Appended after pull so a start failure keeps its place as the run's first finding.

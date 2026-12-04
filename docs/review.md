@@ -259,7 +259,8 @@ cannot add to it, and a lane cannot dirty the main checkout. `dori done` checks 
 verifies `main` already contains the lane branch from the PR merge (or fast-forwards it as a legacy local fallback when
 `main` still sits at the recorded base), then removes the worktree and the local branch. If `main` moved without the
 lane, `done` refuses with `main moved: rebase required` and keeps both; `dori done --drop <key> --reason <text>` removes
-them without landing a PR. A LOST lane keeps its tree and branch for inspection and refuses a restart until it is dropped.
+them without landing a PR. A LOST lane keeps its tree and branch for inspection until it is dropped; a retry under its
+key reuses that tree, closes a pane that came back, and keeps the lost record under `state/lane-history/`.
 `dori worktrees list` names every lane tree with its lane status and orphan reason, `dori worktrees prune` removes
 orphan trees and their branches (naming a dirty tree and leaving it, never forcing), and `dori status` adds one
 `WORKTREES <n> orphan` line when any exist. Receipts and diffs are per lane key and per tip commit, so they never

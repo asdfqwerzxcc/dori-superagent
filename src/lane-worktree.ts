@@ -13,7 +13,8 @@ const gitWhy = (r: ExecResult): string => (r.stderr || r.stdout).trim() || `git 
 /** Where lane worktrees live: `DORI_WORKTREES_DIR` when set, else `<DORI_HOME>/worktrees`. */
 export const worktreeRoot = (d: Deps): string => process.env["DORI_WORKTREES_DIR"] || join(d.store.root, "worktrees");
 
-const samePath = (a: string, b: string): boolean =>
+/** Filesystem-identity comparison of two checkout paths (Windows is case-insensitive, git reports resolved paths). */
+export const samePath = (a: string, b: string): boolean =>
   resolve(a).replaceAll("\\", "/").toLowerCase() === resolve(b).replaceAll("\\", "/").toLowerCase();
 
 /** A lane's pane must start in its own worktree; a pane elsewhere commits into the shared checkout by mistake. */

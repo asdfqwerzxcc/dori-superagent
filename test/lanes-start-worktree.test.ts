@@ -132,17 +132,16 @@ describe("lane worktree at start", () => {
     expect(again.status).toBe("working");
   });
 
-  test("a lost lane key is refused until it is dropped", async () => {
+  test("a lost lane key is retried under the same key, replacing the lost record", async () => {
     const { d, brief } = setup();
     await startLane(d, "lost-key", brief, { group: "w1" });
     const lane = d.store.lane("lost-key")!;
     lane.status = "lost";
     d.store.saveLane(lane);
 
-    await expect(startLane(d, "lost-key", brief, { group: "w1" })).rejects.toThrow("is lost");
-    expect(await done(d, "lost-key", { drop: "lost" })).toBe("dropped: lost");
     const again = await startLane(d, "lost-key", brief, { group: "w1" });
     expect(again.status).toBe("working");
+    expect(d.store.lane("lost-key")!.status).toBe("working");
   });
 
   test("a failed add leaves a branch it did not create in place", async () => {

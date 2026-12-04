@@ -54,8 +54,9 @@ step holds:
 
 `dori done --drop <key> --reason <text>` is the explicit abandonment path: it closes the pane, removes the worktree and
 the branch with `git branch -D`, records `dropped` with the reason, and never merges or touches `main`. It needs a
-non-empty reason and refuses an already-done lane. That is the exit for abandoned work, a base that moved too far, and a
-lost lane, whose worktree and branch are kept for inspection until it is dropped.
+non-empty reason and refuses an already-done lane. That is the exit for abandoned work and a base that moved too far. A
+lost lane's worktree and branch are kept for inspection; dropping it, or retrying the key (which reuses that tree when it
+is still `lane/<key>`), is what clears them.
 
 ## Failure modes the model prevents
 
