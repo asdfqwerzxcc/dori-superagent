@@ -12,7 +12,8 @@ reviewer itself keeps the review ceiling (2 hours or 250000 tokens, whichever co
 still covers its exact tip). `--attest` itself requires a saved lane diff whose patch ids match the current `base..tip`
 in both forms: `git patch-id --stable` and `--verbatim`, so a lane that commits after its review — including a commit
 that changes only whitespace — cannot be attested. Once the lane receipt is CLEAR, `dori merge <key>` is the landing
-path.
+path. `dori review` prints its result as `self-check passed` or `self-check blocked`, never as CLEAR; the receipt it
+writes and the merge gate keep the internal verdict `CLEAR` or `BLOCK`.
 
 Why: reviews must not run as children of the lead pane. A gate-review child keeps the lead `working`, holds its inbox
 and puts review work in the human's session (Lee, 2026-11-24). A separate reviewer session keeps the lead free for
@@ -66,21 +67,45 @@ the `gh pr diff`. A lane PR never calls `gh pr diff`, so a gh diff outage cannot
 base the saved diff was generated from (its request/receipt, else the lane's merge-base), not the lane's start commit. A
 brief larger than 12k characters is cut in the middle but the lane contract footer `dori start` appends is kept whole.
 It starts one fresh non-interactive reviewer (`omo -p`, or the configured `reviewCommand` hook), and records its answer
-as a PR receipt. The PR head must equal the lane tip. The reviewer contract is the same one the gate
-has always used: check the
-change against the lane's goal for correctness, regressions, missing tests, security issues and scope creep; list
-findings by severity (HIGH/MEDIUM/LOW); print exactly one final `VERDICT: CLEAR` (no HIGH or MEDIUM) or `VERDICT: BLOCK`
-(at least one HIGH or MEDIUM); do not modify files. A numbered requirement (`rN`) with no change or evidence behind it is
-HIGH unless the lane marked it `handed-off` with the recipient. A CLEAR verdict may carry LOW notes — the
-`CLEAR/NOTES` report outcome — while the merge gate reads only CLEAR/BLOCK, so a note never blocks and a HIGH or MEDIUM
-finding never clears.
+as a PR receipt. The PR head must equal the lane tip. The reviewer checks the change against the lane's contract (or the
+PR's stated goal): correctness, regressions, missing tests for changed behaviour, security (secrets, injection, unsafe
+shell use) and scope creep; style nits a formatter would fix are ignored. A numbered requirement (`rN`) with no change
+or evidence behind it is HIGH unless the lane marked it `handed-off` with the recipient, and a new path, URL, repository
+or dependency with no reachability evidence is HIGH.
 
-The missing-evidence rule counts a skipped or todo test, an empty test body, a test that only calls the code without
-asserting and an assertion that cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) as
-**no evidence**: on the flash/default path a D3+ change that rests on such tests is HIGH, and on a high category an
-invariant whose only coverage is such a test is uncovered and therefore HIGH, while a stub test that is not load-bearing
-is a note. `prompts/review.md`, `prompts/review-lane.md` and `prompts/lane-footer.md` carry the same rule;
-`docs/workflow.md` mirrors it.
+A D3+ change on the flash/default path (`DIFFICULTY: D3|D4` in the brief, or an `## Invariants` section, with no high
+category named) needs one failing-first test per invariant, the output that test produced on the pre-fix code, and the
+test's name with both outputs in the report; a change without that is HIGH. For `deep-high`, `ultrabrain` and
+`architect` the check is the outcome only: the invariants are documented and each is covered by a test, and a missed
+failing-first step is not a finding.
+
+A skipped or todo test, an empty test body, a test that only calls the code without asserting and an assertion that
+cannot fail (a constant predicate, a try/catch that swallows, a test that only prints) count as **no evidence**: on the
+flash/default path a D3+ change that rests on such tests is HIGH, and on a high category an invariant whose only
+coverage is such a test is uncovered and therefore HIGH, while a stub test that is not load-bearing is a note.
+`prompts/review.md`, `prompts/review-lane.md` and `prompts/lane-footer.md` carry the same rule; `docs/workflow.md`
+mirrors it.
+
+Each finding names its severity (HIGH/MEDIUM/LOW), the named reason below when one fits, the `file:line`, the problem
+and the fix. A `file:line` or a command the reviewer ran is a citation; an inferred reason is labelled `inference`, and
+where the brief, commit message or PR does not say why, the report says `record is silent`. The report lists every
+command with its exit code (`none run` when there are none) and what it could not verify under `Unverified`. A partial
+review is never CLEAR: when an unverified area could hide a HIGH or MEDIUM finding, the verdict is BLOCK.
+
+The five named reasons:
+
+| Reason | Trigger |
+| --- | --- |
+| **Numeric claims** | A number with no method, limiter or run count. |
+| **Blast radius** | No what-else-breaks or safety proof, or an unstated module, wire format, flag or consumer. |
+| **Prose** | AI tells, or mixed documentation modes (tutorial, how-to, reference, explanation); MEDIUM, and a docs-only change blocks. |
+| **Runtime evidence** | A mock, an older build or an inferred value instead of the running app or command at head. |
+| **Repeat finding** | The same finding again with no automated check added; a third occurrence without one is a BLOCK. |
+
+All but Prose are HIGH. The final line is exactly `VERDICT: CLEAR` (no HIGH or MEDIUM finding) or `VERDICT: BLOCK` (at
+least one). LOW notes on a CLEAR review make the `CLEAR/NOTES` outcome; the merge gate reads only CLEAR/BLOCK, so a note
+never blocks and a HIGH or MEDIUM finding never clears. `prompts/review.md` and `prompts/review-lane.md` are the source
+of truth.
 
 `state/reviews/jobs/<job>.json` holds the job (`starting`, `running`, `done`, `failed`), the worker pid and start time,
 the last output line, the bytes captured, the heartbeat and the verdict or failure; the tab is recorded separately in
@@ -216,7 +241,9 @@ receipt: an investigation lane has no diff to review. A lane started before this
 with an explicit `(no review gate: ...)` note instead of being reviewed against a guessed base. There is no force path:
 a BLOCK, a failed review or a missing receipt is resolved by reviewing again, or by
 `dori done --drop <key> --reason <text>`, which closes the lane, removes its worktree and branch without landing,
-records `dropped` with the reason, and never touches `main`.
+records `dropped` with the reason, and never touches `main`. Before it closes the pane, `--drop` runs the same
+clean-worktree preflight as `done`: a worktree with uncommitted or untracked files refuses and names every file, so a
+refusal leaves the lane open and watched.
 
 ## `dori status`
 

@@ -14,10 +14,21 @@ An item that needs a person carries a `decision` (the question). While it is set
 
 0. Gate. A stop file means do nothing at all. A live lock held by another process means skip; a lock whose process is dead, or whose contents are corrupt, is taken over. A run less than an interval (default one hour) after the last one means skip, unless `--force`. A skipped run writes no record.
 1. Sync. An open or running item whose lane landed becomes done, so a landing the item never saw is not restarted. A running item whose lane was lost, or whose lane record is missing, goes back to open with one more attempt, and after 2 such attempts it gets a decision ("retry, re-brief or drop?"); each such cleanup is reported in the run's findings. One whose lane is READY with a merged PR becomes done. An open item imported from an issue that is now closed is dropped. Closing a lane through `dori done` (or `done --drop`) closes the item it served at that moment, so a landed lane's item never reaches the loop as open work: `done` logs the lane tip and receipt, `--drop` logs the reason.
-2. Audit. Read-only checks: a working or waiting lane whose last start or report is 3 hours old (the duty loop polling a busy pane does not count as a report), a READY lane not closed after 2 hours, a lane whose pane is gone.
+2. Audit. Read-only checks: a working or waiting lane whose last start or report is 3 hours old (the duty loop polling a busy pane does not count as a report), a READY lane not closed after 2 hours, a lane whose pane is gone. A LOST lane is reported with its age and the one exit: `<key> lost <n>h ago, pane <ref> gone: dori done --drop <key> --reason <text>`. The run's `lost:` summary names each LOST lane with its age and the same command.
 3. Pull. Free slots = `--max-lanes` (default 5) minus open lanes, and at most `--max-starts` (default 2) per run. The supervisor starts the loop with both flags from `$DORI_HOME/config.json` (`maxLanes`, `maxStarts`) when they are set. Nothing starts when the 1-minute load is above the core count (or `--max-load`) or available memory is under 10% (on macOS the kernel's available-memory level, `kern.memorystatus_level`, because free pages alone sit near zero there). A memory hold first reclaims what is safe to lose: the idle pane of a landed lane (closed `done`, or READY with its item already marked done by sync), up to three finished panes (see below), and a legacy review-runner marker older than an hour. The loop then re-reads memory and retries the same tick when the hold lifted; it never touches the lead, duty or its own session. Candidates are open items with no decision and no open lane already serving them (matched through the lane record's `item` link, or its key for older records), ordered by priority (1 first), then age, then id.
 4. Ask. Each open decision is asked once through the lead as a `[DECIDE <id>]` line, with at most one reminder after 6 hours.
 5. Record and report. The run is written to `loop/runs/<time>.json` (the newest 168 are kept) and `loop/last-run.json`, then one `[LOOP ...]` message goes to the lead: lanes against the limit, backlog counts, host load and memory, and each non-empty section. A hold that skips every start also sends one `[HOLD ...]` message with the reason, free memory, waiting items and the next attempt time; the same cause is not repeated while it stays consecutive. Reclaim decisions and the memory recovered are recorded in the run's `reclaimed` lines, starting with the finished panes it closed (`reclaimed: closed N finished pane(s)`).
+
+## Lost lanes and panes gone after READY
+
+A lane whose pane disappears before READY is `lost`. Its worktree and branch are kept for inspection, `dori start`
+refuses to reuse its key until it is dropped, and the hourly audit names it with its age and the
+`dori done --drop <key> --reason <text>` exit. Duty re-notifies the lead about each LOST lane at most once every 24
+hours so the record does not go quiet; neither pass changes the status, and only a person closes the lane.
+
+A READY lane whose pane closes after READY is not lost: the work was recorded, so the lane stays `ready` and the landing
+it recorded still counts. Duty reports it once as `[LOST-AFTER-READY <key>]` and leaves the lead to merge and close the
+lane, or drop it.
 
 ## Finished panes
 

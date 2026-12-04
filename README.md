@@ -160,6 +160,8 @@ The lead is the only session that talks to you (`prompts/lead.md`). The lane rul
 
 `dori ready` refuses without at least one `--evidence` link and without final answer text. Both are stored on the lane record, and `dori done` refuses any lane that is not `ready`, so no lane closes without a recorded answer.
 
+`dori ready` also refuses while the lane still has an unread message from the lead: the refusal names each queued, typed or held entry, and the lane ends its turn so the message arrives (or settles a held one with `dori inbox ack` or `dori inbox resend`), acts on it, then sends READY again.
+
 A READY is final. A `dori report` that arrives afterwards is delivered as an addendum and never lowers the status, and a lane record that is `done` or `dropped` is never put back on the board by a late `ready` or `report`: only `dori start` reopens a finished key, as a new lane.
 
 ### Busy panes are never interrupted, and nothing is sent twice
@@ -173,6 +175,10 @@ When a delivery failed after the text may already have reached the pane, only En
 A lane that has not reported for 10 minutes, and whose pane is not working, gets `prompts/nudge.md` in its pane, again at 20, and at 40 the duty loop sends the lead `[ESCALATE <key>]`. A lane that reported `--status waiting` is left alone.
 
 A pane that stands in `blocked` or `error` takes no input, so nothing would ever move it: after 10 minutes the duty loop sends the lead `[STUCK <key>]` once for that stall and types nothing into the pane. When the pane says anything else again, a later stall is reported again.
+
+### What the gate checks
+
+`dori review` judges the change against its stated goal: correctness, regressions, missing tests for changed behaviour, security (secrets, injection, unsafe shell use) and scope creep. A finding can carry one of five named reasons: **Numeric claims** (no method, limiter or run count), **Blast radius** (no what-else-breaks or safety proof, or an unstated module, wire format, flag or consumer), **Prose** (AI tells or mixed documentation modes), **Runtime evidence** (a mock, an older build or an inferred value instead of the running app) and **Repeat finding** (the same finding again without an automated check). All but Prose are HIGH; Prose is MEDIUM and blocks a docs-only change. The full checklist, including the D3+ invariant evidence rules, is in [`docs/review.md`](docs/review.md).
 
 ### Merge needs a CLEAR receipt at the exact head and green checks
 
