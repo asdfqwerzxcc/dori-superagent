@@ -10,7 +10,13 @@ import { loadHooks, loadReviewSettings, substitute } from "./hooks.ts";
 import { Refusal } from "./refusal.ts";
 import { execReview, reviewTimeoutFromEnv, timeoutReason, type ReviewTimeout } from "./review-exec.ts";
 import { laneReview } from "./review-source.ts";
-import { removeReviewSandbox, REVIEWER_TOOLS, reviewSandbox } from "./review-sandbox.ts";
+import {
+  removeReviewSandbox,
+  REVIEWER_TOOLS,
+  reviewerEnvironment,
+  reviewSandbox,
+  type ReviewSandbox,
+} from "./review-sandbox.ts";
 import { capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import { scanVerdicts } from "./verdict.ts";
@@ -58,7 +64,7 @@ export async function review(
   const sha = await headSha(d, pr);
   const release = d.store.lockReceipt(pr.id, sha, d.now());
   if (!release) throw new Refusal(`a review or merge is already in progress at head ${sha.slice(0, 12)}`);
-  let sandbox: string | undefined;
+  let sandbox: ReviewSandbox | undefined;
   try {
     // Clear first: an in-flight, interrupted or failed attempt at this head must never stay merge-eligible.
     d.store.clearReceipt(pr.id, sha);
@@ -71,9 +77,26 @@ export async function review(
     const lane = await laneReview(d, view, sha);
     const diff = lane === undefined ? await gh(d, ["pr", "diff", String(pr.number), "--repo", pr.repo]) : "";
     const title = `${String(view.title ?? "")}\n\n${String(view.body ?? "")}`.trim();
-    // The built-in reviewer reads a throwaway checkout with read-only tools; a hook is the operator's own command.
+    // The built-in reviewer reads a throwaway checkout with a shell; a hook is the operator's own command.
+    const projectDir = lane?.checkout ?? process.cwd();
     if (hook === undefined)
-      sandbox = await reviewSandbox(d, { repo: pr.repo, number: pr.number, sha, pr: title, diff: lane?.diff ?? diff });
+      sandbox = await reviewSandbox(d, {
+        repo: pr.repo,
+        number: pr.number,
+        sha,
+        pr: title,
+        diff: lane?.diff ?? diff,
+        projectDir,
+      });
+    // A failed GitHub-free environment would silently restore host credentials, so it is built only for the sandbox.
+    const reviewerEnv = sandbox === undefined ? undefined : reviewerEnvironment(sandbox.dir);
+    if (sandbox !== undefined) {
+      const note =
+        sandbox.nodeModules === "linked"
+          ? `review sandbox: node_modules linked from ${projectDir}`
+          : "review sandbox: no node_modules linked; the reviewer may run bun install --frozen-lockfile";
+      (opts.onProgress ?? ((line: string) => process.stderr.write(`dori: ${line}\n`)))(note);
+    }
     const vars = {
       pr: pr.id,
       repo: pr.repo,
@@ -90,7 +113,7 @@ export async function review(
             tip: sha,
             brief: lane.brief,
             diffPath: lane.diffPath,
-            checkout: sandbox === undefined ? lane.checkout : join(sandbox, "repo"),
+            checkout: sandbox === undefined ? lane.checkout : join(sandbox.dir, "repo"),
           }),
     };
     const text = prompt(lane === undefined ? "review.md" : "review-lane.md", vars);
@@ -105,7 +128,8 @@ export async function review(
     // hidden child and uses taskkill /T.
     const execOptions = (stdin?: string): ExecOptions => ({
       group: true,
-      ...(sandbox === undefined ? {} : { cwd: sandbox }),
+      ...(sandbox === undefined ? {} : { cwd: sandbox.dir }),
+      ...(reviewerEnv === undefined ? {} : { env: reviewerEnv }),
       ...(callbacks ?? {}),
       ...(stdin === undefined ? {} : { stdin }),
       ...(opts.onSpawn === undefined ? {} : { onSpawn: (p) => opts.onSpawn?.(p.pid) }),
@@ -215,7 +239,7 @@ export async function review(
     d.usage.record({ name: "dori.review_completed", verdict });
     return { verdict, sha };
   } finally {
-    if (sandbox !== undefined) removeReviewSandbox(sandbox);
+    if (sandbox !== undefined) removeReviewSandbox(sandbox.dir);
     release();
   }
 }

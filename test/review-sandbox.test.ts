@@ -41,7 +41,7 @@ describe("dori review sandbox", () => {
     expect((await review(d, "o/r#9")).verdict).toBe("CLEAR");
 
     const argv = seen!.argv;
-    expect(argv[argv.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("read,grep,find,ls,bash");
     expect(argv.indexOf("--tools")).toBeGreaterThan(-1);
     const cwd = seen!.cwd!;
     expect(cwd.startsWith(join(d.store.root, "review-sandbox"))).toBe(true);
@@ -113,7 +113,7 @@ describe("dori review sandbox", () => {
     expect((await review(d, "o/r#11")).verdict).toBe("CLEAR");
     expect(runs).toHaveLength(2);
     for (const run of runs) {
-      expect(run.argv[run.argv.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
+      expect(run.argv[run.argv.indexOf("--tools") + 1]).toBe("read,grep,find,ls,bash");
       expect(run.cwd?.startsWith(join(d.store.root, "review-sandbox"))).toBe(true);
     }
   });

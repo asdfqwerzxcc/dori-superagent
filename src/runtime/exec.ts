@@ -9,6 +9,7 @@ export type SpawnedProcess = { readonly pid?: number; kill(): void };
  * as it arrives; the final result still carries the whole text. `group` starts the child as its own process group, so
  * killing the tree cannot reach this process. On Windows the child is also hidden, because a detached console opens a
  * terminal window that outlives it. `stdin` is fed to the child over a pipe, so a prompt can exceed the OS argv limit.
+ * `env` is the child's whole environment when set, otherwise the child inherits this process's environment.
  */
 export type ExecOptions = {
   readonly onSpawn?: (proc: SpawnedProcess) => void;
@@ -17,6 +18,8 @@ export type ExecOptions = {
   readonly group?: boolean;
   readonly stdin?: string;
   readonly cwd?: string;
+  /** The child's whole environment when set, otherwise inherited. */
+  readonly env?: Readonly<Record<string, string>>;
 };
 export type Exec = (cmd: string, argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
 
@@ -26,7 +29,7 @@ async function pump(stream: ReadableStream<Uint8Array>, sink?: (chunk: string) =
   const reader = stream.getReader();
   let out = "";
   try {
-    for (;;) {
+    for (; ;) {
       const { done, value } = await reader.read();
       if (done) break;
       const text = decoder.decode(value, { stream: true });
@@ -48,6 +51,7 @@ export const spawnExec: Exec = async (cmd, argv, options) => {
     // A detached console child would otherwise get a Windows Terminal window of its own; hiding it keeps behavior.
     windowsHide: true,
     ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options?.env === undefined ? {} : { env: options.env }),
     ...(options?.group === true ? { detached: true } : {}),
   });
   options?.onSpawn?.(proc);
