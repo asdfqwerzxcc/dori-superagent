@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/fixtures", "!**/*.md", "!docs/**/*.svg", "!skills/pstack/**"]
+    "includes": ["**", "!**/fixtures", "!**/*.md", "!docs/**/*.svg", "!skills/pstack"]
   },
   "formatter": {
     "enabled": true,
