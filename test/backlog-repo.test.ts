@@ -5,32 +5,10 @@ import { backlogAdd } from "../src/backlog.ts";
 import { startLane } from "../src/lanes.ts";
 import { loopTick } from "../src/loop.ts";
 import { fakeGit } from "./fake-git.ts";
-import type { World } from "./fake.ts";
+import { DESIGN_ORIGIN, DORI_ORIGIN, gitAtCwd, OMO_STATS_ORIGIN } from "./backlog-repo-git.ts";
 import { setup } from "./loop-setup.ts";
 
 const writeBrief = (path: string, text: string): void => writeFileSync(path, `${text}\nPlacement: none\n`);
-
-const DESIGN_ORIGIN = "https://github.com/asdfqwerzxcc/dori-design-system.git";
-const OMO_STATS_ORIGIN = "https://github.com/asdfqwerzxcc/omo-stats.git";
-const DORI_ORIGIN = "https://github.com/sisyphuslabs/dori-superagent.git";
-
-/** fakeGit with a per-path toplevel and origin, so identity is the remote and never a path suffix. */
-function gitAtCwd(w: World, origins: Record<string, string> = {}): void {
-  const head = "a".repeat(40);
-  const inner = w.git;
-  w.git = (argv, stdin) => {
-    const cwd = argv[0] === "-C" ? argv[1] : undefined;
-    const args = argv[0] === "-C" ? argv.slice(2) : argv;
-    if (args[0] === "rev-parse" && args.includes("--show-toplevel")) return { code: 0, stdout: `${cwd}\n` };
-    if (args[0] === "rev-parse" && args[1] === "HEAD") return { code: 0, stdout: `${head}\n` };
-    if (args[0] === "remote" && args[1] === "get-url") {
-      const url = cwd === undefined ? undefined : origins[cwd];
-      if (url !== undefined) return { code: 0, stdout: `${url}\n` };
-      return { code: 2, stdout: "", stderr: "no such remote" };
-    }
-    return inner(argv, stdin);
-  };
-}
 
 describe("backlog repo hints", () => {
   test("an item with --repo starts its design brief in that checkout and logs the repo", async () => {

@@ -6,6 +6,7 @@ import { runBundle } from "./bundle-cli.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { runLink } from "./cli-link.ts";
 import { runExec } from "./cli-exec.ts";
+import { runInbox } from "./cli-inbox.ts";
 import { runBoard } from "./cli-board.ts";
 import { runSop } from "./cli-sop.ts";
 import { pluginCommand } from "./cli-plugins.ts";
@@ -27,7 +28,7 @@ import { runRole } from "./cli-role.ts";
 import { defaultDeps, type Deps } from "./harness.ts";
 import { ConfigError, hooksSettled } from "./hooks.ts";
 import { send } from "./inbox.ts";
-import { dropQueued, inboxList, releaseHeld, sendToShell } from "./inbox-held.ts";
+import { sendToShell } from "./inbox-held.ts";
 import { Refusal } from "./refusal.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
@@ -93,33 +94,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       if (sent === "DELIVERED") console.log(`DELIVERED ${target}`);
       return deliveryOutcome(sent, target);
     }
-    case "inbox": {
-      const target = need(a.pos[2], "target");
-      if (x === "list") {
-        const { paneId, entries } = inboxList(d, target);
-        if (entries.length === 0) console.log(`EMPTY ${paneId}`);
-        for (const e of entries)
-          console.log(`${e.index} ${e.state} from ${e.from} queued ${new Date(e.at).toISOString()} ${e.preview}`);
-        return 0;
-      }
-      if (x === "ack" || x === "resend") {
-        const index = Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const paneId = releaseHeld(d, target, index, x);
-        console.log(
-          x === "ack" ? `ACKED ${paneId} ${index}` : `RELEASED ${paneId} ${index}: the next flush delivers it`,
-        );
-        return 0;
-      }
-      if (x === "drop") {
-        const all = one(a, "all") === "true";
-        if (all && a.pos[3] !== undefined) throw new Refusal("give either an entry index or --all, not both");
-        const index = all ? Number.NaN : Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const { paneId, dropped } = dropQueued(d, target, index, all);
-        console.log(all ? `DROPPED ${paneId} ${dropped} queued entries` : `DROPPED ${paneId} ${index}`);
-        return 0;
-      }
-      throw new Refusal(`unknown inbox command ${x}\n\n${USAGE}`);
-    }
+    case "inbox":
+      return runInbox(d, a, x);
     case "duty":
       return runDuty(d, a, x);
     case "loop":
