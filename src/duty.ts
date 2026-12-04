@@ -9,6 +9,7 @@ import { refText, sameSession } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
 import { drainReviewQueue } from "./review-queue.ts";
 import { drainReviewRuns } from "./review-drain.ts";
+import { checkReadyPanes, remindLostLanes } from "./duty-unwatched.ts";
 
 export const NUDGE_MINUTES = [10, 20, 40] as const;
 
@@ -30,6 +31,8 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
   const stop = d.store.stop("duty");
   if (stop) return [{ action: "stopped", detail: stop.reason }];
   const events: DutyEvent[] = [];
+  // LOST records and READY work with no pane are the lanes `watched` never reaches: they get their own passes.
+  await remindLostLanes(d, events);
   for (const ref of d.store.inboxPanes()) {
     const paneId = refText(ref);
     try {
@@ -157,6 +160,9 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
       events.push({ lane: listed.key, action: "lane-failed", detail: failureDetail(e) });
     }
   }
+  // A READY lane is finished work waiting for `done`, not an idle lane: only its pane is checked, and a pane that
+  // vanished after READY is reported once. The lane keeps its status, so the landing it recorded is never lost.
+  await checkReadyPanes(d, events);
   const count = (pred: (a: string) => boolean) => events.filter((e) => pred(e.action)).length;
   // Review queues last: their drains only read records and report, so they never hold a nudge or a LOST notice.
   try {

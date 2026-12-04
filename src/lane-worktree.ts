@@ -13,7 +13,8 @@ const gitWhy = (r: ExecResult): string => (r.stderr || r.stdout).trim() || `git 
 /** Where lane worktrees live: `DORI_WORKTREES_DIR` when set, else `<DORI_HOME>/worktrees`. */
 export const worktreeRoot = (d: Deps): string => process.env["DORI_WORKTREES_DIR"] || join(d.store.root, "worktrees");
 
-const samePath = (a: string, b: string): boolean =>
+/** Filesystem-identity comparison of two checkout paths (Windows is case-insensitive, git reports resolved paths). */
+export const samePath = (a: string, b: string): boolean =>
   resolve(a).replaceAll("\\", "/").toLowerCase() === resolve(b).replaceAll("\\", "/").toLowerCase();
 
 /** A lane's pane must start in its own worktree; a pane elsewhere commits into the shared checkout by mistake. */
@@ -199,11 +200,14 @@ export async function landWorktree(d: Deps, lane: Lane): Promise<string> {
 
 /**
  * Closes a lane and removes its worktree and branch without landing anything on `main`. The explicit exit for a lane
- * whose base moved, or for abandoned work: it never merges, and an unclean tree refuses removal with git's reason.
+ * whose base moved, or for abandoned work: it never merges, and a dirty tree refuses the drop before the pane is
+ * closed, naming every file, so a refusal never leaves a lane with no pane and nothing watching it.
  */
 export async function dropLane(d: Deps, lane: Lane, reason: string): Promise<string> {
   if (lane.status === "done") throw new Refusal(`lane ${lane.key} is already done`);
   if (!reason.trim()) throw new Refusal("done --drop needs a non-empty --reason");
+  // The same preflight `done` runs, before anything is destroyed. A worktree already gone has nothing left to keep.
+  if (lane.worktree !== undefined && existsSync(lane.worktree)) await assertCleanWorktree(d, lane);
   const failures = cancelLaneReviews(d.store.root, lane.key, { legacyKill: legacyKillEnabled() });
   if (failures.length > 0)
     process.stderr.write(`dori: lane ${lane.key}: could not kill reviewer tree(s): ${failures.join("; ")}\n`);

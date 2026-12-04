@@ -5,8 +5,10 @@ import { shq } from "./delivery.ts";
 import { familyAddendum } from "./family-addendum.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
-import { createLaneWorktree, discardWorktree, worktreeRoot } from "./lane-worktree.ts";
+import { discardWorktree } from "./lane-worktree.ts";
+import { keptWorktree, retireLostLane, startTree } from "./lane-retire.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
+import { unreadRefusal } from "./lane-ready-unread.ts";
 import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
@@ -33,9 +35,9 @@ export async function startLane(
   const reserved = reservedKey(key);
   if (reserved) throw new Refusal(reserved);
   const existing = d.store.lane(key);
-  if (existing?.status === "lost")
-    throw new Refusal(`lane ${key} is lost; its worktree and branch are kept: dori done --drop ${key} --reason <text>`);
-  if (existing && existing.status !== "done" && existing.status !== "dropped")
+  // A lost record is the one closed status a start may replace: the retry is the same piece of work under the same key.
+  const retried = existing?.status === "lost" ? existing : undefined;
+  if (existing && retried === undefined && existing.status !== "done" && existing.status !== "dropped")
     throw new Refusal(`lane ${key} is already open in ${refText(existing.sessionRef)}`);
   // A lane opened for a backlog item records the link, so closing it closes the item even when the keys differ. Only a
   // live item is linked: a lane reusing the key of a finished item is ordinary ad-hoc work.
@@ -82,21 +84,12 @@ export async function startLane(
       `cannot read HEAD in ${repo}, so a lane worktree cannot be based on it; the lane was not started and nothing ` +
         `was written to ${repo} (an empty repository needs one commit first)`,
     );
-  let worktree: string | undefined;
-  if (repo !== undefined && baseSha !== undefined) {
-    try {
-      worktree = await createLaneWorktree(d, key, repo, baseSha);
-    } catch (e) {
-      // Isolation is not optional: a lane that cannot get its own tree is refused with the reason, and the main
-      // checkout is left exactly as it was. Starting the lane in the shared tree is the one thing we never do.
-      if (e instanceof Refusal) throw e;
-      const why = e instanceof Error ? e.message : String(e);
-      throw new Refusal(
-        `cannot create a worktree for lane ${key} under ${worktreeRoot(d)}: ${why}\n` +
-          `the lane was not started and nothing was written to ${repo}; fix the reason, then retry: dori start ${key}`,
-      );
-    }
-  }
+  // Read-only proof of a kept tree first: a refusal here has not closed the lost pane or archived anything yet.
+  const kept = retried === undefined ? undefined : await keptWorktree(d, retried, repo);
+  // Retired before any new tree is made: a retry that refuses here has created and destroyed nothing.
+  const history = retried === undefined ? undefined : await retireLostLane(d, retried);
+  const tree = await startTree(d, key, repo, baseSha, kept);
+  const worktree = tree.worktree;
   const laneCwd = worktree ?? cwd;
   const briefPath = d.store.briefPath(key);
   const model = opts.model?.trim() || undefined;
@@ -132,7 +125,7 @@ export async function startLane(
     );
   } catch (e) {
     // No pane exists yet, so the tree this start made would only block a retry.
-    if (worktree !== undefined && repo !== undefined) await discardWorktree(d, repo, key, worktree);
+    if (tree.created && worktree !== undefined && repo !== undefined) await discardWorktree(d, repo, key, worktree);
     throw e;
   }
 
@@ -146,7 +139,9 @@ export async function startLane(
     cwd,
     ...(item !== undefined ? { item } : {}),
     ...(worktree !== undefined ? { worktree } : {}),
-    ...(repo !== undefined && baseSha !== undefined ? { repo, baseSha, tipSha: baseSha } : {}),
+    ...(repo !== undefined && tree.baseSha !== undefined
+      ? { repo, baseSha: tree.baseSha, tipSha: tree.tipSha ?? tree.baseSha }
+      : {}),
     ...(model !== undefined ? { model } : {}),
     ...(category !== undefined ? { category } : {}),
     ...(tuned !== undefined ? { addendum: tuned.family } : {}),
@@ -158,7 +153,9 @@ export async function startLane(
       {
         at: now,
         kind: "start",
-        text: tuned === undefined ? briefFile : `${briefFile} (family addendum: ${tuned.family})`,
+        text:
+          (tuned === undefined ? briefFile : `${briefFile} (family addendum: ${tuned.family})`) +
+          (history === undefined ? "" : ` (retried lost lane; history ${history})`),
       },
     ],
   };
@@ -214,6 +211,8 @@ export async function ready(
   if (evidence.some((e) => !e.trim())) throw new Refusal("READY --evidence is empty: give a PR, a receipt or a file");
   if (!text.trim()) throw new Refusal("READY needs the final answer text");
   const lane = openLane(d, key);
+  const unread = unreadRefusal(d, key);
+  if (unread) throw new Refusal(unread);
   const now = d.now();
   lane.status = "ready";
   lane.final = { text, evidence: [...evidence], at: now };

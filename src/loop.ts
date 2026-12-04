@@ -8,6 +8,8 @@ import type { Deps } from "./harness.ts";
 import { loadLaneDefaults } from "./lane-defaults.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
+import { lostAt } from "./lane-watch.ts";
+import { placementReady } from "./placement.ts";
 import { audit, HOUR } from "./loop-audit.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS } from "./loop-caps.ts";
 import { clearHold, holdNotice, memoryLow, notifyHold, reclaimMemory, type PullOutcome } from "./loop-hold.ts";
@@ -38,10 +40,10 @@ async function pull(
   const lanes = d.store.lanes().filter((l) => isOpenLane(l.status));
   const open = lanes.length;
   const served = new Set(lanes.map((l) => l.item ?? l.key));
-  const candidates = d.store
-    .items()
-    .filter((i) => i.status === "open" && !i.decision && !served.has(i.id))
-    .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const candidates = placementReady(
+    d.store.items().filter((i) => i.status === "open" && !i.decision && !served.has(i.id)),
+    run.findings,
+  ).sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const base: PullOutcome = {
     candidates: candidates.length,
     waiting: candidates.length,
@@ -150,8 +152,10 @@ function ask(d: Deps, run: LoopRun): void {
 export function summary(run: LoopRun): string {
   if (run.skipped) return `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] skipped: ${run.skipped}`;
   const s = run.status!;
+  const lost = (s.lost ?? []).map((l) => `${l.key} ${l.hours}h (dori done --drop ${l.key} --reason <text>)`);
   const lines = [
     `[LOOP ${new Date(run.at).toISOString().slice(0, 16)}Z] lanes ${s.lanes}/${s.maxLanes}${s.adhoc.length ? ` (not from backlog: ${s.adhoc.join(", ")})` : ""}` +
+      (lost.length ? ` | lost: ${lost.join(", ")}` : "") +
       ` | items open ${s.items.open} (decide ${s.items.decide}) running ${s.items.running}` +
       ` | load ${s.host.load1.toFixed(1)}/${s.host.cores} mem-free ${s.host.memFreePct}%`,
   ];
@@ -181,6 +185,11 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
     const reconciled = await sync(d, run);
     await audit(d, run);
     const pulled = await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
+    // The audit ran before the pull: a LOST lane this run started again is no longer lost, so its age line would be stale.
+    run.findings = run.findings.filter((f) => {
+      const key = /^(\S+) lost \d+h ago, pane /.exec(f)?.[1];
+      return key === undefined || d.store.lane(key)?.status === "lost";
+    });
     ask(d, run);
     // A stale running item resolved by sync is reported, not just listed: the operator may need to fix why the lane
     // vanished. Appended after pull so a start failure keeps its place as the run's first finding.
@@ -188,10 +197,16 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
     const items = d.store.items();
     const running = new Set(items.filter((i) => i.status === "running").map((i) => i.id));
     const lanes = d.store.lanes().filter((l) => isOpenLane(l.status));
+    // LOST lanes are not open, but they are not closed either: the summary names each one and the exit command.
+    const lost = d.store
+      .lanes()
+      .filter((l) => l.status === "lost")
+      .map((l) => ({ key: l.key, hours: Math.floor((run.at - lostAt(l)) / HOUR) }));
     run.status = {
       lanes: lanes.length,
       maxLanes,
       adhoc: lanes.filter((l) => !running.has(l.item ?? l.key)).map((l) => l.key),
+      lost,
       items: {
         open: items.filter((i) => i.status === "open").length,
         decide: items.filter((i) => i.status === "open" && i.decision).length,

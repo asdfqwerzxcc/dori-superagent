@@ -45,6 +45,8 @@ Slack, Discord and Telegram are implemented in `skills/dori-mode/scripts/src/mes
 
 On Slack you choose at setup how Dori appears. With a user token he is a real member: a paid seat, he sees everything that member sees, and he can hold a green online dot. With a bot token he is an app: no seat, only the channels he is invited to, within the scopes you grant.
 
+For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see [Slack setup](skills/dori-mode/references/setup.md). Without it, inbound warns once and continues excluding its own user and bot IDs.
+
 Creating the bot and finishing its login goes through [agent-messenger](https://github.com/agent-messenger/agent-messenger). The helpers in the table call each platform's API directly, retry rate limits with the server's wait time, and refuse any text containing `$(`, since message text is data and never passes through a shell. On every platform, `dori transcribe` turns a voice note into text through the command you configure as `hooks.transcribe`. There is no Teams, WhatsApp, LINE, WeChat, iMessage, KakaoTalk or Lark support in this repository, and `dori send` refuses a channel it does not know.
 
 `dori send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]` posts or edits a message from the shell. The same classes (`Slack`, `Discord`, `Telegram`) are importable modules that take their HTTP client and clock as arguments (the typing and presence helpers take timers), which is how the tests run without the network.
@@ -85,7 +87,7 @@ dori up
 # UP runtime=herdr lead=w1:p1 duty=w1:p2 loop=w1:p3 hourly=w1:p4 home=~/.dori
 ```
 
-That opens a herdr workspace named `dori` with a lead pane (omo with `prompts/lead.md` appended to its system prompt), a duty pane (omo with `prompts/duty.md`), the duty loop below it, and the hourly loop below that. Talk to the lead pane. It writes a brief (goal, inputs, deliverable, stop condition, constraints; see [`examples/brief.md`](examples/brief.md)) and opens lanes itself. You can do the same from a shell:
+That opens a herdr workspace named `dori` with a lead pane (omo with `prompts/lead.md` appended to its system prompt), a duty pane (omo with `prompts/duty.md`), the duty loop below it, and the hourly loop below that. Talk to the lead pane. It writes a brief (placement, goal, inputs, deliverable, stop condition, constraints; see [`examples/brief.md`](examples/brief.md)) and opens lanes itself. You can do the same from a shell:
 
 ```sh
 dori start fix-flaky-login --brief examples/brief.md
@@ -104,7 +106,7 @@ dori ready fix-flaky-login --text 'root cause fixed in owner/repo#12, checks gre
 The lead, on `[READY fix-flaky-login]`:
 
 ```sh
-dori review owner/repo#12            # fresh omo reviewer pinned to the head SHA; writes a receipt; exit 0 on CLEAR
+dori review owner/repo#12            # fresh omo reviewer pinned to the head SHA; writes a receipt; exit 0 when the self-check passes
 dori merge owner/repo#12 --dry-run   # MERGE_OK ... (dry run), or MERGE_REFUSED <why> with exit 2
 dori merge owner/repo#12             # gh pr merge --squash --match-head-commit <sha>
 dori done fix-flaky-login            # closes the lane's pane; only a READY lane can be closed
@@ -138,7 +140,7 @@ The loop only opens lanes and sends messages; it never merges, pushes or closes 
 
 ![lane lifecycle](docs/lane-flow.png)
 
-`dori start <key> --brief FILE` writes the brief plus the lane rules to `~/.dori/briefs/<key>.md`, opens a tab, runs omo with a prompt that names the brief, records the lane as `working`, and sends the lead `[START <key>]`. From there the lane reports (`[REPORT <key>]`, or `[REPORT <key> WAITING]` when it is blocked outside its own pane) and ends with `[READY <key>]` plus its evidence links; a report after READY is an addendum and leaves the lane `ready`. A lane that stays idle gets a nudge at 10 and 20 minutes and is escalated to the lead at 40. A lane whose pane disappears before READY is reported as `[LOST <key>]`.
+`dori start <key> --brief FILE` (and `dori backlog add`) first refuses a brief without a `Placement: web | app:vault | app:bridge | app:confirm | none` line, or an `app:*` placement without a `Why app:` line; `dori backlog import` skips such an issue and lists it under `NEEDS PLACEMENT`, and the hourly loop does not start such an item but reports it as needs Placement in its `[LOOP]` message. It then writes the brief plus the lane rules to `~/.dori/briefs/<key>.md`, opens a tab, runs omo with a prompt that names the brief, records the lane as `working`, and sends the lead `[START <key>]`. From there the lane reports (`[REPORT <key>]`, or `[REPORT <key> WAITING]` when it is blocked outside its own pane) and ends with `[READY <key>]` plus its evidence links; a report after READY is an addendum and leaves the lane `ready`. A lane that stays idle gets a nudge at 10 and 20 minutes and is escalated to the lead at 40. A lane whose pane disappears before READY is reported as `[LOST <key>]`.
 
 State is JSON on disk under `~/.dori` (or `$DORI_HOME`): `lanes/`, `inbox/`, `briefs/`, `receipts/`, plus `backlog/` and `loop/` for the hourly loop and `duty/` for the duty loop's stop file. Besides the agent sessions, the harness adds one supervisor, its core children (the Discord gateway, duty, the hourly loop), one child per enabled plugin (ensure-up, update-check, discord-supervision), and the watchdog; the only runtime dependency is Bun. Those children run in titled panes in the `dori-ops` workspace, or headless with their output in `state/gateway.log` / `state/loops.log` when `config.json` sets `"supervisors": { "panes": false }` (see [docs/supervision.md](docs/supervision.md)).
 
@@ -158,6 +160,8 @@ The lead is the only session that talks to you (`prompts/lead.md`). The lane rul
 
 `dori ready` refuses without at least one `--evidence` link and without final answer text. Both are stored on the lane record, and `dori done` refuses any lane that is not `ready`, so no lane closes without a recorded answer.
 
+`dori ready` also refuses while the lane still has an unread message from the lead: the refusal names each queued, typed or held entry, and the lane ends its turn so the message arrives (or settles a held one with `dori inbox ack` or `dori inbox resend`), acts on it, then sends READY again.
+
 A READY is final. A `dori report` that arrives afterwards is delivered as an addendum and never lowers the status, and a lane record that is `done` or `dropped` is never put back on the board by a late `ready` or `report`: only `dori start` reopens a finished key, as a new lane.
 
 ### Busy panes are never interrupted, and nothing is sent twice
@@ -172,11 +176,15 @@ A lane that has not reported for 10 minutes, and whose pane is not working, gets
 
 A pane that stands in `blocked` or `error` takes no input, so nothing would ever move it: after 10 minutes the duty loop sends the lead `[STUCK <key>]` once for that stall and types nothing into the pane. When the pane says anything else again, a later stall is reported again.
 
+### What the gate checks
+
+`dori review` judges the change against its stated goal: correctness, regressions, missing tests for changed behaviour, security (secrets, injection, unsafe shell use) and scope creep. A finding can carry one of five named reasons: **Numeric claims** (no method, limiter or run count), **Blast radius** (no what-else-breaks or safety proof, or an unstated module, wire format, flag or consumer), **Prose** (AI tells or mixed documentation modes), **Runtime evidence** (a mock, an older build or an inferred value instead of the running app) and **Repeat finding** (the same finding again without an automated check). All but Prose are HIGH; Prose is MEDIUM and blocks a docs-only change. The full checklist, including the D3+ invariant evidence rules, is in [`docs/review.md`](docs/review.md).
+
 ### Merge needs a CLEAR receipt at the exact head and green checks
 
 `dori merge` reads the PR's head SHA with `gh`, then requires a receipt for that SHA in `~/.dori/receipts/` with verdict `CLEAR`. Only `dori review` writes receipts: it runs a fresh non-interactive omo on `prompts/review.md` pinned to that SHA; a review clears the earlier receipt for that SHA before it starts and writes a new one only when it returns CLEAR or BLOCK. The verdict is a column-zero `VERDICT: CLEAR` or `VERDICT: BLOCK` line (a trailing reason is allowed) or that whole line in markdown emphasis such as `**VERDICT: CLEAR**`; when the reviewer prints neither, no receipt is written. Bullets, blockquotes and indented code never count, and a plain and an emphasised verdict that disagree write no receipt. While a review or merge at that head is in progress, `dori merge` refuses instead of using an older receipt. A lane receipt also records the `git patch-id` of the reviewed `base..tip`; `dori merge <key>` accepts it when the current patch-id matches, so a rebase that leaves the diff unchanged does not need a second review.
 
-Then `gh pr checks` must return at least one check, every check must be `pass` or `skipping`, and at least one must be `pass`. An empty check list is refused with "an empty check list is never green". A push after the review changes the head SHA, so the receipt no longer matches and `dori review` has to run again.
+`dori review` prints the result as `self-check passed` or `self-check blocked`, never as CLEAR; the receipt and the merge gate keep the internal verdict `CLEAR` or `BLOCK`. Then `gh pr checks` must return at least one check, every check must be `pass` or `skipping`, and at least one must be `pass`. An empty check list is refused with "an empty check list is never green". A push after the review changes the head SHA, so the receipt no longer matches and `dori review` has to run again.
 
 A fork PR's `pull_request` workflow can wait for a maintainer's approval, fail to start, or be cancelled without leaving a check run, so `gh pr checks` never lists it and a check list of only `pass`/`skipping` can hide it. `dori merge` therefore also reads the `pull_request` runs at the exact head (`gh api repos/<owner>/<repo>/actions/runs?head_sha=<head>&event=pull_request`) and refuses while the latest run of any workflow there is not completed as `success`, `skipped` or `neutral`: `MERGE_REFUSED pull_request workflow run(s) not green at head <sha>: ci=action_required`. Only the newest run of each workflow counts, so an older cancelled or stale run left by a reopened PR does not block, and runs for another head or another event (`push`, `pull_request_target`) never block. When the runs cannot be read (a private repo without Actions read access, Actions disabled, a truncated or malformed answer), the merge is refused rather than treated as green. The refusal names the cause, `Actions status unavailable (permission denied or Actions disabled)`, and the merge stays refused until the workflow status can be verified: a credential with Actions read access, or the repository's Actions settings, is the way out rather than a way around. `--dry-run` runs the same check.
 

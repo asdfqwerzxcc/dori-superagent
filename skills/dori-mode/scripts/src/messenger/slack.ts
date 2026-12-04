@@ -9,7 +9,7 @@ export type Posted = { readonly channel: string; readonly ts: string };
  * Methods the Web API reads only from a form body: given JSON they answer `invalid_arguments` whatever the arguments
  * (#180, measured against the live API both ways). Their parameters are flat strings and numbers, which a form can carry.
  */
-const FORM_METHODS: ReadonlySet<string> = new Set(["conversations.replies", "files.getUploadURLExternal"]);
+const FORM_METHODS: ReadonlySet<string> = new Set(["conversations.replies", "files.getUploadURLExternal", "bots.info"]);
 
 const asForm = (params: Record<string, unknown>): string =>
   new URLSearchParams(

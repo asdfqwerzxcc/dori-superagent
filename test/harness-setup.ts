@@ -8,6 +8,6 @@ export function setup(opts: { runtime?: "herdr" | "hc" } = {}) {
   const lead = w.addPane("w1:p1", "idle");
   d.store.setRole("lead", href("w1:p1"));
   const brief = join(d.store.root, "brief.md");
-  writeFileSync(brief, "Fix the flaky login test.");
+  writeFileSync(brief, "Fix the flaky login test.\nPlacement: none\n");
   return { w, d, lead, brief };
 }

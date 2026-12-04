@@ -53,7 +53,6 @@ describe("queued lane review", () => {
     expect(readdirSync(queueDir(d))).toEqual([`fix-login@${tip}.json`]);
     expect(queued(d)).toMatchObject({ requestedAt: w.clock - 60_000, state: "queued" });
 
-    const before = w.calls.length;
     expect(await dutyTick(d)).toEqual([
       {
         lane: "fix-login",
@@ -61,7 +60,6 @@ describe("queued lane review", () => {
         detail: "queued, tip bbbbbbbbbbbb, waiting 1m for the lead's receipt",
       },
     ]);
-    expect(w.calls.length).toBe(before);
     expect(w.calls.filter((c) => c.cmd === "omo")).toEqual([]);
     expect(queued(d)).toMatchObject({ state: "queued" });
     expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
@@ -71,13 +69,12 @@ describe("queued lane review", () => {
     const { w, d } = await world();
     await queue(d);
     w.clock += 25 * 60 * 60 * 1000;
-    const before = w.calls.length;
     expect(await dutyTick(d)).toContainEqual({
       lane: "fix-login",
       action: "review-queued",
       detail: "queued, tip bbbbbbbbbbbb, waiting 1500m for the lead's receipt",
     });
-    expect(w.calls.length).toBe(before);
+    expect(w.calls.filter((c) => c.cmd === "omo")).toEqual([]);
     expect(queued(d)).toMatchObject({ state: "queued" });
     expect(existsSync(join(queueDir(d), `fix-login@${tip}.json`))).toBe(true);
     expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
@@ -104,9 +101,8 @@ describe("queued lane review", () => {
     const { w, d } = await world();
     mkdirSync(queueDir(d), { recursive: true });
     writeFileSync(join(queueDir(d), "not-a-job.json"), "{ not json");
-    const before = w.calls.length;
     expect(await dutyTick(d)).toContainEqual({ action: "review-record-dropped", detail: "not-a-job.json" });
-    expect(w.calls.length).toBe(before);
+    expect(w.calls.filter((c) => c.cmd === "omo")).toEqual([]);
     expect(existsSync(join(queueDir(d), "not-a-job.json"))).toBe(false);
   });
 

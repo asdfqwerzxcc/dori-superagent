@@ -98,7 +98,8 @@ describe("hourly loop", () => {
     expect(d.store.item("item-b")).toMatchObject({ status: "open", attempts: 1 });
     expect(d.store.item("item-b")!.decision).toBeUndefined();
 
-    // D16: a lost key is kept as evidence and refuses a restart until the operator drops it.
+    // A lost key can still be dropped explicitly; the loop's direct retry under the same key is covered in
+    // loop-retry-lost.test.ts.
     expect(await done(d, "item-b", { drop: "lost" })).toBe("dropped: lost");
     expect((await tick()).started).toEqual(["item-b (p5)"]);
     lose(d, "item-b");
@@ -178,6 +179,7 @@ describe("hourly loop", () => {
       "finished READY 4h ago, not closed: dori done finished",
       "fresh working, no report for 4h",
       "quiet working, no report for 4h",
+      `vanished lost 0h ago, pane ${gone.paneId} gone: dori done --drop vanished --reason <text>`,
       "wait-ci waiting 4h on: WAITING: CI on acme/app#3",
     ]);
     const lanesAfter = laneFiles(d);

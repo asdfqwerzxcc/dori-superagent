@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
+import { runBuild } from "./builds.ts";
 import { runBundle } from "./bundle-cli.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { runLink } from "./cli-link.ts";
 import { runExec } from "./cli-exec.ts";
+import { runInbox } from "./cli-inbox.ts";
 import { runBoard } from "./cli-board.ts";
 import { runSop } from "./cli-sop.ts";
 import { pluginCommand } from "./cli-plugins.ts";
@@ -26,11 +28,12 @@ import { runRole } from "./cli-role.ts";
 import { defaultDeps, type Deps } from "./harness.ts";
 import { ConfigError, hooksSettled } from "./hooks.ts";
 import { send } from "./inbox.ts";
-import { dropQueued, inboxList, releaseHeld, sendToShell } from "./inbox-held.ts";
+import { sendToShell } from "./inbox-held.ts";
 import { Refusal } from "./refusal.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
 import { ConfigError as RuntimeConfigError, RuntimeChoiceError } from "./runtime/select.ts";
+import { requirePlacement } from "./placement.ts";
 import { unitMode } from "./supervisors/unit-mode.ts";
 import { restartLines, restartSupervisors } from "./supervisor-restart.ts";
 
@@ -61,7 +64,9 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       const workspace = one(a, "workspace");
       const model = one(a, "model");
       const category = one(a, "category");
-      const lane = await startLane(d, need(x, "lane key"), need(one(a, "brief"), "--brief"), {
+      const brief = need(one(a, "brief"), "--brief");
+      requirePlacement(brief);
+      const lane = await startLane(d, need(x, "lane key"), brief, {
         ...(cwd !== undefined ? { cwd } : {}),
         ...(workspace !== undefined ? { group: workspace } : {}),
         ...(model !== undefined ? { model } : {}),
@@ -89,33 +94,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       if (sent === "DELIVERED") console.log(`DELIVERED ${target}`);
       return deliveryOutcome(sent, target);
     }
-    case "inbox": {
-      const target = need(a.pos[2], "target");
-      if (x === "list") {
-        const { paneId, entries } = inboxList(d, target);
-        if (entries.length === 0) console.log(`EMPTY ${paneId}`);
-        for (const e of entries)
-          console.log(`${e.index} ${e.state} from ${e.from} queued ${new Date(e.at).toISOString()} ${e.preview}`);
-        return 0;
-      }
-      if (x === "ack" || x === "resend") {
-        const index = Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const paneId = releaseHeld(d, target, index, x);
-        console.log(
-          x === "ack" ? `ACKED ${paneId} ${index}` : `RELEASED ${paneId} ${index}: the next flush delivers it`,
-        );
-        return 0;
-      }
-      if (x === "drop") {
-        const all = one(a, "all") === "true";
-        if (all && a.pos[3] !== undefined) throw new Refusal("give either an entry index or --all, not both");
-        const index = all ? Number.NaN : Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const { paneId, dropped } = dropQueued(d, target, index, all);
-        console.log(all ? `DROPPED ${paneId} ${dropped} queued entries` : `DROPPED ${paneId} ${index}`);
-        return 0;
-      }
-      throw new Refusal(`unknown inbox command ${x}\n\n${USAGE}`);
-    }
+    case "inbox":
+      return runInbox(d, a, x);
     case "duty":
       return runDuty(d, a, x);
     case "loop":
@@ -188,6 +168,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
     }
     case "migrate":
       return runMigrate(d, a);
+    case "build":
+      return runBuild(d, a, x);
     case "lead-restart":
       return leadRestart(d, a, x);
     case "restart": {

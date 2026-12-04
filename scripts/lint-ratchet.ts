@@ -87,9 +87,12 @@ const sorted = (counts: Counts): Counts =>
       ]),
   );
 
-// The tracked JS/TS sources.
+// The tracked JS/TS sources. Vendored skills are third-party code: their findings and disable comments are the
+// vendor's debt, so they never enter a count whose baseline records ours.
 const SOURCE = /\.(?:[cm]?[jt]s|tsx)$/;
-export const ratchetedFiles = (files: readonly string[]): string[] => files.filter((file) => SOURCE.test(file));
+const VENDORED = /^skills\/pstack\//;
+export const ratchetedFiles = (files: readonly string[]): string[] =>
+  files.filter((file) => SOURCE.test(file) && !VENDORED.test(file));
 
 const CONFIG = "scripts/lint-ratchet.oxlintrc.json";
 

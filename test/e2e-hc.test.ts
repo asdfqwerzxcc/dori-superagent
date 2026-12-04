@@ -66,7 +66,7 @@ test.skipIf(!hcBin)(
   "dori start opens a lane whose probe is idle once the fixture reports",
   async () => {
     const brief = join(laneHome, "brief.md");
-    writeFileSync(brief, "E2E-HC-BRIEF\n");
+    writeFileSync(brief, "E2E-HC-BRIEF\nPlacement: none\n");
     const started = await dori(laneHome, "start", "e2e-k", "--brief", brief, "--cwd", laneHome);
     lane = addressOf(started, "STARTED e2e-k");
     // hc updates `foreground` after the first OSC 7501 report: until it shows the fixture, the login shell is in

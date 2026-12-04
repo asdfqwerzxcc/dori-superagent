@@ -19,7 +19,7 @@ Run once, in order. Details and commands: `references/setup.md`.
 
 1. Run inside herdr or hc. It is how you open, read and message sessions, and they survive restarts. With both installed it runs on hc unless `"runtime": "herdr"` is set in `~/.dori/config.json` (`DORI_RUNTIME` overrides it); `dori boot` prints the one in use as `RUNTIME <kind> (from <source>)`.
 2. Install agent-messenger, ask the owner which platform (Telegram, Discord, Slack, ...), and wait for the answer. If it is Slack, also ask: user token (a real member with a paid seat the owner pays for, sees everything that member sees, can show online) or bot token (an app, no seat cost, only invited channels and its scopes). Give that trade-off in one short list and wait.
-3. Finish every login in the browser, create the bot, give it its avatar (default `assets/dori-avatar.png`; the owner may swap it), and greet the owner through it before doing anything else.
+3. Finish every login in the browser, create the bot, give it its avatar (default `assets/dori-avatar.png`; the owner may swap it), and greet the owner through it before doing anything else. For Slack bot-token inbound, `users:read` is recommended for full self-app exclusion; see `references/setup.md` for the optional grant.
 4. Install the scripts in `scripts/` (one command, see `references/setup.md`) and write `~/.dori/config.json` from `references/config.example.json`.
 5. Subscribe to new messages with your monitor tool. Transcribe voice messages (`dori transcribe`) and treat the transcript as the owner's message.
 6. Run onboarding (below), unless it has been done before.

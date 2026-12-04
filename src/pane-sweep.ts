@@ -30,7 +30,7 @@ export type SweepResult = {
   readonly after: HostLoad;
 };
 
-/** `dori start` refuses a key in one of these states and the duty loop stops nudging it: the work is over. */
+/** `dori start` refuses a key in one of these states and the duty loop stops nudging it: the work is over (a lost key is only retired when its retry starts). */
 const CLOSED: ReadonlySet<Lane["status"]> = new Set(["done", "dropped", "lost"]);
 /** Idle and done only; working, blocked, error and unknown are doubt and must keep their pane. */
 const FINISHED: ReadonlySet<AgentStatus> = new Set(["idle", "done"]);
