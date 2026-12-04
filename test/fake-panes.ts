@@ -1,4 +1,20 @@
-import type { Pane } from "./fake.ts";
+import type { AgentStatus } from "../src/runtime/types.ts";
+
+/**
+ * `screen` is what `pane read` returns; undefined makes the read fail. `agent` is the agent name `pane get` reports
+ * (default "pi"), `pgid` the foreground process group `pane process-info` reports (default 101).
+ */
+export type Pane = {
+  status: AgentStatus;
+  received: string[];
+  ran: string[];
+  screen?: string | undefined;
+  foreground?: string | { name: string; argv: string[] }[] | undefined;
+  agent?: string;
+  pgid?: number;
+  cwd?: string;
+  shellPid?: number;
+};
 
 /** `pane list` rows for the fake world, in insertion order, with herdr's own field names. */
 export const paneList = (panes: Map<string, Pane>): Record<string, unknown>[] =>

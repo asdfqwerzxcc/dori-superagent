@@ -12,32 +12,18 @@ import { Store, type HostLoad } from "../src/store.ts";
 import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
-import { paneList } from "./fake-panes.ts";
+import { isSandboxGit } from "./fake-sandbox-git.ts";
+import { type Pane, paneList } from "./fake-panes.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
-
-/**
- * `screen` is what `pane read` returns; undefined makes the read fail. `agent` is the agent name `pane get` reports
- * (default "pi"), `pgid` the foreground process group `pane process-info` reports (default 101).
- */
-export type Pane = {
-  status: AgentStatus;
-  received: string[];
-  ran: string[];
-  screen?: string | undefined;
-  foreground?: string | { name: string; argv: string[] }[] | undefined;
-  agent?: string;
-  pgid?: number;
-  cwd?: string;
-  shellPid?: number;
-};
+export type { Pane };
 
 export class World {
   panes = new Map<string, Pane>();
   /** The hc terminals, for deps({ runtime: "hc" }); its calls are recorded in `calls` too. */
   hc = new FakeHc();
-  calls: { cmd: string; argv: readonly string[] }[] = [];
+  calls: { cmd: string; argv: readonly string[]; cwd?: string }[] = [];
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50, memFreeMb: 4096 };
   next = 1;
@@ -77,6 +63,11 @@ export class World {
     stdout: "",
     stderr: "not a git repository",
   });
+  /** answers for the review sandbox's own `git init`, `fetch` and `checkout`; the default is a clean checkout. */
+  sandboxGit: (argv: readonly string[]) => { code: number; stdout: string; stderr?: string } = () => ({
+    code: 0,
+    stdout: "",
+  });
   usage: TelemetryEvent[] = [];
   dutyCounts: DutyCounts[] = [];
   touches = 0;
@@ -115,7 +106,7 @@ export class World {
   supervised: SupervisedState = { health: [], ensureUp: { alive: false }, off: true };
 
   exec: Exec = async (cmd, argv, options) => {
-    this.calls.push({ cmd, argv });
+    this.calls.push({ cmd, argv, ...(options?.cwd === undefined ? {} : { cwd: options.cwd }) });
     if (cmd === "slow-hook" && this.hang) {
       let killed = false;
       const kill = new Promise<void>((resolve) =>
@@ -134,6 +125,7 @@ export class World {
       const r = this.gh(argv);
       return { code: r.code, stdout: r.stdout, stderr: r.stderr ?? "" };
     }
+    if (cmd === "git" && isSandboxGit(argv)) return { stderr: "", ...this.sandboxGit(argv) };
     if (cmd === "git") return { stderr: "", ...this.git(argv, options?.stdin) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
     if (cmd !== "herdr") {

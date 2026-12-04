@@ -9,6 +9,8 @@ The complete diff:
 {{diff}}
 ```
 
+Your working directory is a throwaway checkout of this PR: pr.md is the PR text, pr.diff the same diff, and repo/ the repository at exactly {{sha}} for reading the code around the change. The built-in reviewer has read-only tools (read, grep, find, ls) and runs no commands.
+
 Check the change against the PR's stated goal: correctness, regressions, missing tests for changed behaviour, security issues (secrets, injection, unsafe shell use), and scope creep. Ignore style nits a formatter would fix.
 
 A D3+ change on the flash/default path (`DIFFICULTY: D3|D4` in the PR body, or an `## Invariants` section, with no high category named) without per-invariant failing-first evidence — one test per invariant, the captured failing output on the pre-fix code, and the test name with before/after output in the report — is a HIGH finding (missing tests for changed behaviour, hardened): `VERDICT: BLOCK`.
@@ -23,4 +25,4 @@ Then print exactly one final line, at the start of the line, with <CLEAR|BLOCK> 
 VERDICT: <CLEAR|BLOCK>
 Use CLEAR when there is no HIGH or MEDIUM finding, BLOCK otherwise.
 An entire final line may be wrapped in markdown emphasis only when nothing follows the value; a short reason may follow an unemphasised verdict.
-Do not modify any files and do not run commands; everything you need is above.
+Do not modify any files and do not run commands; everything you need is above or in your working directory.

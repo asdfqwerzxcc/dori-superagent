@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, symlinkSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnExec, ToolError } from "../src/runtime/exec.ts";
@@ -55,5 +55,11 @@ describe("exec", () => {
       { stdin: text },
     );
     expect(r).toEqual({ code: 0, stdout: "40000\n", stderr: "" });
+  });
+
+  test("spawnExec runs the process in the given cwd", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "dori-exec-cwd-")));
+    const r = await spawnExec(process.execPath, ["-e", "process.stdout.write(process.cwd())"], { cwd: dir });
+    expect(r.stdout.trim().toLowerCase()).toBe(dir.toLowerCase());
   });
 });

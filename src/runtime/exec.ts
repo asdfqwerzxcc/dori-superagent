@@ -16,6 +16,7 @@ export type ExecOptions = {
   readonly onStderr?: (chunk: string) => void;
   readonly group?: boolean;
   readonly stdin?: string;
+  readonly cwd?: string;
 };
 export type Exec = (cmd: string, argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
 
@@ -46,6 +47,7 @@ export const spawnExec: Exec = async (cmd, argv, options) => {
     stdin: options?.stdin === undefined ? "ignore" : new Blob([options.stdin]),
     // A detached console child would otherwise get a Windows Terminal window of its own; hiding it keeps behavior.
     windowsHide: true,
+    ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options?.group === true ? { detached: true } : {}),
   });
   options?.onSpawn?.(proc);
