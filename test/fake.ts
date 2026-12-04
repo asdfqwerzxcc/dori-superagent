@@ -12,39 +12,12 @@ import { Store, type HostLoad } from "../src/store.ts";
 import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
-import { paneList } from "./fake-panes.ts";
+import { isSandboxGit } from "./fake-sandbox-git.ts";
+import { type Pane, paneList } from "./fake-panes.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
-
-/**
- * `screen` is what `pane read` returns; undefined makes the read fail. `agent` is the agent name `pane get` reports
- * (default "pi"), `pgid` the foreground process group `pane process-info` reports (default 101).
- */
-export type Pane = {
-  status: AgentStatus;
-  received: string[];
-  ran: string[];
-  screen?: string | undefined;
-  foreground?: string | { name: string; argv: string[] }[] | undefined;
-  agent?: string;
-  pgid?: number;
-  cwd?: string;
-  shellPid?: number;
-};
-
-/** A git subcommand, past the global options the trees use: `-c key=value` and `-C <path>`. */
-const gitVerb = (argv: readonly string[]): string | undefined => {
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg === "-c" || arg === "-C") i++;
-    else if (!arg.startsWith("-")) return arg;
-  }
-  return undefined;
-};
-
-/** The review sandbox's own checkout verbs: `git init`, `fetch` and a detached `checkout`. */
-const SANDBOX_VERBS = new Set(["init", "fetch", "checkout"]);
+export type { Pane };
 
 export class World {
   panes = new Map<string, Pane>();
@@ -152,7 +125,7 @@ export class World {
       const r = this.gh(argv);
       return { code: r.code, stdout: r.stdout, stderr: r.stderr ?? "" };
     }
-    if (cmd === "git" && SANDBOX_VERBS.has(gitVerb(argv) ?? "")) return { stderr: "", ...this.sandboxGit(argv) };
+    if (cmd === "git" && isSandboxGit(argv)) return { stderr: "", ...this.sandboxGit(argv) };
     if (cmd === "git") return { stderr: "", ...this.git(argv, options?.stdin) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
     if (cmd !== "herdr") {
