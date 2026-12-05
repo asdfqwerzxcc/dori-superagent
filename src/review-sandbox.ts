@@ -1,12 +1,64 @@
 // The built-in reviewer's working directory: a throwaway checkout of the exact PR head, so a review never runs in the
-// caller's checkout and the reviewer needs no git or gh of its own.
+// caller's checkout. The reviewer gets a shell but no GitHub: its environment loses every token and the gh binary on
+// PATH, its gh config is an empty sandbox directory, and the checkout has no remote or usable credential helper.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
 
-/** The built-in reviewer's whole tool set: it can read files, but it cannot run git or gh, push or open a PR. */
-export const REVIEWER_TOOLS = "read,grep,find,ls";
+/** The built-in reviewer's tool set: it reads, greps and runs read-only verification, but cannot reach GitHub. */
+export const REVIEWER_TOOLS = "read,grep,find,ls,bash";
+
+/** A name that can carry a GitHub credential or configure gh; any token by any name is dropped too. */
+const gitHubVar = (name: string): boolean => /^gh_|^github|token/i.test(name);
+
+const cleanEntry = (entry: string): string => resolve(entry.trim().replace(/^"|"$/g, ""));
+
+/** PATH entries that hold a gh binary: the `where gh` step, by scanning so it needs no shell of its own. */
+function ghDirs(pathValue: string, exists: (path: string) => boolean): Set<string> {
+  const names = process.platform === "win32" ? ["gh.exe", "gh.cmd", "gh.bat", "gh"] : ["gh"];
+  const dirs = new Set<string>();
+  for (const entry of pathValue.split(delimiter)) {
+    if (entry.trim() === "") continue;
+    const dir = cleanEntry(entry);
+    if (names.some((name) => exists(join(dir, name)))) dirs.add(dir);
+  }
+  return dirs;
+}
+
+/**
+ * The reviewer's environment: the host's, minus every GitHub token and every PATH entry holding gh, with an empty gh
+ * config directory inside the sandbox. Terminal prompts and ssh are disabled, so a stray `git push <url>` cannot borrow
+ * a stored host login either. `hooks.reviewCommand` never uses this: an operator's own command keeps the host env.
+ */
+export function reviewerEnvironment(dir: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) if (value !== undefined && !gitHubVar(name)) out[name] = value;
+  for (const key of Object.keys(out).filter((name) => /^path$/i.test(name))) {
+    const blocked = ghDirs(out[key]!, existsSync);
+    out[key] = out[key]!.split(delimiter)
+      .filter((entry) => entry.trim() !== "" && !blocked.has(cleanEntry(entry)))
+      .join(delimiter);
+  }
+  const config = join(dir, "gh-config");
+  mkdirSync(config, { recursive: true });
+  out["GH_CONFIG_DIR"] = config;
+  out["XDG_CONFIG_HOME"] = config;
+  out["GIT_TERMINAL_PROMPT"] = "0";
+  out["GIT_SSH_COMMAND"] = "git-ssh-disabled";
+  return out;
+}
 
 /** What one review's directory holds: the PR text, the exact diff under review, and the head checked out detached. */
 export type ReviewSandboxInput = {
@@ -17,16 +69,57 @@ export type ReviewSandboxInput = {
   readonly pr: string;
   /** Written to pr.diff; for a lane PR this is the saved lane diff the receipt is attested against. */
   readonly diff: string;
+  /** The reviewed project's checkout, whose node_modules is linked in; absent when there is none. */
+  readonly projectDir?: string;
 };
 
-export const removeReviewSandbox = (dir: string): void => rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+/** The sandbox directory, and whether the project's node_modules was linked into the checkout. */
+export type ReviewSandbox = { readonly dir: string; readonly nodeModules: "linked" | "absent" };
+
+const packageName = (dir: string): string | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    const name = parsed !== null && typeof parsed === "object" ? (parsed as { name?: unknown }).name : undefined;
+    return typeof name === "string" ? name : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Link, never copy, the project's dependencies: a junction on win32 needs no privilege, a symlink elsewhere. */
+function linkNodeModules(checkout: string, projectDir: string | undefined): "linked" | "absent" {
+  if (projectDir === undefined) return "absent";
+  const source = join(projectDir, "node_modules");
+  if (!existsSync(source)) return "absent";
+  const ours = packageName(projectDir);
+  const theirs = packageName(checkout);
+  // A different project's dependencies would only mislead the reviewer; a PR that renames the package gets bun install.
+  if (ours !== undefined && theirs !== undefined && ours !== theirs) return "absent";
+  try {
+    symlinkSync(source, join(checkout, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+    return "linked";
+  } catch {
+    return "absent";
+  }
+}
+
+/** Removes the sandbox; the linked node_modules is unlinked first so the project's own directory is never entered. */
+export const removeReviewSandbox = (dir: string): void => {
+  const link = join(dir, "repo", "node_modules");
+  try {
+    if (lstatSync(link).isSymbolicLink()) unlinkSync(link);
+  } catch {
+    // No link was made.
+  }
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+};
 
 /**
- * A throwaway directory for one review. It holds `pr.md` (the PR text), `pr.diff`, and `repo/`, the exact head checked
- * out detached with no remote configured. The reviewer gets it as its cwd, so it never works in the caller's checkout.
- * The caller removes the directory.
+ * A throwaway directory for one review. It holds `pr.md` (the PR text), `pr.diff`, a `gh-config/` directory that starts
+ * empty, and `repo/`, the exact head checked out detached with no remote. The reviewer gets it as its cwd, so it never
+ * works in the caller's checkout. The caller removes the directory.
  */
-export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise<string> {
+export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise<ReviewSandbox> {
   const { repo, number, sha } = input;
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`refusing to fetch head ${JSON.stringify(sha)}: not a commit sha`);
   const parent = join(d.store.root, "review-sandbox");
@@ -47,7 +140,18 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
     const auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
     await run("git", [...auth, "-C", checkout, "fetch", "-q", "--depth", "1", `https://${host}/${repo}.git`, sha]);
     await run("git", ["-C", checkout, "checkout", "-q", "--detach", sha]);
-    return dir;
+    // The throwaway may exist only as the fake's record; the link needs its directory.
+    mkdirSync(checkout, { recursive: true });
+    // An empty helper resets the host's, and the disabled ssh asker fails a push that names a remote URL.
+    try {
+      appendFileSync(
+        join(checkout, ".git", "config"),
+        "\n[credential]\n\thelper =\n[core]\n\tsshCommand = git-ssh-disabled\n",
+      );
+    } catch {
+      // A stubbed checkout has no .git to configure.
+    }
+    return { dir, nodeModules: linkNodeModules(checkout, input.projectDir) };
   } catch (e) {
     removeReviewSandbox(dir);
     throw e;

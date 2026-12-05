@@ -9,7 +9,7 @@ The complete diff, saved at {{diffPath}} as the artifact this verdict will be at
 ```diff
 {{diff}}
 ```
-The lane's checkout at this tip is {{checkout}}; under the built-in reviewer your working directory is a throwaway copy of it holding pr.md (the PR text), pr.diff (the same diff) and repo/ (that checkout), and your read-only tools are read, grep, find and ls. Run no commands (write `none run` for the command list).
+The lane's checkout at this tip is {{checkout}}; under the built-in reviewer your working directory is a throwaway copy of it holding pr.md (the PR text), pr.diff (the same diff) and repo/ (that checkout). Your tools are read, grep, find, ls and a shell (bash). repo/node_modules may be a link to the project's dependencies; if it is missing, run `bun install --frozen-lockfile` there first. Use the shell only for read-only verification inside this directory: `bun test`, `bun run typecheck`, `bun run lint:*`, `bun install --frozen-lockfile`, `git log`, `git diff`, `git status`. At minimum run `bun run typecheck` when the diff touches TypeScript and `bun test` for the files it touches; a correctness claim with no command behind it is inference, not evidence. Do not modify any file. Do not touch GitHub in any way: no `gh`, no `git push`, no pull request, issue, release or API write; the checkout has no remote, so a push cannot work.
 
 Check the change against the lane's contract: correctness, regressions, missing tests for changed behaviour, security issues (secrets, injection, unsafe shell use), and scope creep. Ignore style nits a formatter would fix.
 
@@ -22,8 +22,8 @@ A skipped or todo test, a test whose body is empty, a test that only calls the c
 
 Named reasons: **Numeric claims** (no method, limiter or run count), **Blast radius** (no what-else-breaks or safety proof, or an unstated module, wire format, flag or consumer), **Prose** (AI tells or mixed doc modes: tutorial, how-to, reference, explanation; MEDIUM, docs-only BLOCK), **Runtime evidence** (mock, stale still or inference, not the live app or command at head; evidence rules above), **Repeat finding** (a repeat needs an automated check; a third without one is BLOCK). All but prose are HIGH.
 
-List each finding as: severity (HIGH/MEDIUM/LOW), the named reason when one fits, file:line, problem, fix. Keep citation and inference apart: `file:line` or a command you ran is a citation, a reason you infer is labelled `inference`, and where the brief, commit message or PR does not say why, write `record is silent` instead of a reason. List every command you ran with its exit code (this session has no tools, so write `none run`), and list what you could not verify under `Unverified`. A report with only LOW findings is the `CLEAR/NOTES` outcome: list the notes, and the final line stays `VERDICT: CLEAR` because the receipt and gate vocabulary is CLEAR|BLOCK.
+List each finding as: severity (HIGH/MEDIUM/LOW), the named reason when one fits, file:line, problem, fix. Keep citation and inference apart: `file:line` or a command you ran is a citation, a reason you infer is labelled `inference`, and where the brief, commit message or PR does not say why, write `record is silent` instead of a reason. List every command you ran with its exit code (if you ran none, write `none run`), and list what you could not verify under `Unverified`. A report with only LOW findings is the `CLEAR/NOTES` outcome: list the notes, and the final line stays `VERDICT: CLEAR` because the receipt and gate vocabulary is CLEAR|BLOCK.
 Then print exactly one final line:
 VERDICT: CLEAR   (no HIGH or MEDIUM findings; LOW notes may be listed above)
 VERDICT: BLOCK   (at least one HIGH or MEDIUM finding)
-Do not modify any files.
+Do not modify any files and do not touch GitHub in any way.
