@@ -7,12 +7,14 @@ import type { Deps } from "./harness.ts";
 import { loadReviewSettings } from "./hooks.ts";
 import { HOSTNAME, processStartTime } from "./process-identity.ts";
 import { Refusal } from "./refusal.ts";
+import { reviewIdleFromEnv, reviewTimeoutFromEnv } from "./review-exec.ts";
 import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
   firstLine,
   JOB_RE,
   lastNonEmptyLine,
+  progressOf,
   readRunJob,
   REVIEW_PROGRESS_MS,
   reviewLogPath,
@@ -25,7 +27,11 @@ import {
 /** At most one progress write per second of a reviewer that streams output, plus the periodic heartbeat. */
 const PROGRESS_WRITE_MS = 1000;
 
-export type RunReviewOptions = { readonly progressMs?: number | undefined; readonly timeoutMs?: number | undefined };
+export type RunReviewOptions = {
+  readonly progressMs?: number | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly idleMs?: number | undefined;
+};
 
 /**
  * Reviews the PR, writes the receipt through the same `review()` the foreground command uses, keeps a progress row
@@ -58,11 +64,13 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     // A log that cannot be created must not stop the receipt; the progress row still carries the last line.
   }
   let bytes = initial.bytes ?? 0;
+  let stdoutBytes = initial.stdoutBytes ?? 0;
   let lastLine = initial.lastLine;
   let lastOutputAt = initial.lastOutputAt;
   let lastWriteAt = 0;
-  const progressFields = (): Partial<Pick<ReviewRunJob, "bytes" | "lastLine" | "lastOutputAt">> => ({
+  const progressFields = (): Partial<Pick<ReviewRunJob, "bytes" | "stdoutBytes" | "lastLine" | "lastOutputAt">> => ({
     bytes,
+    stdoutBytes,
     ...(lastLine === undefined ? {} : { lastLine }),
     ...(lastOutputAt === undefined ? {} : { lastOutputAt }),
   });
@@ -78,7 +86,9 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     }
   };
   const onOutput = (out: ReviewOutput): void => {
-    bytes += Buffer.byteLength(out.chunk, "utf8");
+    const size = Buffer.byteLength(out.chunk, "utf8");
+    bytes += size;
+    if (out.stream === "stdout") stdoutBytes += size;
     lastOutputAt = d.now();
     const line = lastNonEmptyLine(out.chunk);
     if (line !== undefined) lastLine = line;
@@ -108,6 +118,9 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     persist({ lastLine: line, heartbeatAt: d.now() });
   };
   try {
+    const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
+    const idleMs = opts.idleMs ?? reviewIdleFromEnv();
+    persist({ deadlineMs: limitMs, deadlineAt: d.now() + limitMs, idleMs });
     const result = await review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
       onOutput,
       onHead: (sha) => persist({ sha }),
@@ -117,13 +130,15 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
         persist({ reviewerStartTime: processStartTime(pid) });
       },
       onProgress,
-      ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+      timeoutMs: limitMs,
+      idleMs,
       ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
     });
     persist({
       state: "done",
       verdict: result.verdict,
       sha: result.sha,
+      stopReason: "verdict",
       ...progressFields(),
       heartbeatAt: d.now(),
       finishedAt: d.now(),
@@ -137,11 +152,22 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     persist({
       state: stopping ? "stopping" : "failed",
       error: firstLine(e),
+      ...(timeout === undefined ? {} : { stopReason: timeout.outcome.stopReason }),
       ...(diagnostic === undefined ? {} : { diagnostic }),
       ...progressFields(),
       heartbeatAt: d.now(),
       ...(stopping ? {} : { finishedAt: d.now() }),
     });
+    if (!stopping) {
+      try {
+        appendFileSync(
+          logPath,
+          `dori: review stopped: ${current.stopReason ?? "failed"}; ${progressOf(current, d.now())}\n`,
+        );
+      } catch {
+        // The progress row still carries the stop when the log is unwritable.
+      }
+    }
     if (!stopping) await announceRun(d, current);
     return current;
   } finally {

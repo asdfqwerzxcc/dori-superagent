@@ -48,13 +48,14 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
     const job = await runReviewJob(d, jobId);
     console.log(
       `REVIEW ${job.pr} ${job.state}${job.verdict === undefined ? "" : ` verdict=${job.verdict}`}` +
+        `${job.stopReason === undefined ? "" : ` stopReason=${job.stopReason}`}` +
         `${job.error === undefined ? "" : ` error=${job.error}`}` +
         `${job.diagnostic === undefined ? "" : ` transcript=${job.diagnostic}`}`,
     );
     return job.state === "done" && job.verdict === "CLEAR" ? 0 : 1;
   }
   if (a.flags.has("list")) {
-    const lines = reviewRunLines(d);
+    const lines = reviewRunLines(d, true);
     for (const line of lines) console.log(line);
     if (lines.length === 0) console.log("REVIEWS none");
     return 0;

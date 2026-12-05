@@ -4,10 +4,12 @@ Dori reviews lane work locally first. `dori review --lane <key>` records the lan
 `QUEUED`. The review itself runs in its own session: `dori review <owner/repo#N> --background` opens that session,
 returns at once, and the worker records a PR receipt; its verdict is recorded as the lane receipt with `dori review
 <key> --attest ...`. The foreground `dori review <owner/repo#N>` still runs one reviewer in the caller's process for a
-manual check. Both paths run the reviewer under a 10-minute watchdog (`DORI_REVIEW_TIMEOUT_MS` overrides it) and the
-reviewer itself keeps the review ceiling (2 hours or 250000 tokens, whichever comes first; the constants live in
-`src/worker-limits.ts`): at the ceiling the reviewer stops at a safe point, lists what stayed unverified, and prints
-`VERDICT: BLOCK` when that could hide a HIGH or MEDIUM finding. The lane receipt schema is additive: `patchId`,
+manual check. Both paths run the reviewer under the review ceiling's wall clock (2 hours; `DORI_REVIEW_TIMEOUT_MS`
+overrides it for one run) and stop a reviewer that emits no output for 30 minutes as `stalled` (`DORI_REVIEW_IDLE_MS`
+overrides it), while the reviewer itself keeps the review ceiling (2 hours or 250000 tokens, whichever comes first; the
+constants live in `src/worker-limits.ts`): at the ceiling the reviewer stops at a safe point, lists what stayed
+unverified, and prints `VERDICT: BLOCK` when that could hide a HIGH or MEDIUM finding. The lane receipt schema is
+additive: `patchId`,
 `contentId` and `reviewedTip` are optional, and older receipts need no migration (a receipt written before `contentId`
 still covers its exact tip). `--attest` itself requires a saved lane diff whose patch ids match the current `base..tip`
 in both forms: `git patch-id --stable` and `--verbatim`, so a lane that commits after its review — including a commit
@@ -108,10 +110,12 @@ never blocks and a HIGH or MEDIUM finding never clears. `prompts/review.md` and 
 of truth.
 
 `state/reviews/jobs/<job>.json` holds the job (`starting`, `running`, `done`, `failed`), the worker pid and start time,
-the last output line, the bytes captured, the heartbeat and the verdict or failure; the tab is recorded separately in
-`<job>.session`, so the start cannot overwrite the worker's first row. The worker rewrites the row every 30 seconds and
+the last output line, the bytes captured, the total deadline (`deadlineMs`, `deadlineAt`), the 30-minute idle guard, the
+heartbeat, the verdict or failure and the final `stopReason` (`verdict`, `timeout`, `stalled` or `killed`); the tab is
+recorded separately in `<job>.session`, so the start cannot overwrite the worker's first row. The worker rewrites the row every 30 seconds and
 on every output burst; `state/reviews/<job>.log` keeps the full output and is created `0600`. `dori review --list`
-prints the active rows and `dori status` adds one `REVIEW ...` line per active job. A second `--background` for the same
+prints the active and recent rows (with its deadline, remaining budget, bytes, last-output age and `stopReason`) and
+`dori status` adds one `REVIEW ...` line per active job. A second `--background` for the same
 PR while its job is live prints `REVIEW_RUNNING ...` and starts nothing.
 
 A start is a bounded handshake, not a review deadline: a start that never writes its running row within 60 seconds is
@@ -121,13 +125,18 @@ rows/logs are pruned (20 kept, 7 days; running rows are preserved). The full rev
 `receipts/<pr>@<sha>.review.txt` with a 64KB cap, and the receipt summary keeps the first and last 2000 characters, so
 a HIGH at the top of a long transcript is not lost.
 
-The reviewer process is bounded: `dori review` (foreground and background alike) kills it at a 10-minute deadline
-(`DORI_REVIEW_TIMEOUT_MS` raises or lowers it) and writes one progress line every 30 seconds, so a stalled model call
-ends with its reason instead of a silent run. A timed-out background job is `failed` with that reason, and the progress
-line stays in its row and log; the foreground command exits non-zero with the same reason. A timeout is never a verdict:
-the captured output is kept in `receipts/<pr>@<sha>-<uuid>.timeout.txt` (the same 64 KB head-and-tail cap as the full
-review text, so an early error is not lost), the in-flight attempt already cleared the head's receipt, and no new receipt
-is written, so the gate cannot read silence as CLEAR. The reason names the attempt (primary or fallback), the deadline
+The reviewer process is bounded: `dori review` (foreground and background alike) kills it at the review ceiling's wall
+clock, 2 hours (`DORI_REVIEW_TIMEOUT_MS` raises or lowers it for one run), stops it as `stalled` when it emits no output
+for 30 minutes (`DORI_REVIEW_IDLE_MS` overrides that), and writes one progress line every 30 seconds naming the total
+deadline, the remaining budget, the bytes captured and the age of the last output. A stopped background job is `failed`
+with its `stopReason` (`timeout`, `stalled` or `killed`) and the progress line stays in its row and log; `dori review
+--list` shows the same fields for a live row and the failure notice carries them. The foreground command exits non-zero
+with the same reason. A stop is never a verdict and never CLEAR: the captured output is kept in
+`receipts/<pr>@<sha>-<uuid>.timeout.txt` (the same 64 KB head-and-tail cap as the full
+review text, so an early error is not lost), and a BLOCK receipt is written whose summary names the guard
+(`stalled` or `timeout`) and lists the whole diff as `Unverified`; a stop with zero bytes of stdout says
+`no output at all (0 B) — treat as unverified`. The in-flight attempt already cleared the head's receipt, so the gate
+cannot read silence as CLEAR. The reason names the attempt (primary or fallback), the deadline
 and the remaining budget, and whether the reviewer was actually stopped; a deadline already exhausted before the fallback
 starts is reported as such, not as a kill. The deadline is a watchdog for one
 reviewer process, not the reviewer's own budget: duty still never kills, shortens or fails a review for its age, and the

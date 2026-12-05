@@ -160,7 +160,7 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
     events.push({
       pr: job.pr,
       action: launching ? "review-starting" : "review-running",
-      detail: `${duration(elapsed)}; ${progressOf(job)}`,
+      detail: `${duration(elapsed)}; ${progressOf(job, d.now())}`,
     });
     if (!launching && elapsed >= longMs && job.slowNotifiedAt === undefined) {
       const latest = readRunJob(runPath(d.store.root, job.job)) ?? job;
@@ -168,7 +168,7 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
       if (!claimMarker(d.store.root, job.job, "slow")) continue;
       const text =
         `[REVIEW ${latest.pr}] still running after ${duration(elapsed)}; not interrupted (job ${latest.job}). ` +
-        `${progressOf(latest)}; log ${latest.log}`;
+        `${progressOf(latest, d.now())}; log ${latest.log}`;
       try {
         const sent = await tellLead(d, text, "review");
         if (sent === undefined) {
@@ -187,10 +187,25 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
   return events;
 }
 
-/** One line per active review for `dori status`: what is running, how long, and where its output stopped. */
-export function reviewRunLines(d: Deps): string[] {
-  return activeJobs(d.store.root).map((job) => {
+/** One line per active review for `dori status`, or every recent row for `dori review --list`. */
+export function reviewRunLines(d: Deps, all = false): string[] {
+  const jobs = all ? runFiles(d.store.root).map(({ job }) => job) : activeJobs(d.store.root);
+  return jobs.map((job) => {
     const elapsed = duration(Math.max(0, d.now() - job.startedAt));
-    return `REVIEW ${job.pr} ${job.state} ${elapsed} last=${JSON.stringify(job.lastLine ?? "no output yet")} job=${job.job}`;
+    const deadline =
+      job.deadlineMs === undefined
+        ? "deadline=?"
+        : `deadline=${duration(job.deadlineMs)}` +
+          (job.deadlineAt === undefined ? "" : ` remaining=${duration(job.deadlineAt - d.now())}`);
+    const output =
+      `bytes=${job.bytes ?? 0}` +
+      (job.lastOutputAt === undefined
+        ? " lastOutput=never"
+        : ` lastOutput=${duration(d.now() - job.lastOutputAt)} ago`);
+    const stop = job.stopReason === undefined ? "" : ` stop=${job.stopReason}`;
+    return (
+      `REVIEW ${job.pr} ${job.state} ${elapsed} last=${JSON.stringify(job.lastLine ?? "no output yet")} ` +
+      `${deadline} ${output}${stop} job=${job.job}`
+    );
   });
 }
