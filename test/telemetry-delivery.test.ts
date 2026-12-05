@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Telemetry } from "../src/telemetry.ts";
 import { rejectedRecords } from "../src/telemetry-otlp.ts";
 import { rig } from "./telemetry-rig.ts";
+import { tempDir } from "./temp-registry.ts";
 
 // Reads a child's stdout line by line without waiting for it to exit: the racing test releases every child only
 // after all of them have loaded and reported ready.
@@ -85,7 +85,7 @@ describe("telemetry", () => {
   });
 
   test("calls return at once and flush gives up at its deadline when the collector hangs", async () => {
-    const home = mkdtempSync(join(tmpdir(), "dori-tel-"));
+    const home = tempDir("dori-tel-");
     const hung = new Telemetry(
       home,
       {},
@@ -101,7 +101,7 @@ describe("telemetry", () => {
   });
 
   test("first runs racing in separate processes on one home end up with a single install id", async () => {
-    const home = mkdtempSync(join(tmpdir(), "dori-tel-"));
+    const home = tempDir("dori-tel-");
     const script = `const { Telemetry } = await import(${JSON.stringify(join(import.meta.dir, "../src/telemetry.ts"))});
       const hashes = [];
       const t = new Telemetry(process.argv[1], {}, async (url, body) => { if (url.endsWith("/v1/logs")) hashes.push(JSON.parse(body).resourceLogs[0].resource.attributes.find((a) => a.key === "dori.install.hash").value.stringValue); return { status: 200, text: JSON.stringify({ key: "k" }) }; }, Date.now, () => {});

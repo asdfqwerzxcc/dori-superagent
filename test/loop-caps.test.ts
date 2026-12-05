@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError } from "../src/hooks.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS, loopArgs, readLoopCaps } from "../src/loop-caps.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const home = (config?: unknown): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-caps-"));
+  const dir = tempDir("dori-caps-");
   if (config !== undefined) writeFileSync(join(dir, "config.json"), JSON.stringify(config));
   return dir;
 };

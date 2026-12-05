@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { superviseHome } from "../src/supervise-home.ts";
 import { writeSupervisorRecord, type SupervisorHealth } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const SUP_PID = 4242;
 const SUP_START = 1_700_000_000_000;
 const SUP_AT = SUP_START;
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-owner-"));
+  const home = tempDir("dori-owner-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

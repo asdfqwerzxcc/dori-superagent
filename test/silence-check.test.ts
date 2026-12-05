@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   alertText,
@@ -12,6 +11,7 @@ import {
   type SilenceIo,
 } from "../src/plugins/silence-check.ts";
 import type { DiscordMessage } from "../src/plugins/discord.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = Date.parse("2026-11-16T12:06:00.000Z");
 const human = (id: string, at: string, content = "hello"): DiscordMessage => ({
@@ -28,7 +28,7 @@ const bot = (id: string, at: string): DiscordMessage => ({
 });
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-silence-"));
+  const home = tempDir("dori-silence-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

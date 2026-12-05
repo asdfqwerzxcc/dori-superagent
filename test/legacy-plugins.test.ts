@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupLegacyPlugins, startLegacyCleanup } from "../src/plugins/legacy.ts";
 import { superviseHome } from "../src/supervise-home.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithPlugins = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-legacy-plugins-"));
+  const home = tempDir("dori-legacy-plugins-");
   mkdirSync(join(home, "state", "plugins"), { recursive: true });
   return home;
 };

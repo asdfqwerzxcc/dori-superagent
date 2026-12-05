@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { acquirePluginLock, releaseLockIfOwner } from "../src/plugins/run.ts";
 import { pidAlive } from "../src/process-liveness.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_800_000_000_000;
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-mixed-"));
+  const home = tempDir("dori-mixed-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

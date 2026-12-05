@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePluginRecord } from "../src/plugins/state.ts";
 import { dedupeEnsureUp, superviseHome } from "../src/supervise-home.ts";
 import { writeEnsureUpRecord, writeSupervisorRecord } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_800_000_000_000;
 const SUPERVISOR = 7001;
@@ -13,7 +13,7 @@ const LOOP = 7003;
 const CONTENDER = 7004;
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-dup-"));
+  const home = tempDir("dori-dup-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

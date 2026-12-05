@@ -140,6 +140,14 @@ function beat(home: string, startedAt: number): void {
   writeEnsureUpRecord(home, { pid: process.pid, startedAt: osStart, at: Date.now() });
 }
 
+const beatTimers = new Map<string, () => void>();
+
+/** Stops the periodic beat a tick started, keeping the legacy mirror lock the child still owns. */
+export function stopEnsureUpBeat(home: string): void {
+  beatTimers.get(home)?.();
+  beatTimers.delete(home);
+}
+
 /** Keeps the ensure-up heartbeat fresh while a `dori up` raise runs longer than the 90 s stale window. */
 export function startEnsureUpBeat(home: string, startedAt: number): () => void {
   mkdirSync(stateDir(home), { recursive: true });
@@ -148,6 +156,7 @@ export function startEnsureUpBeat(home: string, startedAt: number): () => void {
   releaseMirrorOnExit(home);
   const timer = setInterval(() => beat(home, startedAt), DEFAULT_INTERVAL_MS);
   timer.unref();
+  beatTimers.set(home, () => clearInterval(timer));
   return () => {
     clearInterval(timer);
     releaseEnsureUpLockIfOwner(home);

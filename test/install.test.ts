@@ -1,7 +1,7 @@
 import { afterEach, expect, test as bunTest } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { tempDir } from "./temp-registry.ts";
 
 // install.sh is a POSIX shell script run with bash, a git checkout and a stub `bun` on PATH. Windows has no POSIX
 // install path (dori installs through Git Bash there by hand), so these tests carry an explicit win32 skip naming that
@@ -33,7 +33,7 @@ const git = (cwd: string, ...argv: string[]): string => {
 };
 
 function setup() {
-  const root = mkdtempSync(join(tmpdir(), "dori-install-"));
+  const root = tempDir("dori-install-");
   roots.push(root);
   const upstream = join(root, "upstream");
   const src = join(root, "src");

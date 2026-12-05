@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { superviseHome } from "../src/supervise-home.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-start-missing-"));
+  const home = tempDir("dori-start-missing-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

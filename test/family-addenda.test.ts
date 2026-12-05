@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { main } from "../src/cli.ts";
 import { familyAddendum } from "../src/family-addendum.ts";
@@ -14,6 +13,7 @@ import { setup } from "./harness-setup.ts";
 import { setup as loopSetup } from "./loop-setup.ts";
 import { clearGroupEnv, withEnv } from "./lanes-setup.ts";
 import { migrateWorld } from "./migrate-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const FAMILY_DIR = join(ROOT, "prompts", "families");
@@ -139,7 +139,7 @@ describe("family addenda", () => {
   });
 
   test("an unreadable family file is a no-op, not a start failure", async () => {
-    const root = mkdtempSync(join(tmpdir(), "dori-families-"));
+    const root = tempDir("dori-families-");
     mkdirSync(join(root, "families", "deepseek.md"), { recursive: true });
     await withEnv({ DORI_PROMPTS_DIR: root }, async () => {
       expect(familyAddendum(DEEPSEEK, undefined)).toBeUndefined();

@@ -1,6 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { status } from "../src/cli-up.ts";
 import { spawnExec } from "../src/runtime/exec.ts";
@@ -9,6 +8,7 @@ import type { Lane, LaneStatus } from "../src/store-types.ts";
 import { listWorktrees, pruneWorktrees } from "../src/worktrees.ts";
 import { World, href } from "./fake.ts";
 import { captureIo } from "./inbox-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 setDefaultTimeout(30_000);
 
@@ -21,7 +21,7 @@ const git = async (...args: string[]): Promise<string> => {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 async function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "dori-worktrees-"));
+  const root = tempDir("dori-worktrees-");
   const repo = join(root, "repo");
   const home = join(root, "home");
   const wtRoot = join(home, "trees");

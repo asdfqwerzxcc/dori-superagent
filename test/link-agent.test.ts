@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createPrivateKey, X509Certificate } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { type AgentContext, handleAgentRequest } from "../src/link-agent.ts";
 import { agentCertPaths, ensureAgentCert } from "../src/link-cert.ts";
 import { CODE_TTL_MS, formatPairCode } from "../src/link-pair.ts";
 import { agentTokensPath } from "../src/link-tokens.ts";
 import { issuePairCode } from "../src/link-store.ts";
 import type { LinkStatus } from "../src/link-status.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_700_000_000_000;
 const DEVICE_KEY = {
@@ -20,7 +19,7 @@ const DEVICE_KEY = {
 const SALT = "RfaIHE8Z1d61BszEexl22RMGlyDcc6NfCNKYjRoGhfc";
 const homes: string[] = [];
 const home = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-agent-"));
+  const dir = tempDir("dori-agent-");
   homes.push(dir);
   return dir;
 };

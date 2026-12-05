@@ -1,14 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import type { RemoteMachine } from "../src/remotes.ts";
 import type { Exec } from "../src/runtime/exec.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homes: string[] = [];
 
 /** A fresh DORI_HOME for one test, removed by `cleanupHomes`. */
 export const home = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-remotes-"));
+  const dir = tempDir("dori-remotes-");
   homes.push(dir);
   return dir;
 };

@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "../src/harness.ts";
 import { lanePatchIds } from "../src/lane-patch.ts";
 import { spawnExec } from "../src/runtime/exec.ts";
+import { tempDir } from "./temp-registry.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "dori-real-patch-"));
+const dir = tempDir("dori-real-patch-");
 const deps = { exec: spawnExec } as unknown as Deps;
 
 const git = async (...args: string[]): Promise<string> => {

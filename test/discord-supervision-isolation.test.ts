@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DiscordMessage } from "../src/plugins/discord.ts";
 import { superviseDiscord, type SupervisionIo } from "../src/plugins/discord-supervision.ts";
 import type { CatchUpIo } from "../src/plugins/gateway-catchup.ts";
 import { pluginCtx } from "../src/plugins/plugin.ts";
 import type { SilenceIo } from "../src/plugins/silence-check.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = Date.parse("2026-11-16T12:06:00.000Z");
 const human = (id: string, at: string): DiscordMessage => ({
@@ -17,7 +17,7 @@ const human = (id: string, at: string): DiscordMessage => ({
 });
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-discord-isolation-"));
+  const home = tempDir("dori-discord-isolation-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

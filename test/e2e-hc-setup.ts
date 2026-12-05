@@ -1,15 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { shq } from "../src/delivery.ts";
-import { socketRootBase } from "./socket-budget.ts";
+import { tempDir } from "./temp-registry.ts";
 
 // One isolated hc core for the whole file: its own HC_SESSION and XDG dirs, so the host's own cores are never reached.
 export const hcBin = Bun.which("hc");
 export const session = `e2e-${process.pid}`;
 // The core's sockets land under <root>/r/herdr-core/, so the root stays short: os.tmpdir() is used only while every
 // socket hc creates fits; a long TMPDIR (some CI runners) falls back to /tmp.
-const root = mkdtempSync(join(socketRootBase(tmpdir(), session), "dhc-"));
+const root = tempDir("dhc-");
 const [state, run, config] = [join(root, "s"), join(root, "r"), join(root, "c")];
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 export const fixture = resolve(import.meta.dir, "fixtures/fake-agent-7501.sh");

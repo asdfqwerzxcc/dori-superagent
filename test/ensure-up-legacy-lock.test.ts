@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runEnsureUp } from "../src/supervisors/ensure-up.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-legacy-lock-"));
+  const home = tempDir("dori-legacy-lock-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

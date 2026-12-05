@@ -1,6 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { done } from "../src/lanes.ts";
 import { Refusal } from "../src/refusal.ts";
@@ -8,6 +7,7 @@ import { spawnExec } from "../src/runtime/exec.ts";
 import { Store } from "../src/store.ts";
 import type { Lane } from "../src/store-types.ts";
 import { World, href } from "./fake.ts";
+import { tempDir } from "./temp-registry.ts";
 
 setDefaultTimeout(30_000);
 
@@ -23,7 +23,7 @@ type FixtureOptions = { readonly commit?: boolean; readonly branch?: boolean };
 
 /** A real repo with a READY lane whose recorded tip is `base` (on main) and whose branch may hold newer commits. */
 async function fixture(opts: FixtureOptions = {}) {
-  const root = mkdtempSync(join(tmpdir(), "dori-lane-close-"));
+  const root = tempDir("dori-lane-close-");
   const repo = join(root, "repo");
   const home = join(root, "home");
   mkdirSync(repo, { recursive: true });

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkDocsDefault } from "../scripts/check-docs-default.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -12,7 +12,7 @@ describe("docs default wording", () => {
   });
 
   test("every forbidden wording is caught and only a local explicit-mode phrase is allowed", () => {
-    const root = mkdtempSync(join(tmpdir(), "dori-docs-default-"));
+    const root = tempDir("dori-docs-default-");
     mkdirSync(join(root, "docs"), { recursive: true });
     mkdirSync(join(root, "prompts"), { recursive: true });
     const put = (path: string, text: string) => writeFileSync(join(root, path), text);

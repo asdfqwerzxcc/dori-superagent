@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { readRunJob, reviewLogPath, runPath, writeRunJob, type ReviewRunJob } from "../src/review-run.ts";
 import { pruneRuns, writeSessionRef } from "../src/review-meta.ts";
+import { tempDir } from "./temp-registry.ts";
 
-const root = (): string => mkdtempSync(join(tmpdir(), "dori-review-retention-"));
+const root = (): string => tempDir("dori-review-retention-");
 let rootPath = "";
 const job = (id: string, state: ReviewRunJob["state"], startedAt: number, finishedAt?: number): ReviewRunJob => ({
   job: id,

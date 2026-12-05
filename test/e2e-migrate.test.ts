@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { shq } from "../src/delivery.ts";
+import { tempDir } from "./temp-registry.ts";
 
 // Real herdr (isolated named session) and real hc (isolated core, own HC_SESSION and XDG dirs), stand-in agents instead
 // of a model: a lane opened on herdr is migrated to hc and ends with one labelled hc terminal.
 const both = Bun.which("herdr") !== null && Bun.which("hc") !== null;
 // Short names: herdr keeps its socket under XDG_CONFIG_HOME, and a long temp dir overflows sun_path (108 bytes).
 const session = `dm-${process.pid}`;
-const root = mkdtempSync(join(tmpdir(), "dm-"));
+const root = tempDir("dm-");
 const home = join(root, "home");
 const [state, run, config] = [join(root, "s"), join(root, "r"), join(root, "c")];
 const cli = resolve(import.meta.dir, "../src/cli.ts");

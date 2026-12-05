@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tempDir } from "./temp-registry.ts";
 
 // A real foreground `dori review <PR>` process: a fake gh answers GitHub, and the configured hook sleeps past the
 // deadline, so the CLI must exit non-zero with the reason and record BLOCK with the diff unverified.
@@ -10,7 +10,7 @@ const head = "c".repeat(40);
 const view = JSON.stringify({ headRefOid: head, title: "t", body: "b", headRefName: "main" });
 
 test("CLI: a foreground review exits non-zero at the deadline and records BLOCK", async () => {
-  const home = mkdtempSync(join(tmpdir(), "dori-review-timeout-"));
+  const home = tempDir("dori-review-timeout-");
   const bin = join(home, "bin");
   mkdirSync(bin);
   writeFileSync(

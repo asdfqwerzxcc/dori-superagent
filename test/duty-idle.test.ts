@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dutyTick } from "../src/duty.ts";
 import { send } from "../src/inbox.ts";
 import { WORKING_STALE_MS } from "../src/lane-watch.ts";
 import { startLane, report } from "../src/lanes.ts";
 import { setup } from "./harness-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const screen = (name: string) => Bun.file(join(import.meta.dir, "fixtures", "screens", `${name}.txt`)).text();
 
@@ -114,7 +114,7 @@ describe("a lane whose record says working while its pane is idle", () => {
   test("a file written in the lane worktree counts as activity when the screen is still", async () => {
     const { w, d, brief } = setup();
     const lane = await startLane(d, "typing", brief, { group: "w1" });
-    const worktree = mkdtempSync(join(tmpdir(), "dori-lane-"));
+    const worktree = tempDir("dori-lane-");
     d.store.saveLane({ ...d.store.lane("typing")!, worktree });
     const pane = w.panes.get(lane.paneId)!;
     pane.status = "working";

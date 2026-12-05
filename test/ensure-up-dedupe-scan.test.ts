@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { dedupeEnsureUp } from "../src/supervise-home.ts";
 import { writeSupervisorRecord } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_800_000_000_000;
 const SUPERVISOR = 7001;
@@ -12,7 +12,7 @@ const OTHER = 7005;
 const CONTENDER = 7006;
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-scan-"));
+  const home = tempDir("dori-scan-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

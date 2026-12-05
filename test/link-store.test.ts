@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateAgentCert } from "../src/link-cert.ts";
 import { countLiveLanes } from "../src/link-lanes.ts";
@@ -30,11 +29,12 @@ import {
   writeDevices,
 } from "../src/link-store.ts";
 import { Refusal } from "../src/refusal.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_700_000_000_000;
 const homes: string[] = [];
 const home = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-link-"));
+  const dir = tempDir("dori-link-");
   homes.push(dir);
   return dir;
 };

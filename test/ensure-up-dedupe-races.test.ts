@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writePluginRecord } from "../src/plugins/state.ts";
 import { dedupeEnsureUp, dedupeLine, mergeEnsureUpDedupe, superviseHome } from "../src/supervise-home.ts";
 import { writeEnsureUpRecord, writeSupervisorRecord } from "../src/supervisors.ts";
 import { captureIo } from "./inbox-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_800_000_000_000;
 const SUPERVISOR = 7001;
@@ -16,7 +16,7 @@ const CONTENDER = 7005;
 const LOOP = 7006;
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-race-"));
+  const home = tempDir("dori-race-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

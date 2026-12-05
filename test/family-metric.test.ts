@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { computeFamilyMetrics, formatFamilyMetrics } from "../scripts/family-metric.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const MIN = 60_000;
@@ -10,7 +10,7 @@ const DAY = 86_400_000;
 const START = Date.parse("2026-11-01T00:00:00.000Z");
 
 const home = (): string => {
-  const root = mkdtempSync(join(tmpdir(), "dori-family-metric-"));
+  const root = tempDir("dori-family-metric-");
   mkdirSync(join(root, "lanes"));
   mkdirSync(join(root, "receipts"));
   return root;

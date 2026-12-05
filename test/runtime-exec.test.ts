@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { spawnExec, ToolError } from "../src/runtime/exec.ts";
 import { groupId } from "../src/runtime/group.ts";
+import { tempDir } from "./temp-registry.ts";
 
 describe("groupId", () => {
   test("is 8 lowercase hex chars and stable for one store root", () => {
@@ -20,10 +20,11 @@ describe("groupId", () => {
   });
 
   test("a symlinked store root shares the target's group", () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-group-"));
+    const dir = tempDir("dori-group-");
     // A junction needs no symlink privilege on Windows; both resolve through realpath to the same root.
-    symlinkSync(dir, `${dir}-link`, process.platform === "win32" ? "junction" : undefined);
-    expect(groupId(`${dir}-link`)).toBe(groupId(dir));
+    const link = join(tempDir("dori-group-link-"), "link");
+    symlinkSync(dir, link, process.platform === "win32" ? "junction" : undefined);
+    expect(groupId(link)).toBe(groupId(dir));
   });
 });
 
@@ -58,7 +59,7 @@ describe("exec", () => {
   });
 
   test("spawnExec runs the process in the given cwd", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "dori-exec-cwd-")));
+    const dir = realpathSync(tempDir("dori-exec-cwd-"));
     const r = await spawnExec(process.execPath, ["-e", "process.stdout.write(process.cwd())"], { cwd: dir });
     expect(r.stdout.trim().toLowerCase()).toBe(dir.toLowerCase());
   });

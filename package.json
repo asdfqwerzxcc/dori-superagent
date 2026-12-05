@@ -15,6 +15,7 @@
     "lint:loc": "bun scripts/check-loc.ts",
     "lint:ratchet": "bun scripts/lint-ratchet.ts",
     "lint:ratchet:update": "bun scripts/lint-ratchet.ts --update",
+    "prune:temp": "bun scripts/prune-test-temp.ts",
     "knip": "knip",
     "test": "bun test --timeout 20000 ./test/ ./scripts/",
     "test:skill": "cd skills/dori-mode/scripts && bun test",

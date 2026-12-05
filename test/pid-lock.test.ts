@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acquirePidLock, readPidLock, releasePidLock } from "../src/pid-lock.ts";
+import { tempDir } from "./temp-registry.ts";
 
-const lockPath = (): string => join(mkdtempSync(join(tmpdir(), "dori-lock-")), "supervisor.lock");
+const lockPath = (): string => join(tempDir("dori-lock-"), "supervisor.lock");
 
 describe("recorded pid lock", () => {
   test("a free path is taken once and released", () => {

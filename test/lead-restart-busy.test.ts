@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   clearLeadRestartBusy,
@@ -18,8 +17,9 @@ import {
 } from "../src/lead-starting.ts";
 import { USAGE } from "../src/cli-args.ts";
 import { targetScope } from "../src/lead-swap-detach.ts";
+import { tempDir } from "./temp-registry.ts";
 
-const home = () => mkdtempSync(join(tmpdir(), "dori-busy-"));
+const home = () => tempDir("dori-busy-");
 const busyPath = (h: string) => join(h, "state", "lead-restart.busy");
 
 describe("the lead restart busy marker", () => {

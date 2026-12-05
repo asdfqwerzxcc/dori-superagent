@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { insideLeadTree, launchOutOfTree, swapWorkerArgv, swapWorkerEnv } from "../src/lead-swap-detach.ts";
 import { spawnExec } from "../src/runtime/exec.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const readText = (path: string): string | undefined => {
@@ -130,7 +130,7 @@ describe("the out-of-tree lead swap", () => {
   });
 
   test.skipIf(process.platform !== "win32")("the worker holds before its probe until go is written", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-handshake-"));
+    const dir = tempDir("dori-handshake-");
     const marker = join(dir, "ready.txt");
     const go = join(dir, "go.txt");
     let launched: { readonly pid: number; readonly go: () => void } | undefined;
@@ -155,7 +155,7 @@ describe("the out-of-tree lead swap", () => {
   });
 
   test.skipIf(process.platform !== "win32")("the worker survives the lead's kill and finishes after it", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-detach-"));
+    const dir = tempDir("dori-detach-");
     const lead = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/out-of-tree-lead.ts"), dir], {
       stdin: "ignore",
       stdout: "ignore",
