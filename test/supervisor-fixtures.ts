@@ -1,12 +1,12 @@
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSupervisorRecord } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export const NOW = 1_800_000_000_000;
 
 export function homeWithState(): string {
-  const home = mkdtempSync(join(tmpdir(), "dori-sup-"));
+  const home = tempDir("dori-sup-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 }

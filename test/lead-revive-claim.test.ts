@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claimLeadRevive, LEAD_REVIVE, leadRevives } from "../src/lead-revive.ts";
+import { tempDir } from "./temp-registry.ts";
 
 // D2 gate finding: the one-revive claim must be an exclusive create, so two concurrent dori up processes cannot both
 // type into the same pane. The loser opens a new lead instead. The race test releases every child from one barrier, so
@@ -60,7 +60,7 @@ async function race(home: string): Promise<string[]> {
 
 describe("the one-revive claim is exclusive", () => {
   test("a marker that already exists is not claimed again, and another pane is", () => {
-    const home = mkdtempSync(join(tmpdir(), "dori-claim-"));
+    const home = tempDir("dori-claim-");
     expect(claimLeadRevive(home, PANE)).toBe(true);
     expect(claimLeadRevive(home, PANE)).toBe(false);
     expect(leadRevives(home, PANE)).toBe(1);
@@ -69,7 +69,7 @@ describe("the one-revive claim is exclusive", () => {
 
   test("every barrier round of four processes yields exactly one claim", async () => {
     for (let round = 0; round < ROUNDS; round++) {
-      const home = mkdtempSync(join(tmpdir(), `dori-claim-race-${round}-`));
+      const home = tempDir(`dori-claim-race-${round}-`);
       const results = await race(home);
       expect(results.filter((out) => out === "CLAIMED")).toHaveLength(1);
       expect(results.filter((out) => out === "LOST")).toHaveLength(CHILDREN - 1);
@@ -78,7 +78,7 @@ describe("the one-revive claim is exclusive", () => {
   });
 
   test("a record write that fails refuses the claim, keeps the marker and leaves the reason", () => {
-    const home = mkdtempSync(join(tmpdir(), "dori-claim-fail-"));
+    const home = tempDir("dori-claim-fail-");
     const deny = (): never => {
       throw new Error("EPERM: cannot write");
     };

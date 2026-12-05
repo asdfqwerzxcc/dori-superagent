@@ -1,7 +1,5 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Telemetry } from "../src/telemetry.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export type Sent = { url: string; body: string; headers: Record<string, string> };
 
@@ -24,7 +22,7 @@ export function rig(
   registerStatus: () => number = () => 200,
   logsText: () => string = () => "",
 ): Rig {
-  const home = mkdtempSync(join(tmpdir(), "dori-tel-"));
+  const home = tempDir("dori-tel-");
   const sent: Sent[] = [];
   const notices: string[] = [];
   let clock = Date.parse("2026-11-02T10:00:00Z");

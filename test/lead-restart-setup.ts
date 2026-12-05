@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { LeadSwapOptions } from "../src/lead-swap.ts";
@@ -6,6 +6,7 @@ import type { LeadSwapPlan } from "../src/lead-swap-detach.ts";
 import type { Probe } from "../src/runtime/types.ts";
 import type { Proc } from "../src/lead-process-list.ts";
 import { href } from "./fake.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export const promptText = "You are the LEAD session of a dori harness.";
 export const engineLine = "omo 5.1.81 (engine: senpi 2026.11.19-5)";
@@ -62,7 +63,7 @@ export const rowsFor = (prompt: string): Proc[] => [
 export const shellOnly: Proc[] = [{ pid: 100, command: "powershell.exe -NoExit", parent: 1 }];
 
 export const scratch = (): { home: string; prompt: string; session: string } => {
-  const home = mkdtempSync(join(tmpdir(), "dori-lead-swap-"));
+  const home = tempDir("dori-lead-swap-");
   const prompt = join(home, "lead.md");
   mkdirSync(dirname(prompt), { recursive: true });
   writeFileSync(prompt, promptText);

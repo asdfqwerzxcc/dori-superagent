@@ -37,6 +37,8 @@ export type Plugin = {
   readonly intervalMs?: number;
   /** One tick. A throw is logged by the host and never stops the loop. */
   readonly run: (ctx: PluginCtx) => Promise<void>;
+  /** Stops the timers a tick started, so a child that runs a fixed number of ticks leaves none behind. */
+  readonly stop?: (ctx: PluginCtx) => void;
   /** A short phrase for the status line, from the plugin's own files. Empty prints no phrase. */
   readonly status: (ctx: PluginStatusCtx) => string;
 };

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, watch } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, watch } from "node:fs";
 import { join } from "node:path";
 import { scanEnsureUpProcesses } from "../src/ensure-up-scan.ts";
 import { dedupeEnsureUp } from "../src/supervise-home.ts";
 import { pidAlive, processStartTimeMs, terminateProcess } from "../src/process-liveness.ts";
 import type { Exec } from "../src/runtime/exec.ts";
 import { writeSupervisorRecord } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const HOME = "/home/u/.dori";
 const ENTRY = "/home/u/.dori/src/src/plugins/run.ts";
@@ -49,8 +49,8 @@ describe("the ensure-up scan is home-scoped", () => {
 
   test("a duplicate running under another DORI_HOME is not killed, and this home's unit is kept", async () => {
     const entry = join(import.meta.dir, "fixtures", "ensure-up-child.ts");
-    const home = mkdtempSync(join(tmpdir(), "dori-crosshome-home-"));
-    const other = mkdtempSync(join(tmpdir(), "dori-crosshome-other-"));
+    const home = tempDir("dori-crosshome-home-");
+    const other = tempDir("dori-crosshome-other-");
     mkdirSync(join(home, "state"), { recursive: true });
     mkdirSync(join(other, "state"), { recursive: true });
     const spawn = (childHome: string) =>

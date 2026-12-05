@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { shq } from "../src/delivery.ts";
 import { spawnExec } from "../src/runtime/exec.ts";
+import { tempDir } from "./temp-registry.ts";
 
 // Real herdr, isolated named session, fake agent instead of a model: proves the pane plumbing end to end. The fake
 // agent is a POSIX shell fixture, and herdr panes on Windows do not run it (the pane gets a shell that cannot execute
@@ -11,7 +11,7 @@ import { spawnExec } from "../src/runtime/exec.ts";
 const herdrBin = Bun.which("herdr");
 const realAgent = process.platform === "win32" ? undefined : herdrBin;
 const session = `dori-e2e-${process.pid}`;
-const home = mkdtempSync(join(tmpdir(), "dori-e2e-"));
+const home = tempDir("dori-e2e-");
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 // Pinned to herdr, and outside any session of the host's own runtimes, so the lane opens in the isolated session only.
 const { HC_TERMINAL_ID: _hc, HERDR_PANE_ID: _pane, HERDR_WORKSPACE_ID: _ws, ...outer } = process.env;

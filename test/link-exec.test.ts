@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   DEFAULT_EXEC_ALLOW,
@@ -14,10 +13,11 @@ import {
   runAllowed,
 } from "../src/link-exec.ts";
 import { Refusal } from "../src/refusal.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homes: string[] = [];
 const home = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-exec-"));
+  const dir = tempDir("dori-exec-");
   homes.push(dir);
   return dir;
 };

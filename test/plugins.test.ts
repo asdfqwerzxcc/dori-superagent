@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { status } from "../src/cli-up.ts";
@@ -23,9 +22,10 @@ import {
 import { World } from "./fake.ts";
 import { captureIo } from "./inbox-setup.ts";
 import { superviseHome } from "../src/supervise-home.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-plugin-"));
+  const home = tempDir("dori-plugin-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

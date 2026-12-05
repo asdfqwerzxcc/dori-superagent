@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { markLeadRestartBusy } from "../src/lead-restart-busy.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async <T>(what: string, read: () => T | undefined, ms = 8000): Promise<T> => {
@@ -19,7 +19,7 @@ const worker = (
   extra: (paths: { sessionA: string; sessionB: string }) => string[],
   opts: { pane?: string | null; busy?: (home: string) => string | undefined } = {},
 ) => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-worker-more-"));
+  const dir = tempDir("dori-worker-more-");
   const home = join(dir, "home");
   const bin = join(dir, "bin");
   mkdirSync(home, { recursive: true });
@@ -107,7 +107,7 @@ describe.skipIf(process.platform !== "win32")("the lead-swap worker edge paths",
   });
 
   test("a worker with an invalid drain does not write ready", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-worker-args-"));
+    const dir = tempDir("dori-worker-args-");
     const home = join(dir, "home");
     mkdirSync(home, { recursive: true });
     const marker = join(dir, "ready.txt");

@@ -1,6 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Deps } from "../src/harness.ts";
 import type { ProcNode } from "../src/process-tree.ts";
 import type { Exec, ExecOptions } from "../src/runtime/exec.ts";
@@ -14,6 +11,7 @@ import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
 import { isSandboxGit } from "./fake-sandbox-git.ts";
 import { type Pane, paneList } from "./fake-panes.ts";
+import { tempDir } from "./temp-registry.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
@@ -214,7 +212,7 @@ export class World {
     const kind = opts.runtime ?? "herdr";
     const quiet = { env: {}, sleep: async () => {} };
     return {
-      store: new Store(mkdtempSync(join(tmpdir(), "dori-test-"))),
+      store: new Store(tempDir("dori-test-")),
       runtimes: new Runtimes(kind, (k) =>
         k === "hc"
           ? new HcRuntime(this.exec, { ...quiet, log: () => {} })

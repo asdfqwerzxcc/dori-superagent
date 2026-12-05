@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { joinContenders, readContenders } from "../src/plugins/plugin.ts";
 import { waitPluginLock } from "../src/plugins/run.ts";
 import { isPluginEnabled, setPluginEnabled, writePluginsConfig } from "../src/plugins/state.ts";
 import { processStartTimeMs, terminateProcess } from "../src/process-liveness.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const NOW = 1_800_000_000_000;
 const CONTENDER = 7004;
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-contender-"));
+  const home = tempDir("dori-contender-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

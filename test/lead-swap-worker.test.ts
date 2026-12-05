@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchOutOfTree, swapWorkerEnv } from "../src/lead-swap-detach.ts";
 import { markLeadRestartBusy } from "../src/lead-restart-busy.ts";
 import type { Exec } from "../src/runtime/exec.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async <T>(what: string, read: () => T | undefined, ms = 8000): Promise<T> => {
@@ -20,7 +20,7 @@ const ps1 = (dir: string): string[] => readdirSync(dir).filter((name) => name.en
 
 describe("the lead-swap worker launcher", () => {
   test("a launch that never becomes ready leaves no plaintext launcher", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-launcher-"));
+    const dir = tempDir("dori-launcher-");
     const marker = join(dir, "ready.txt");
     const go = join(dir, "go.txt");
     let launcherText = "";
@@ -62,7 +62,7 @@ describe("the lead-swap worker launcher", () => {
   });
 
   test("a WMI refusal leaves no launcher either", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-launcher-"));
+    const dir = tempDir("dori-launcher-");
     const exec: Exec = async () => ({ code: 1, stdout: "RET=9", stderr: "refused" });
     await expect(
       launchOutOfTree(exec, {
@@ -79,7 +79,7 @@ describe("the lead-swap worker launcher", () => {
   });
 
   test("a ready timeout does not kill a pid whose launcher identity is gone", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-launcher-"));
+    const dir = tempDir("dori-launcher-");
     const calls: string[][] = [];
     const exec: Exec = async (cmd, argv) => {
       calls.push([cmd, ...argv]);
@@ -104,7 +104,7 @@ describe("the lead-swap worker launcher", () => {
   test.skipIf(process.platform !== "win32")(
     "the real CLI worker holds for go, consumes it, and logs worker=1",
     async () => {
-      const dir = mkdtempSync(join(tmpdir(), "dori-cli-worker-"));
+      const dir = tempDir("dori-cli-worker-");
       const fakeHerdr = join(dir, "bin");
       const home = join(dir, "home");
       mkdirSync(fakeHerdr, { recursive: true });
@@ -163,7 +163,7 @@ describe("the lead-swap worker launcher", () => {
   );
 
   test.skipIf(process.platform !== "win32")("the real CLI worker proceeds after the go timeout", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dori-cli-worker-"));
+    const dir = tempDir("dori-cli-worker-");
     const home = join(dir, "home");
     const fakeHerdr = join(dir, "bin");
     mkdirSync(fakeHerdr, { recursive: true });

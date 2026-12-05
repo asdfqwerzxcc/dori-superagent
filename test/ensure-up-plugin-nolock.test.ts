@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runPluginChild } from "../src/plugins/run.ts";
 import { ensureUpRecord } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-plugin-nolock-"));
+  const home = tempDir("dori-plugin-nolock-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

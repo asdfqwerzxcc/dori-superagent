@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join, delimiter } from "node:path";
 import { OmoHostRuntime } from "../src/runtime/omo-host/index.ts";
 import { Runtimes } from "../src/runtime/registry.ts";
 import { type CreateSpec, formatRef, parseRef, type SessionRef } from "../src/runtime/types.ts";
 import { FakeOmoHost, SOCKET, writeGoal } from "./fake-omo-host.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const ID = "01a1f6ab-7887-758f-95b1-7bff93e12f0e";
 const REF: SessionRef = { runtime: "omo-host", id: ID };
@@ -90,7 +90,7 @@ describe("probe and deliver", () => {
   });
 
   test("probe reads the goal from omo's record next to the session file", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "omo-host-"));
+    const dir = tempDir("omo-host-");
     dirs.push(dir);
     const { host, rt } = rig(dir);
     writeGoal(host.add({ id: ID }), "paused");
@@ -229,7 +229,7 @@ describe("keys, close, self, attach", () => {
   });
 
   test("attachArgv names omo by its absolute path on this PATH, since the hc core starts the view with its own PATH", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "omo-bin-"));
+    const dir = tempDir("omo-bin-");
     dirs.push(dir);
     // Windows resolves executables by PATHEXT, so the stand-in is `omo.exe` there and the bare name elsewhere.
     const bin = process.platform === "win32" ? "omo.exe" : "omo";

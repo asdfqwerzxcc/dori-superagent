@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_RANGE, jsonOf, render, runTests, selectFromDiff } from "../src/cli-tests.ts";
 import { parse, USAGE } from "../src/cli-args.ts";
 import type { Deps } from "../src/harness.ts";
 import { spawnExec } from "../src/runtime/exec.ts";
+import { tempDir } from "./temp-registry.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "dori-tests-cli-"));
+const dir = tempDir("dori-tests-cli-");
 const deps = { exec: spawnExec } as unknown as Deps;
 
 const git = async (...args: string[]): Promise<string> => {

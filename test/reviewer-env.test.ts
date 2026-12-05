@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { review } from "../src/review-pr.ts";
 import { removeReviewSandbox, reviewSandbox } from "../src/review-sandbox.ts";
 import type { ExecOptions } from "../src/runtime/exec.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const head = "d".repeat(40);
 const ghNames = process.platform === "win32" ? ["gh.exe", "gh.cmd", "gh"] : ["gh"];
@@ -31,7 +31,7 @@ const envPath = (env: Record<string, string>): string =>
 
 /** A PATH with one directory that holds a gh binary, one that must survive, then the host's own. */
 function withPlantedGh(): { ghBin: string; keep: string; restore: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "dori-gh-"));
+  const root = tempDir("dori-gh-");
   const ghBin = join(root, "gh-bin");
   const keep = join(root, "keep-bin");
   mkdirSync(ghBin);

@@ -118,6 +118,7 @@ export async function runPluginChild(
   ctx.log(`PLUGIN ${plugin.name} start pid=${process.pid} intervalMs=${plugin.intervalMs ?? "self"}`);
   const ran = await runTicks(plugin, ctx, opts.ticks === undefined ? {} : { ticks: opts.ticks });
   clearInterval(timer);
+  plugin.stop?.(ctx);
   ctx.log(`PLUGIN ${plugin.name} ticks=${ran}`);
   return 0;
 }

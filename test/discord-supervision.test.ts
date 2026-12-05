@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { status } from "../src/cli-up.ts";
 import { gatewayLastPath, type DiscordMessage } from "../src/plugins/discord.ts";
@@ -24,9 +23,10 @@ import {
 } from "../src/plugins/state.ts";
 import { World } from "./fake.ts";
 import { captureIo } from "./inbox-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-discord-supervision-"));
+  const home = tempDir("dori-discord-supervision-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

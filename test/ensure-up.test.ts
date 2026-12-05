@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Exec } from "../src/runtime/exec.ts";
 import { clearLeadRestartBusy, markLeadRestartBusy } from "../src/lead-restart-busy.ts";
@@ -14,6 +13,7 @@ import {
   type EnsureUpState,
 } from "../src/supervisors/ensure-up.ts";
 import { ensureUpOff } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 /** Read by the probe (D2): shell 100 with one live agent child, matching the fixture's process-info (pid 101). */
 const LIVE_TREE = async () => [
@@ -27,7 +27,7 @@ const loopOnce = (opts: Omit<EnsureUpOptions, "tree" | "once">) =>
   runEnsureUp({ ...opts, tree: LIVE_TREE, once: true });
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-ensure-"));
+  const home = tempDir("dori-ensure-");
   mkdirSync(join(home, "state"), { recursive: true });
   return home;
 };

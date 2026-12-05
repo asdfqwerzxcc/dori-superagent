@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tempDir } from "./temp-registry.ts";
 
 // Real CLI processes on a temporary DORI_HOME: a fake gh and a hook reviewer stand in for GitHub and the model.
 const cli = resolve(import.meta.dir, "../src/cli.ts");
@@ -15,7 +15,7 @@ function script(path: string, body: string): void {
 test.skipIf(process.platform === "win32")(
   "CLI: a failed review at the head removes the CLEAR receipt that merge would have used",
   async () => {
-    const home = mkdtempSync(join(tmpdir(), "dori-gate-e2e-"));
+    const home = tempDir("dori-gate-e2e-");
     const bin = join(home, "bin");
     mkdirSync(bin);
     script(

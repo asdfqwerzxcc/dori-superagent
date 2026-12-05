@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultDeps } from "../src/harness.ts";
 import { pidAlive, processStartTimeMs, terminateProcess } from "../src/process-liveness.ts";
 import { writePluginRecord } from "../src/plugins/state.ts";
 import { writeSupervisorRecord } from "../src/supervisors.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homeWithState = (): string => {
-  const home = mkdtempSync(join(tmpdir(), "dori-log-"));
+  const home = tempDir("dori-log-");
   mkdirSync(join(home, "state", "plugins", "ensure-up.contenders"), { recursive: true });
   return home;
 };

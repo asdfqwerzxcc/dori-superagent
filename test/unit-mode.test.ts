@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError } from "../src/hooks.ts";
 import { PaneUnits } from "../src/supervisors/pane-units.ts";
 import type { UnitPanes } from "../src/supervisors/ops-panes.ts";
 import { readUnitPanes, unitMode, unitPaneLayer } from "../src/supervisors/unit-mode.ts";
 import { FakeAdapter } from "./ops-panes-fixture.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const home = (config?: unknown): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-unit-mode-"));
+  const dir = tempDir("dori-unit-mode-");
   if (config !== undefined) writeFileSync(join(dir, "config.json"), JSON.stringify(config));
   return dir;
 };

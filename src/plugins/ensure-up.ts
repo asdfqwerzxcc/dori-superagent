@@ -1,4 +1,4 @@
-import { ensureUpCheck, startEnsureUpBeat } from "../supervisors/ensure-up.ts";
+import { ensureUpCheck, startEnsureUpBeat, stopEnsureUpBeat } from "../supervisors/ensure-up.ts";
 import { ensureUpOff } from "../supervisors.ts";
 import type { EnsureUpState } from "../supervisors/ensure-up.ts";
 import type { Plugin } from "./plugin.ts";
@@ -23,6 +23,10 @@ export const ensureUpPlugin: Plugin = {
         ctx.log(line);
       },
     });
+  },
+  stop(ctx) {
+    stopEnsureUpBeat(ctx.home);
+    last.delete(ctx.home);
   },
   status: (c) => (ensureUpOff(c.home) ? "off" : ""),
 };

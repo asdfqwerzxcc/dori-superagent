@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnExec } from "../src/runtime/exec.ts";
 import { Store } from "../src/store.ts";
 import type { Lane, LaneVerdict } from "../src/store-types.ts";
 import { World, href } from "./fake.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export const git = async (cwd: string, ...args: string[]): Promise<string> => {
   const r = await spawnExec("git", ["-C", cwd, ...args]);
@@ -50,7 +50,7 @@ export const saveVerdict = (
  * `merge: false`) the PR landing as a merge commit on main, exactly the state `dori merge` leaves behind.
  */
 export async function fixture(opts: FixtureOptions = {}) {
-  const root = mkdtempSync(join(tmpdir(), "dori-done-landed-"));
+  const root = tempDir("dori-done-landed-");
   const repo = join(root, "repo");
   const home = join(root, "home");
   mkdirSync(repo, { recursive: true });

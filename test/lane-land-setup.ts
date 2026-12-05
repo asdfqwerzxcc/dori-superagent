@@ -1,11 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Deps } from "../src/harness.ts";
 import type { Lane } from "../src/store-types.ts";
 import { href, type World } from "./fake.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export const base = "a".repeat(40);
 export const tipA = "b".repeat(40);
@@ -22,7 +21,7 @@ const isCheckList = (value: CheckList | GhResult): value is CheckList => Array.i
 
 export function laneFixture(tip = tipA) {
   const { w, d } = setup();
-  const repoPath = mkdtempSync(join(tmpdir(), "dori-lane-land-"));
+  const repoPath = tempDir("dori-lane-land-");
   const repo: Repo = {
     head: base,
     mergeBase: base,

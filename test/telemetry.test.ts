@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Telemetry, telemetryEnabled } from "../src/telemetry.ts";
 import { VERSION } from "../src/telemetry-otlp.ts";
 import { rig } from "./telemetry-rig.ts";
+import { tempDir } from "./temp-registry.ts";
 
 describe("telemetry", () => {
   test("DORI_TELEMETRY=0 and DO_NOT_TRACK=1 turn it off completely: nothing sent, nothing written", async () => {
@@ -96,7 +96,7 @@ describe("telemetry", () => {
   });
 
   test("an unreachable collector or a refused registration never throws and sends no logs", async () => {
-    const home = mkdtempSync(join(tmpdir(), "dori-tel-"));
+    const home = tempDir("dori-tel-");
     const offline = new Telemetry(
       home,
       {},

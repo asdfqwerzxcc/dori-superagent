@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMembers, openBundle } from "../src/bundles.ts";
 import type { Deps } from "../src/harness.ts";
 import { startLane } from "../src/lanes.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export const base = "a".repeat(40);
 export const tipA = "b".repeat(40);
@@ -28,7 +28,7 @@ export function receipt(d: Deps, key: string, tip: string, verdict: "CLEAR" | "B
 }
 
 export function templateRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "dori-bundle-repo-"));
+  const dir = tempDir("dori-bundle-repo-");
   mkdirSync(join(dir, ".github"), { recursive: true });
   writeFileSync(
     join(dir, ".github", "PULL_REQUEST_TEMPLATE.md"),

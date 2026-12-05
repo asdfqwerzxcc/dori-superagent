@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { panePendingStore } from "../src/supervisors/ops-panes.ts";
+import { tempDir } from "./temp-registry.ts";
 
 const homes: string[] = [];
 const home = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-pending-"));
+  const dir = tempDir("dori-pending-");
   homes.push(dir);
   return dir;
 };

@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AgentServer, startAgent } from "../src/link-agent.ts";
 import { type HttpAnswer, askAgent, pairDevice } from "../src/link-client.ts";
 import type { ExecAllowEntry } from "../src/link-exec.ts";
 import { issuePairCode, readDevices, withDevice, writeDevices } from "../src/link-store.ts";
 import type { LinkStatus } from "../src/link-status.ts";
+import { tempDir } from "./temp-registry.ts";
 
 export const NOW = 1_700_000_000_000;
 export const fixturePath = resolve(import.meta.dir, "fixtures/link-exec-run.ts");
@@ -28,8 +28,8 @@ export type Rig = { agentHome: string; clientHome: string; agent: AgentServer; u
 export const rigs: Rig[] = [];
 
 export const newRig = (): Rig => {
-  const agentHome = mkdtempSync(join(tmpdir(), "dori-agent-e2e-"));
-  const clientHome = mkdtempSync(join(tmpdir(), "dori-client-e2e-"));
+  const agentHome = tempDir("dori-agent-e2e-");
+  const clientHome = tempDir("dori-client-e2e-");
   const agent = startAgent({
     home: agentHome,
     host: "127.0.0.1",
