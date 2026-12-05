@@ -1,6 +1,6 @@
 // A background review's record: what to review, which session and process carry it, where its output goes, and the
-// last progress row duty may report. The reviewer process itself runs under REVIEW_DEADLINE_MS in review-exec; this
-// model only makes the two notices happen once.
+// last progress row duty may report. The reviewer process runs under the ceiling's own deadline and idle guard in
+// review-exec; this model only makes the two notices happen once.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync } from "node:fs";
@@ -44,6 +44,14 @@ export type ReviewRunJob = {
   readonly lastOutputAt?: number;
   readonly lastLine?: string;
   readonly bytes?: number;
+  /** Stdout bytes alone, so a stop with an empty stdout is never read as "nothing found". */
+  readonly stdoutBytes?: number;
+  /** The total wall-clock budget the reviewer was given, and when it runs out. */
+  readonly deadlineMs?: number;
+  readonly deadlineAt?: number;
+  readonly idleMs?: number;
+  /** How the run ended: a verdict, the total deadline, the silence guard, or an external kill. */
+  readonly stopReason?: "verdict" | "timeout" | "stalled" | "killed";
   readonly heartbeatAt?: number;
   readonly sha?: string;
   readonly verdict?: "CLEAR" | "BLOCK";
@@ -69,6 +77,7 @@ const optionalString = (value: unknown): boolean => value === undefined || typeo
 const optionalNumber = (value: unknown): boolean =>
   value === undefined || (typeof value === "number" && Number.isFinite(value));
 const optionalStartTime = (value: unknown): boolean => value === null || optionalNumber(value);
+const STOP_REASONS = new Set<NonNullable<ReviewRunJob["stopReason"]>>(["verdict", "timeout", "stalled", "killed"]);
 
 /** A record must hold a job this code may act on; anything else is dropped like a corrupt queue record. */
 function validRunJob(job: ReviewRunJob): boolean {
@@ -90,6 +99,11 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalStartTime(job.startTime) &&
     optionalNumber(job.lastOutputAt) &&
     optionalNumber(job.bytes) &&
+    optionalNumber(job.stdoutBytes) &&
+    optionalNumber(job.deadlineMs) &&
+    optionalNumber(job.deadlineAt) &&
+    optionalNumber(job.idleMs) &&
+    (job.stopReason === undefined || STOP_REASONS.has(job.stopReason)) &&
     optionalNumber(job.heartbeatAt) &&
     optionalNumber(job.finishedAt) &&
     optionalNumber(job.slowNotifiedAt) &&
@@ -173,11 +187,20 @@ export function lastNonEmptyLine(chunk: string): string | undefined {
   return line === undefined ? undefined : line.length > 200 ? `${line.slice(0, 200)}...` : line;
 }
 
-export const progressOf = (job: ReviewRunJob): string => {
-  const stamp =
-    job.lastOutputAt === undefined ? "no output yet" : `last output ${new Date(job.lastOutputAt).toISOString()}`;
+export const progressOf = (job: ReviewRunJob, now: number = Date.now()): string => {
+  const age = job.lastOutputAt === undefined ? "no output yet" : `last output ${duration(now - job.lastOutputAt)} ago`;
+  const deadline =
+    job.deadlineMs === undefined
+      ? ""
+      : `; deadline ${duration(job.deadlineMs)}` +
+        (job.deadlineAt === undefined ? "" : `, ${duration(job.deadlineAt - now)} left`);
+  const stop = job.stopReason === undefined ? "" : `; stopped: ${job.stopReason}`;
+  const empty =
+    job.stopReason !== undefined && (job.stdoutBytes ?? job.bytes ?? 0) === 0
+      ? "; no output at all (0 B) — treat as unverified"
+      : "";
   const line = job.lastLine === undefined ? "" : `; last line ${JSON.stringify(job.lastLine)}`;
-  return `${stamp}; ${job.bytes ?? 0} B captured${line}`;
+  return `${age}; ${job.bytes ?? 0} B captured${deadline}${stop}${empty}${line}`;
 };
 
 /** A worker is only the process this record names: same host, same start time, still alive. */

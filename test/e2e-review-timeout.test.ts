@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 // A real foreground `dori review <PR>` process: a fake gh answers GitHub, and the configured hook sleeps past the
-// deadline, so the CLI must exit non-zero with the reason and leave no receipt for merge to trust.
+// deadline, so the CLI must exit non-zero with the reason and record BLOCK with the diff unverified.
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const head = "c".repeat(40);
 const view = JSON.stringify({ headRefOid: head, title: "t", body: "b", headRefName: "main" });
 
-test("CLI: a foreground review exits non-zero at the deadline and leaves no receipt", async () => {
+test("CLI: a foreground review exits non-zero at the deadline and records BLOCK", async () => {
   const home = mkdtempSync(join(tmpdir(), "dori-review-timeout-"));
   const bin = join(home, "bin");
   mkdirSync(bin);
@@ -50,11 +50,15 @@ test("CLI: a foreground review exits non-zero at the deadline and leaves no rece
   const reviewRun = await run("review", "o/r#124");
   expect(reviewRun.code).toBe(1);
   expect(reviewRun.err).toContain("timed out");
-  expect(reviewRun.err).toContain("no receipt");
-  const receipts = readdirSync(join(home, "receipts"));
-  expect(receipts.filter((name) => name.endsWith(".json"))).toEqual([]);
+  expect(reviewRun.err).toContain("recorded BLOCK");
+  const receipts = readdirSync(join(home, "receipts")).filter((name) => name.endsWith(".json"));
+  expect(receipts).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(home, "receipts", receipts[0]!), "utf8"))).toMatchObject({
+    verdict: "BLOCK",
+    sha: head,
+  });
 
   const merge = await run("merge", "o/r#124", "--dry-run");
   expect(merge.code).toBe(2);
-  expect(merge.err).toContain("MERGE_REFUSED no review receipt");
+  expect(merge.err).toContain(`MERGE_REFUSED review at ${head.slice(0, 12)} is BLOCK`);
 });

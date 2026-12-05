@@ -8,8 +8,16 @@ import { gh, headSha, parsePr } from "./gate.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { loadHooks, loadReviewSettings, substitute } from "./hooks.ts";
 import { Refusal } from "./refusal.ts";
-import { execReview, reviewTimeoutFromEnv, timeoutReason, type ReviewTimeout } from "./review-exec.ts";
+import {
+  execReview,
+  reviewIdleFromEnv,
+  reviewTimeoutFromEnv,
+  timeoutReason,
+  type ReviewTimeout,
+} from "./review-exec.ts";
 import { laneReview } from "./review-source.ts";
+import { recordStoppedReview, ReviewTimeoutError } from "./review-stopped.ts";
+import type { ExecOptions } from "./runtime/exec.ts";
 import {
   removeReviewSandbox,
   REVIEWER_TOOLS,
@@ -18,23 +26,13 @@ import {
   type ReviewSandbox,
 } from "./review-sandbox.ts";
 import { capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
-import type { ExecOptions } from "./runtime/exec.ts";
 import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 
 /** Windows caps one CreateProcess command line near 32,767 chars; leave room for the executable and its flags. */
 const HOOK_ARGV_LIMIT = 30_000;
 
-/** A timeout with its outcome, so a failed kill is retried and the row names the kept partial-output file. */
-export class ReviewTimeoutError extends Error {
-  constructor(
-    message: string,
-    readonly diagnostic: string | undefined,
-    readonly outcome: ReviewTimeout,
-  ) {
-    super(message);
-  }
-}
+export { ReviewTimeoutError };
 
 const argvLength = (argv: readonly string[]): number => argv.reduce((total, part) => total + part.length + 1, 0);
 
@@ -45,11 +43,10 @@ export type ReviewOptions = {
   readonly onHead?: (sha: string) => void;
   /** A line while the reviewer is still running; defaults to stderr so a foreground review is never silent. */
   readonly onProgress?: (line: string) => void;
-  /** Overrides the 10-minute reviewer deadline (tests and a deliberately longer hook). */
+  /** Overrides the ceiling's wall clock and the 30-minute silence guard for one run (tests, a longer hook). */
   readonly timeoutMs?: number;
-  /** Overrides the 30-second cadence of progress lines. */
+  readonly idleMs?: number;
   readonly progressMs?: number;
-  /** The reviewer process as it spawns, so the background worker can record it for a dead-worker cleanup. */
   readonly onSpawn?: (pid: number | undefined) => void;
 };
 
@@ -155,11 +152,13 @@ export async function review(
       stdin = text;
     }
     const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
+    const idleMs = opts.idleMs ?? reviewIdleFromEnv();
     const deadlineAt = Date.now() + limitMs;
     const label = `review ${pr.id} at ${sha.slice(0, 12)}`;
     const runReviewer = (name: string, runCmd: string, runArgv: readonly string[], runStdin?: string) =>
       execReview(d.exec, runCmd, runArgv, execOptions(runStdin), {
         timeoutMs: deadlineAt - Date.now(),
+        idleMs,
         label: `${label} (${name})`,
         ...(opts.onProgress === undefined ? {} : { onProgress: opts.onProgress }),
         ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
@@ -179,6 +178,7 @@ export async function review(
       const current = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
       const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
       const diagnostic = partial === "" ? undefined : saveOutput(partial, "timeout", true);
+      recordStoppedReview(d, pr.id, sha, hook ? "hook" : (model ?? "default"), name, out, diagnostic);
       const saved = diagnostic === undefined ? "" : `; partial output saved to ${diagnostic}`;
       const orphan =
         out.killed || out.exited || out.pid === undefined ? "" : `; reviewer pid ${out.pid} may still be running`;

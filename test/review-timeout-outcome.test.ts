@@ -56,7 +56,7 @@ describe("timeout outcomes", () => {
     expect(group).toBe(true);
   });
 
-  test("a reviewer that prints VERDICT then stalls leaves no receipt", async () => {
+  test("a reviewer that prints VERDICT then stalls records BLOCK, never CLEAR", async () => {
     const { w, d } = setup();
     gh(w);
     w.reviewer = (_argv, options) => {
@@ -66,8 +66,8 @@ describe("timeout outcomes", () => {
     await expect(
       review(d, "o/r#91", undefined, { timeoutMs: 60, progressMs: 10, onProgress: () => {} }),
     ).rejects.toThrow("timed out");
-    expect(d.store.receipt("o/r#91", head)).toBeUndefined();
-    await expect(mergeGate(d, "o/r#91", { dryRun: true })).rejects.toThrow("no review receipt");
+    expect(d.store.receipt("o/r#91", head)?.verdict).toBe("BLOCK");
+    await expect(mergeGate(d, "o/r#91", { dryRun: true })).rejects.toThrow(`review at ${head.slice(0, 12)} is BLOCK`);
     const files = transcripts(d.store.root);
     expect(files).toHaveLength(1);
     expect(readFileSync(join(d.store.root, "receipts", files[0]!), "utf8")).toContain("VERDICT: CLEAR");

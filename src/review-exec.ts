@@ -1,55 +1,48 @@
-// One reviewer process under a deadline: progress lines while it runs, a tree kill at the deadline, and a timeout
-// result instead of a promise that may never settle. A timeout is not a verdict, so the caller writes no receipt.
+// One reviewer process under a deadline and an idle guard: progress lines while it runs, a tree kill when it stops
+// earning its time, and a stop result instead of a promise that may never settle. A stop is not a verdict; the caller
+// records it.
 
-import { killReviewTree } from "./review-kill.ts";
+import { killReviewTree, stopReviewer, type KillTree } from "./review-kill.ts";
 import { stopOnSignals } from "./review-signals.ts";
 import { duration, REVIEW_PROGRESS_MS } from "./review-run.ts";
+import type { ReviewTimeout } from "./review-timeout.ts";
 import type { Exec, ExecOptions, ExecResult, SpawnedProcess } from "./runtime/exec.ts";
+import { REVIEW_CEILING } from "./worker-limits.ts";
 
-/** How long a killed reviewer gets to report its exit; the timeout stands whether or not it does. */
+export type { KillTree, ReviewTimeout };
+export { timeoutReason } from "./review-timeout.ts";
+
+/** How long a killed reviewer gets to report its exit; the stop stands whether or not it does. */
 const KILL_GRACE_MS = 250;
-/** The default deadline for the built-in reviewer: long enough for one large diff, short enough to fail a stalled call. */
-export const REVIEW_DEADLINE_MS = 600_000;
-
+/** The deadline is the review ceiling's own wall clock, so the prompt and the kill cannot drift apart. */
+export const REVIEW_CEILING_MS = REVIEW_CEILING.wallMinutes * 60_000;
+/** A reviewer that emits nothing for this long is stalled, not merely slow. */
+export const REVIEW_IDLE_MS = 30 * 60_000;
 /** setTimeout's ceiling: a larger delay is clamped to about 1 ms by the platform. */
 export const MAX_REVIEW_TIMEOUT_MS = 2_147_483_647;
 
-/** `DORI_REVIEW_TIMEOUT_MS` when positive, else the 10-minute default; clamped to the timer ceiling. */
-export function reviewTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): number {
-  const ms = Number(env["DORI_REVIEW_TIMEOUT_MS"]);
-  if (!Number.isFinite(ms) || ms < 1) return REVIEW_DEADLINE_MS;
-  return Math.min(ms, MAX_REVIEW_TIMEOUT_MS);
-}
-
-/** A timeout names what was stopped: `spawned` separates an exhausted deadline from a killed run. */
-export type ReviewTimeout = {
-  readonly kind: "timeout";
-  /** False when no process was started at all: the deadline was already exhausted. */
-  readonly spawned: boolean;
-  /** True once the exec reported its process handle through onSpawn. */
-  readonly reported: boolean;
-  /** True only when a stop reported success: the tree kill, or the direct kill fallback. */
-  readonly killed: boolean;
-  /** True when the exec settled during the kill grace: the process is gone, but it was not killed. */
-  readonly exited: boolean;
-  /** The reported pid, so a failed kill can still be named and retried. */
-  readonly pid?: number;
-  /** The last stop failure reason, when the kill did not succeed. */
-  readonly killError?: string;
-  readonly elapsedMs: number;
-  readonly bytes: number;
-  readonly stdout: string;
-  readonly stderr: string;
+const positiveOr = (raw: string | undefined, fallback: number): number => {
+  const ms = Number(raw);
+  return Number.isFinite(ms) && ms >= 1 ? Math.min(ms, MAX_REVIEW_TIMEOUT_MS) : fallback;
 };
 
-export type ReviewExecOutcome = { readonly kind: "exit"; readonly result: ExecResult } | ReviewTimeout;
+/** `DORI_REVIEW_TIMEOUT_MS` when positive, else the review ceiling's wall clock; clamped to the timer ceiling. */
+export function reviewTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  return positiveOr(env["DORI_REVIEW_TIMEOUT_MS"], REVIEW_CEILING_MS);
+}
 
-/** Stops one reviewer tree; injectable so a test can make the kill itself fail. */
-export type KillTree = (pid: number) => { readonly ok: boolean; readonly why?: string };
+/** `DORI_REVIEW_IDLE_MS` when positive, else 30 minutes; clamped to the timer ceiling. */
+export function reviewIdleFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  return positiveOr(env["DORI_REVIEW_IDLE_MS"], REVIEW_IDLE_MS);
+}
+
+export type ReviewExecOutcome = { readonly kind: "exit"; readonly result: ExecResult } | ReviewTimeout;
 
 export type ReviewExecOptions = {
   /** Milliseconds until the kill; zero or less reports a timeout without spawning. */
   readonly timeoutMs: number;
+  /** Milliseconds of silence until the kill; defaults to DORI_REVIEW_IDLE_MS, never past the total deadline. */
+  readonly idleMs?: number;
   /** Named in every progress line, e.g. `review o/r#17 at bed03f5f`. */
   readonly label: string;
   readonly progressMs?: number;
@@ -58,21 +51,6 @@ export type ReviewExecOptions = {
   /** Defaults to killReviewTree. A kill that throws or fails falls back to the direct process kill. */
   readonly killTree?: KillTree;
 };
-
-/** One sentence for the caller's error: what timed out, with how much budget, and whether anything was stopped. */
-export function timeoutReason(name: string, out: ReviewTimeout, deadlineMs: number, remainingMs: number): string {
-  const budget = `deadline ${duration(deadlineMs)}, ${duration(Math.max(0, remainingMs))} left`;
-  if (!out.spawned)
-    return `the review deadline was already exhausted before the ${name} started (${budget}); nothing was spawned and no receipt was written`;
-  if (!out.reported)
-    return `the ${name} hit the deadline before reporting a process (${budget}); no receipt was written`;
-  const stop = out.killed
-    ? "killed it"
-    : out.exited
-      ? "it exited during the kill grace"
-      : `the kill failed, so it may still be running${out.killError === undefined ? "" : ` (${out.killError})`}`;
-  return `the ${name} timed out after ${duration(out.elapsedMs)} with ${out.bytes} B captured (${budget}); ${stop} and no receipt was written`;
-}
 
 /** A caller's sink must not break the run: the capture still holds the output, and a throw would cancel the deadline. */
 const emit = (sink: ((chunk: string) => void) | undefined, chunk: string): void => {
@@ -85,32 +63,11 @@ const emit = (sink: ((chunk: string) => void) | undefined, chunk: string): void 
 
 type StopOutcome = { readonly ok: boolean; readonly why?: string };
 
-/** Ends the reviewer and the tree it started; never throws, so a failing kill cannot stop the timeout. */
-function stop(proc: SpawnedProcess | undefined, killTree: KillTree): StopOutcome {
-  if (proc === undefined) return { ok: false, why: "no process handle" };
-  let why: string | undefined;
-  if (proc.pid !== undefined) {
-    try {
-      const outcome = killTree(proc.pid);
-      if (outcome.ok) return { ok: true };
-      why = outcome.why;
-    } catch (e) {
-      // Fall through to the direct kill: a kill that throws must not stop the timeout.
-      why = e instanceof Error ? e.message : String(e);
-    }
-  }
-  try {
-    proc.kill();
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, why: why ?? (e instanceof Error ? e.message : String(e)) };
-  }
-}
-
 /**
- * Runs `exec` with a deadline. Output still reaches the caller's sinks as it arrives, a still-running process writes a
- * progress line every `progressMs`, and a run past the deadline is killed and returned as `timeout` with its partial
- * output, so the caller can fail loudly without ever mistaking silence for an answer.
+ * Runs `exec` with a total deadline and an idle guard. Output still reaches the caller's sinks as it arrives, a
+ * still-running process writes a progress line every `progressMs`, and a run that goes silent or outlives the deadline
+ * is killed and returned as a stop with its partial output, so the caller can fail loudly without ever mistaking
+ * silence for an answer.
  */
 export async function execReview(
   exec: Exec,
@@ -122,6 +79,8 @@ export async function execReview(
   if (opts.timeoutMs <= 0)
     return {
       kind: "timeout",
+      stopReason: "timeout",
+      lastOutputAgeMs: 0,
       spawned: false,
       reported: false,
       killed: false,
@@ -134,15 +93,24 @@ export async function execReview(
   const started = Date.now();
   const killTree = opts.killTree ?? killReviewTree;
   const progress = opts.onProgress ?? ((line: string) => process.stderr.write(`${line}\n`));
+  const idleMs = Math.min(
+    opts.idleMs !== undefined && opts.idleMs > 0 ? opts.idleMs : reviewIdleFromEnv(),
+    opts.timeoutMs,
+  );
+  // The total deadline always wins a tie: a shorter budget is not an idle guard.
+  const idleArmed = idleMs < opts.timeoutMs;
   let bytes = 0;
   let stdout = "";
   let stderr = "";
+  let lastOutputAt = started;
   let proc: SpawnedProcess | undefined;
-  let timedOut = false;
+  let stopped = false;
+  let stopReason: "timeout" | "stalled" = "timeout";
   let reported = false;
   let killed = false;
   let killError: string | undefined;
   let fire: () => void = () => {};
+  let fireIdle: () => void = () => {};
   const recordStop = (outcome: StopOutcome): void => {
     killed = outcome.ok || killed;
     if (!outcome.ok && outcome.why !== undefined) killError = outcome.why;
@@ -150,26 +118,48 @@ export async function execReview(
   let interrupted = false;
   const cleanupSignals = stopOnSignals(() => {
     interrupted = true;
-    if (reported) recordStop(stop(proc, killTree));
+    if (reported) recordStop(stopReviewer(proc, killTree));
   });
   const deadlineHit = new Promise<"timeout">((resolve) => {
     fire = () => resolve("timeout");
   });
+  const idleHit = new Promise<"stalled">((resolve) => {
+    fireIdle = () => resolve("stalled");
+  });
   const deadline = setTimeout(() => {
-    timedOut = true;
+    stopped = true;
     try {
-      recordStop(stop(proc, killTree));
+      recordStop(stopReviewer(proc, killTree));
     } finally {
       fire();
     }
   }, opts.timeoutMs);
+  const idleBeat = idleArmed
+    ? setInterval(
+        () => {
+          if (stopped || Date.now() - lastOutputAt < idleMs) return;
+          stopped = true;
+          stopReason = "stalled";
+          try {
+            recordStop(stopReviewer(proc, killTree));
+          } finally {
+            fireIdle();
+          }
+        },
+        Math.max(10, Math.min(1_000, Math.floor(idleMs / 4))),
+      )
+    : undefined;
+  idleBeat?.unref?.();
   const beat = setInterval(
     () => {
       const elapsed = Date.now() - started;
+      const idleFor = Date.now() - lastOutputAt;
       try {
         progress(
-          `dori: ${opts.label} still running after ${duration(elapsed)} (${bytes} B captured); ` +
-            `timeout in ${duration(opts.timeoutMs - elapsed)}`,
+          `dori: ${opts.label} still running after ${duration(elapsed)}; deadline ${duration(opts.timeoutMs)} ` +
+            `(${duration(opts.timeoutMs - elapsed)} left); ${bytes} B captured; ` +
+            `${bytes === 0 ? "no output at all yet" : `last output ${duration(idleFor)} ago`}; ` +
+            `stall in ${duration(Math.max(0, idleMs - idleFor))}`,
         );
       } catch {
         // A broken progress sink must not stop the deadline.
@@ -184,17 +174,19 @@ export async function execReview(
       onSpawn: (p) => {
         proc = p;
         reported = true;
-        if (timedOut || interrupted) recordStop(stop(p, killTree));
+        if (stopped || interrupted) recordStop(stopReviewer(p, killTree));
         options?.onSpawn?.(p);
       },
       onStdout: (chunk) => {
         bytes += Buffer.byteLength(chunk, "utf8");
         stdout += chunk;
+        lastOutputAt = Date.now();
         emit(options?.onStdout, chunk);
       },
       onStderr: (chunk) => {
         bytes += Buffer.byteLength(chunk, "utf8");
         stderr += chunk;
+        lastOutputAt = Date.now();
         emit(options?.onStderr, chunk);
       },
     }),
@@ -203,9 +195,10 @@ export async function execReview(
   try {
     const first = await Promise.race([
       pending.then((result) => ({ kind: "exit" as const, result })),
-      deadlineHit.then(() => ({ kind: "timeout" as const })),
+      deadlineHit.then(() => ({ kind: "stop" as const })),
+      idleHit.then(() => ({ kind: "stop" as const })),
     ]);
-    if (first.kind === "exit" && !timedOut) return { kind: "exit", result: first.result };
+    if (first.kind === "exit" && !stopped) return { kind: "exit", result: first.result };
     let exited = false;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const grace = new Promise<undefined>((resolve) => {
@@ -218,15 +211,17 @@ export async function execReview(
         },
         () => {
           // A rejection while the process may still be alive is not an exit: try the kill again.
-          recordStop(stop(proc, killTree));
+          recordStop(stopReviewer(proc, killTree));
         },
       ),
       grace,
     ]);
     clearTimeout(graceTimer);
-    if (!killed && !exited && reported) recordStop(stop(proc, killTree));
+    if (!killed && !exited && reported) recordStop(stopReviewer(proc, killTree));
     return {
       kind: "timeout",
+      stopReason,
+      lastOutputAgeMs: Date.now() - lastOutputAt,
       spawned: true,
       reported,
       exited,
@@ -240,11 +235,12 @@ export async function execReview(
     };
   } catch (e) {
     // An exec that fails after spawning must not leave the reviewer behind: stop its tree, then report.
-    if (reported) recordStop(stop(proc, killTree));
+    if (reported) recordStop(stopReviewer(proc, killTree));
     throw e;
   } finally {
     cleanupSignals();
     clearTimeout(deadline);
     clearInterval(beat);
+    if (idleBeat !== undefined) clearInterval(idleBeat);
   }
 }

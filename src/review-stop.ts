@@ -84,6 +84,7 @@ export async function settleDeadWorker(
   const failed: ReviewRunJob = {
     ...latest,
     state: "failed",
+    ...(latest.reviewerPid === undefined ? {} : { stopReason: "killed" as const }),
     error: latest.error ?? `the review worker (pid ${latest.workerPid}) exited without writing a receipt`,
     finishedAt: d.now(),
   };

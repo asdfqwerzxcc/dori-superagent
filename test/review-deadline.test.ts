@@ -50,7 +50,7 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     expect(d.store.receipt("o/r#80", head)?.verdict).toBe("CLEAR");
   });
 
-  test("a stalled reviewer reports progress, then fails at the deadline with no receipt", async () => {
+  test("a stalled reviewer reports progress, then stops BLOCK with the diff unverified", async () => {
     const { w, d } = setup();
     gh(w);
     w.reviewer = (_argv, options) => {
@@ -69,9 +69,11 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(progress.length).toBeGreaterThan(0);
     expect(progress.join("\n")).toContain("review o/r#81 at aaaaaaaaaaaa (primary reviewer) still running after");
-    expect(progress.join("\n")).toContain("(25 B captured); timeout in");
-    expect(d.store.receipt("o/r#81", head)).toBeUndefined();
-    await expect(mergeGate(d, "o/r#81", { dryRun: true })).rejects.toThrow("no review receipt");
+    expect(progress.join("\n")).toContain("25 B captured; last output");
+    expect(progress.join("\n")).toContain("stall in");
+    expect(d.store.receipt("o/r#81", head)?.verdict).toBe("BLOCK");
+    expect(d.store.receipt("o/r#81", head)?.summary).toContain("Unverified");
+    await expect(mergeGate(d, "o/r#81", { dryRun: true })).rejects.toThrow(`review at ${head.slice(0, 12)} is BLOCK`);
     expect(w.calls.filter((call) => call.cmd === "omo")).toHaveLength(1);
     const timeoutDiagnostics = diagnostics(d.store.root, /\.timeout\.txt$/);
     expect(timeoutDiagnostics).toHaveLength(1);
@@ -90,7 +92,7 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     expect(done.error).toContain("timed out");
     expect(done.lastLine).toContain("still running after");
     expect(readFileSync(done.log, "utf8")).toContain("still running after");
-    expect(d.store.receipt("o/r#82", head)).toBeUndefined();
+    expect(d.store.receipt("o/r#82", head)?.verdict).toBe("BLOCK");
     expect(readRunJob(join(d.store.root, "state", "reviews", "jobs", `${done.job}.json`))?.state).toBe("failed");
   });
 
@@ -104,7 +106,7 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     try {
       const run = await captureIo(() => main(["review", "o/r#83", "--job", started.job.job], d));
       expect(run.code).toBe(1);
-      expect(run.out).toContain(`REVIEW o/r#83 failed error=the primary reviewer timed out`);
+      expect(run.out).toContain(`REVIEW o/r#83 failed stopReason=timeout error=the primary reviewer timed out`);
     } finally {
       if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
       else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
@@ -125,8 +127,8 @@ describe("a large diff is reviewed or fails within the deadline", () => {
       review(d, "o/r#85", undefined, { timeoutMs: 60, progressMs: 10, onProgress: () => {} }),
     ).rejects.toThrow("timed out");
     expect(seenAtSpawn).toBeUndefined();
-    expect(d.store.receipt("o/r#85", head)).toBeUndefined();
-    await expect(mergeGate(d, "o/r#85", { dryRun: true })).rejects.toThrow("no review receipt");
+    expect(d.store.receipt("o/r#85", head)?.verdict).toBe("BLOCK");
+    await expect(mergeGate(d, "o/r#85", { dryRun: true })).rejects.toThrow(`review at ${head.slice(0, 12)} is BLOCK`);
   });
 
   test("a fallback that stalls names the fallback attempt and keeps the primary output", async () => {
@@ -175,7 +177,7 @@ describe("a large diff is reviewed or fails within the deadline", () => {
     expect(hookPid).toBeDefined();
     await waitForExit(hookPid);
     expect(hookPid !== undefined && pidAlive(hookPid)).toBe(false);
-    expect(d.store.receipt("o/r#87", head)).toBeUndefined();
+    expect(d.store.receipt("o/r#87", head)?.verdict).toBe("BLOCK");
   });
 
   test("the timeout diagnostic keeps the head and tail of a long transcript", async () => {
