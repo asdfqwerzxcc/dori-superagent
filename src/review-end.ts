@@ -56,12 +56,17 @@ export async function fail(
   const line = job.lastLine === undefined ? "" : `; last line ${JSON.stringify(job.lastLine)}`;
   const detail = `${error}${line}`;
   if (job.lane !== undefined) {
+    // A CLEAR that landed while this attempt ran (an attest, a stale writer) is cleared again before the failure lands.
+    d.store.clearLaneClears(job.lane, job.sha);
     try {
       const evidence = [job.prompt, ...(job.diffPath === undefined ? [] : [job.diffPath])];
       await recordFailedReview(d, job.lane, { verdict: stop, detail, evidence });
     } catch (e) {
       process.stderr.write(`dori: could not record the failed review of lane ${job.lane} (${firstLine(e)})\n`);
     }
+  } else if (job.pr !== undefined) {
+    // A PR failure has no failure verdict to write: re-clear the head so nothing an earlier attempt wrote can be trusted.
+    d.store.clearReceipt(job.pr, job.sha);
   }
   return { ...job, state: "failed", stop, error: detail, finishedAt: d.now() };
 }
@@ -85,6 +90,12 @@ export async function openRetry(d: Deps, job: ReviewRunJob, events: ReviewRunEve
 }
 
 export async function settle(d: Deps, job: ReviewRunJob, events: ReviewRunEvent[], opts: DrainOptions): Promise<void> {
+  // A superseded job is terminal by replacement, not by failure: its successor is already running, so it is neither
+  // announced to the lead as a failure nor retried into a duplicate reviewer.
+  if (job.superseded === true) {
+    await closeReviewSession(d, job);
+    return;
+  }
   if (await announceRun(d, job))
     events.push({
       ...jobTarget(job),

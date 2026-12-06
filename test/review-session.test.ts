@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { ready, startLane } from "../src/lanes.ts";
-import { reviewRunLines } from "../src/review-supervise.ts";
+import { drainReviewRuns, reviewRunLines } from "../src/review-supervise.ts";
 import { readRunJob, runPath } from "../src/review-run.ts";
 import { parseRef } from "../src/runtime/types.ts";
 import { startLaneReview, startPrReview } from "../src/review-session.ts";
@@ -115,24 +115,32 @@ describe("review session", () => {
     expect(create?.argv).toContain(`--cwd`);
     expect(existsSync(join(dir, "prompt.md"))).toBe(true);
   });
-  test("a restart leaves the old job terminal, so it never blocks the lane again", async () => {
-    const { w, d } = await laneWorld();
+  test("a restart supersedes the old job without failing it, so duty retries nothing", async () => {
+    const { w, d, lead } = await laneWorld();
     const first = await startLaneReview(d, "fix-login", {});
     await startLaneReview(d, "fix-login", { restart: true });
     const old = readRunJob(runPath(d.store.root, first.job.job));
-    expect(old).toMatchObject({ state: "failed", stop: "reviewer_dead", error: "superseded by --restart" });
+    expect(old).toMatchObject({ state: "failed", superseded: true, error: "superseded by --restart" });
+    expect(old?.stop).toBeUndefined();
     expect(old?.closedAt).toBeDefined();
     expect(w.calls.some((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "close")).toBe(true);
+    await drainReviewRuns(d);
+    const settled = readRunJob(runPath(d.store.root, first.job.job));
+    expect(settled?.retryJob).toBeUndefined();
+    expect(lead.received.filter((m) => m.startsWith("[REVIEW lane fix-login] failed"))).toEqual([]);
   });
-  test("a lane that moved to a new tip supersedes the old review instead of reporting it", async () => {
-    const { w, d, repo } = await laneWorld();
+  test("a lane that moved to a new tip supersedes the old review instead of reporting or retrying it", async () => {
+    const { w, d, repo, lead } = await laneWorld();
     const first = await startLaneReview(d, "fix-login", {});
     repo.head = "c".repeat(40);
     const next = await startLaneReview(d, "fix-login", {});
     expect(next.existing).toBe(false);
     expect(next.job.sha).toBe("c".repeat(40));
     const old = readRunJob(runPath(d.store.root, first.job.job));
-    expect(old).toMatchObject({ state: "failed", stop: "reviewer_dead", error: "the lane moved to a new tip" });
+    expect(old).toMatchObject({ state: "failed", superseded: true, error: "the lane moved to a new tip" });
     expect(w.calls.some((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "close")).toBe(true);
+    await drainReviewRuns(d);
+    expect(readRunJob(runPath(d.store.root, first.job.job))?.retryJob).toBeUndefined();
+    expect(lead.received.filter((m) => m.startsWith("[REVIEW lane fix-login] failed"))).toEqual([]);
   });
 });

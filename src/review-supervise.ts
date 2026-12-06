@@ -1,6 +1,6 @@
-// Duty's half of a review session: read the pane, keep its last row as progress, take the verdict the reviewer wrote,
-// record the receipt, close the pane. A pane that goes silent or dies is a failure record, never a pass, and its one
-// retry is a new session.
+// Duty's half of a review session: read the pane, keep its last row as progress, take the verdict the reviewer printed
+// there or wrote to verdict.txt, record the receipt, close the pane. A pane that goes silent or dies is a failure
+// record, never a pass, and its one retry is a new session.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,17 +30,45 @@ import { scanVerdicts } from "./verdict.ts";
 const SCREEN_LINES = 80;
 
 /**
- * The verdict the reviewer wrote to `verdict.txt`. The prompt names the review directory, but a reviewer that saves
- * from its own checkout puts the file next to that checkout, so the recorded `verdictAt` path is read too.
+ * omo draws transcript output behind one gutter column, so a verdict the reviewer printed arrives as ` VERDICT: CLEAR`
+ * unless the pane is read unwrapped, while `scanVerdicts` ignores every indented line. Removing that one gutter space
+ * restores the reviewer's own column; anything the reviewer indented further, and every bullet, stays indented and never
+ * decides.
+ */
+const stripGutter = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => (line.startsWith(" ") ? line.slice(1) : line))
+    .join("\n");
+
+/**
+ * The verdict the reviewer printed on its pane, the primary source: a reviewer that prints `VERDICT: CLEAR|BLOCK` must
+ * not have it lost because the file was not written, not found, or written to another path.
+ */
+function verdictOnScreen(screen: string): "CLEAR" | "BLOCK" | undefined {
+  for (const text of [outputRegion(screen), outputRegion(stripGutter(screen))]) {
+    const scan = scanVerdicts(text);
+    if (scan.kind === "verdict") return scan.verdict;
+  }
+  return undefined;
+}
+
+/**
+ * The verdict the reviewer wrote to `verdict.txt`, the second source. The prompt names the review directory, but a
+ * reviewer that saves from its own checkout puts the file next to that checkout, so the recorded `verdictAt` path is
+ * read too. A file written through a terminal-safe path can carry the same gutter, so both forms are read.
  */
 function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | undefined {
   const paths = [join(job.dir, "verdict.txt"), ...(job.verdictAt === undefined ? [] : [job.verdictAt])];
   for (const path of paths) {
     if (!existsSync(path)) continue;
     try {
-      const scan = scanVerdicts(readFileSync(path, "utf8"));
-      if (scan.kind === "verdict") return scan.verdict;
-      if (scan.kind === "ambiguous") return undefined;
+      const text = readFileSync(path, "utf8");
+      for (const form of [text, stripGutter(text)]) {
+        const scan = scanVerdicts(form);
+        if (scan.kind === "verdict") return scan.verdict;
+        if (scan.kind === "ambiguous") return undefined;
+      }
     } catch {
       // An unreadable verdict file is retried next pass.
     }
@@ -75,18 +103,6 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
       continue;
     }
     const rt = d.runtimes.for(ref);
-    const verdict = verdictInFile(listed);
-    if (verdict !== undefined) {
-      let done: ReviewRunJob;
-      try {
-        done = await recordVerdict(d, listed, verdict);
-      } catch (e) {
-        done = await fail(d, listed, "reviewer_dead", `the verdict ${verdict} could not be recorded: ${firstLine(e)}`);
-      }
-      writeRunJob(d.store.root, done);
-      await settle(d, done, events, opts);
-      continue;
-    }
     let status: string;
     let probeError: unknown;
     try {
@@ -119,6 +135,21 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
       screen = await rt.read(ref, SCREEN_LINES);
     } catch {
       screen = "";
+    }
+    // The pane is read once per pass and its text is scanned before the file: a printed verdict is never lost to a
+    // missing, unwritten or misplaced verdict.txt.
+    const printed = verdictOnScreen(screen);
+    const verdict = printed ?? verdictInFile(listed);
+    if (verdict !== undefined) {
+      let done: ReviewRunJob;
+      try {
+        done = await recordVerdict(d, listed, verdict);
+      } catch (e) {
+        done = await fail(d, listed, "reviewer_dead", `the verdict ${verdict} could not be recorded: ${firstLine(e)}`);
+      }
+      writeRunJob(d.store.root, done);
+      await settle(d, done, events, opts);
+      continue;
     }
     const digest = outputRegion(screen);
     const moved = digest !== "" && digest !== listed.screen;
@@ -168,11 +199,13 @@ export function reviewRunLines(d: Deps, all = false): string[] {
     const elapsed = duration(Math.max(0, d.now() - job.startedAt));
     const where = job.session === undefined ? "pane=none" : `pane=${job.session}`;
     const outcome =
-      job.state === "failed"
-        ? ` stop=${job.stop ?? "failed"} error=${JSON.stringify(job.error ?? "")}`
-        : job.state === "done"
-          ? ` verdict=${job.verdict ?? "?"} receipt=${job.receipt ?? "?"}`
-          : "";
+      job.superseded === true
+        ? ` superseded error=${JSON.stringify(job.error ?? "")}`
+        : job.state === "failed"
+          ? ` stop=${job.stop ?? "failed"} error=${JSON.stringify(job.error ?? "")}`
+          : job.state === "done"
+            ? ` verdict=${job.verdict ?? "?"} receipt=${job.receipt ?? "?"}`
+            : "";
     return (
       `REVIEW ${jobLabel(job)} ${job.state} ${elapsed} ${where} ` +
       `last=${JSON.stringify(job.lastLine ?? "no output yet")} job=${job.job}${outcome}`

@@ -26,6 +26,8 @@ export type Plan = {
   readonly diffPath?: string;
   readonly lane?: string;
   readonly pr?: string;
+  /** Both identities of the reviewed diff, so a re-review can drop the CLEAR receipts it supersedes. */
+  readonly ids?: { readonly patchId: string; readonly contentId: string };
 };
 
 type PrView = { headRefOid: string; title?: string; body?: string; headRefName?: string };
@@ -54,7 +56,7 @@ export async function prView(d: Deps, pr: string): Promise<PrView> {
 
 /** The lane's own diff, saved as the artifact `--attest` binds, and a prompt that points at it. */
 export async function planLane(d: Deps, key: string, model: string | undefined): Promise<Plan> {
-  const { tip, base } = await saveLaneDiff(d, key);
+  const { tip, base, patch } = await saveLaneDiff(d, key);
   const lane = d.store.lane(key);
   if (lane === undefined) throw new Refusal(`no lane ${key}`);
   const repo = laneRepo(lane);
@@ -79,7 +81,18 @@ export async function planLane(d: Deps, key: string, model: string | undefined):
     ...(model === undefined ? {} : { model }),
   });
   writeFileSync(promptPath, `${text.trimEnd()}\n`);
-  return { id, sha: tip, dir, promptPath, verdictPath, cwd: repo, lane: key, base, diffPath };
+  return {
+    id,
+    sha: tip,
+    dir,
+    promptPath,
+    verdictPath,
+    cwd: repo,
+    lane: key,
+    base,
+    diffPath,
+    ...(patch.kind === "ok" ? { ids: patch.ids } : {}),
+  };
 }
 
 /** A PR review: the saved lane diff and its checkout when the head is a lane here, else the PR's own diff. */

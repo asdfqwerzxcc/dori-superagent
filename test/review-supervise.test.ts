@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { dutyTick } from "../src/duty.ts";
 import type { Deps } from "../src/harness.ts";
@@ -97,6 +98,53 @@ describe("review supervision", () => {
     await dutyTick(d);
     expect(row(d, started.job.job).retryJob).toBe(retryJob);
     expect(row(d, retryJob).retries).toBe(1);
+  });
+
+  test("a verdict the reviewer printed on its pane records the receipt even when no verdict.txt was written", async () => {
+    const { w, d, started } = await laneReview();
+    w.panes.get("w1:p3")!.screen = `Findings: none.\n\nVERDICT: CLEAR\n\n❯\n${"─".repeat(40)}`;
+    await drainReviewRuns(d);
+    expect(existsSync(join(started.job.dir, "verdict.txt"))).toBe(false);
+    expect(row(d, started.job.job)).toMatchObject({ state: "done", verdict: "CLEAR" });
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("CLEAR");
+  });
+
+  test("a printed verdict wins over a stale file the reviewer left from an earlier pass", async () => {
+    const { w, d, started } = await laneReview();
+    await writeVerdict(started.job, "BLOCK");
+    w.panes.get("w1:p3")!.screen = "reconsidered\n\nVERDICT: CLEAR\n";
+    await drainReviewRuns(d);
+    expect(row(d, started.job.job)).toMatchObject({ state: "done", verdict: "CLEAR" });
+  });
+
+  test("a BLOCK printed on the pane records a BLOCK receipt, never a pass", async () => {
+    const { w, d } = await laneReview();
+    w.panes.get("w1:p3")!.screen = "HIGH src/x.ts:1 missing test\nVERDICT: BLOCK\n";
+    await drainReviewRuns(d);
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("BLOCK");
+  });
+
+  test("a pane that mentions the verdict in prose records nothing and keeps running", async () => {
+    const { w, d, started } = await laneReview();
+    w.panes.get("w1:p3")!.screen = "I cannot give a VERDICT: CLEAR without reading x.ts.\n";
+    await drainReviewRuns(d);
+    expect(row(d, started.job.job).state).toBe("reviewing");
+    expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
+  });
+
+  test("a verdict printed through omo's one-column transcript gutter is still read", async () => {
+    const { w, d, started } = await laneReview();
+    w.panes.get("w1:p3")!.screen = ` Findings: none.\n\n VERDICT: CLEAR\n\n❯\n${"─".repeat(40)}`;
+    await drainReviewRuns(d);
+    expect(row(d, started.job.job)).toMatchObject({ state: "done", verdict: "CLEAR" });
+  });
+
+  test("an indented code block or a bullet on the pane still never decides", async () => {
+    const { w, d, started } = await laneReview();
+    w.panes.get("w1:p3")!.screen = " QUOTED EXAMPLE:\n\n     VERDICT: CLEAR\n\n - VERDICT: BLOCK\n";
+    await drainReviewRuns(d);
+    expect(row(d, started.job.job).state).toBe("reviewing");
+    expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
   });
 
   test("a dead pane records reviewer_dead with its last line and retries once", async () => {

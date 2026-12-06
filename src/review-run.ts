@@ -58,6 +58,8 @@ export type ReviewRunJob = {
   readonly receipt?: string;
   readonly error?: string;
   readonly stop?: "reviewer_timeout" | "reviewer_dead";
+  /** A newer job replaced this one (a restart or a moved tip): it is terminal like a failure, but never retried or announced. */
+  readonly superseded?: true;
   /** 1 on the job a failed review opened in its place; a retry is always a new session, never a resumed one. */
   readonly retries?: number;
   /** The failed job whose one retry this is. */
@@ -106,6 +108,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.closeError) &&
     (job.verdict === undefined || job.verdict === "CLEAR" || job.verdict === "BLOCK") &&
     (job.stop === undefined || job.stop === "reviewer_timeout" || job.stop === "reviewer_dead") &&
+    (job.superseded === undefined || job.superseded === true) &&
     optionalNumber(job.lastOutputAt) &&
     optionalNumber(job.retries) &&
     optionalNumber(job.finishedAt) &&

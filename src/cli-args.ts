@@ -73,8 +73,10 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "post",
   "attest",
   "restart",
+  // Removed review flags stay boolean so `dori review --job` is refused by name, never read as a flag with a value.
   "legacy-kill",
   "background",
+  "job",
   "list",
   // Internal lead-restart worker flag: boolean, with --marker/--go/--go-timeout-ms as its value flags.
   "swap-worker",

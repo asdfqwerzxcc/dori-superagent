@@ -10,12 +10,9 @@ import { jobLabel } from "./review-run.ts";
 import { startLaneReview, startPrReview } from "./review-session.ts";
 import { reviewRunLines } from "./review-supervise.ts";
 
-async function start(
-  d: Deps,
-  target: { readonly lane?: string; readonly pr?: string },
-  model: string | undefined,
-  restart: boolean,
-): Promise<number> {
+async function start(d: Deps, target: { readonly lane?: string; readonly pr?: string }, a: Args): Promise<number> {
+  const model = one(a, "model");
+  const restart = a.flags.has("restart");
   const started =
     target.lane !== undefined
       ? await startLaneReview(d, target.lane, { model, restart })
@@ -24,6 +21,25 @@ async function start(
   const state = started.existing ? "REVIEW_RUNNING" : started.restarted ? "REVIEW_RESTARTED" : "REVIEW_STARTED";
   console.log(`${state} ${jobLabel(job)} job=${job.job} pane=${job.session ?? "?"} prompt=${job.prompt}`);
   return 0;
+}
+
+/** Flags a still-documented script or prompt might pass; a review session never reads them, so accepting them silently would lie. */
+const REMOVED_REVIEW_FLAGS: readonly { readonly flag: string; readonly why: string }[] = [
+  {
+    flag: "background",
+    why: "every review is a session duty supervises and the command returns at once",
+  },
+  {
+    flag: "job",
+    why: "`dori review --list` shows the job, and each start prints its job id",
+  },
+  { flag: "legacy-kill", why: "`--restart` closes the live reviewer and opens a new one" },
+];
+
+/** A removed flag is a refusal naming its replacement, never a silently ignored word. */
+function refuseRemovedFlags(a: Args): void {
+  for (const { flag, why } of REMOVED_REVIEW_FLAGS)
+    if (a.flags.has(flag)) throw new Refusal(`--${flag} was replaced: ${why}; drop --${flag}`);
 }
 
 async function attestCommand(d: Deps, a: Args, x: string | undefined, lane: string | undefined): Promise<number> {
@@ -58,12 +74,13 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
     return 0;
   }
   if (a.flags.has("attest")) return attestCommand(d, a, x, lane);
+  refuseRemovedFlags(a);
   if (lane !== undefined) {
     if (x !== undefined) throw new Refusal("give a PR or --lane, not both");
-    return start(d, { lane }, one(a, "model"), a.flags.has("restart"));
+    return start(d, { lane }, a);
   }
   const target = need(x, "PR or lane key");
-  if (isPrId(target)) return start(d, { pr: target }, one(a, "model"), a.flags.has("restart"));
+  if (isPrId(target)) return start(d, { pr: target }, a);
   if (!/^[a-z][a-z0-9-]{1,40}$/.test(target)) throw new Refusal(`unknown review target ${target}`);
-  return start(d, { lane: target }, one(a, "model"), a.flags.has("restart"));
+  return start(d, { lane: target }, a);
 }

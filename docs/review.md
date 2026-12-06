@@ -32,7 +32,7 @@ lane that committed nothing closes without a receipt and without a PR.
 the lane's pane there. The lane commits and the reviewer reads that worktree; `laneRepo` resolves to it. A lane started
 from a directory that is not a repository uses the harness checkout `$DORI_HOME/src` as its main checkout, as before.
 
-`dori review --lane <key> [--model M] [--restart] [--legacy-kill]` then:
+`dori review --lane <key> [--model M] [--restart]` then:
 
 1. takes the merge-base of the recorded base and the current tip in the lane's worktree, so a moved branch still reviews
    only the lane's work;
@@ -54,13 +54,13 @@ reviewer decides, `verdict.txt`.
 The review runs in its own session, never as a `task`/subagent child of the lead pane: `dori review --lane <key>` or
 `dori review <owner/repo#N>` opens a tab, starts the reviewer there, prints `REVIEW_STARTED ...` and returns.
 The reviewer's cwd is its review directory, and a lane PR is reviewed from the saved lane diff and the lane's checkout.
- a lane PR (head branch `lane/<key>` with a saved diff at that head) is rendered from
+A lane PR (head branch `lane/<key>` with a saved diff at that head) is rendered from
 `prompts/review-lane.md` with the saved lane diff and the lane's brief, and every other PR from `prompts/review.md` with
 the `gh pr diff`. A lane PR never calls `gh pr diff`, so a gh diff outage cannot block it, and its prompt's base is the
 base the saved diff was generated from (its request/receipt, else the lane's merge-base), not the lane's start commit. A
 brief larger than 12k characters is cut in the middle but the lane contract footer `dori start` appends is kept whole.
-It starts one interactive reviewer session (there is no `omo -p` path) which writes `VERDICT: CLEAR|BLOCK` to
-`verdict.txt`; duty turns that into the PR receipt, or the lane receipt through the attest binding. The PR head must
+It starts one interactive reviewer session (there is no `omo -p` path) which prints `VERDICT: CLEAR|BLOCK` on its pane
+and writes it to `verdict.txt`; duty turns either into the PR receipt, or the lane receipt through the attest binding. The PR head must
 equal the lane tip. The reviewer checks the change against the lane's contract (or the
 PR's stated goal): correctness, regressions, missing tests for changed behaviour, security (secrets, injection, unsafe
 shell use) and scope creep; style nits a formatter would fix are ignored. A numbered requirement (`rN`) with no change
@@ -102,7 +102,8 @@ never blocks and a HIGH or MEDIUM finding never clears. `prompts/review.md` and 
 of truth.
 
 `state/reviews/jobs/<job>.json` holds the job (`starting`, `reviewing`, `done`, `failed`), the pane's ref, the review
-directory, the prompt and diff paths, the last screen row, the verdict or the failure and its `stop`, and the retry links.
+directory, the prompt and diff paths, the last screen row, the verdict or the failure and its `stop`, the `superseded`
+marker a restart or a moved tip leaves, and the retry links.
 `dori review --list` prints the active and recent rows and `dori status` adds one `REVIEW ...` line per active job. A
 second start for the same lane tip or PR head while a session is live prints `REVIEW_RUNNING ...` and opens nothing.
 
@@ -110,30 +111,29 @@ A start is a bounded handshake, not a review deadline: a session that never repo
 failed with `reviewer_dead`. The once-only slow and announced notices use exclusive `<job>.slow`/`<job>.announced`
 markers, and terminal rows are pruned (20 kept, 7 days; running rows are preserved).
 
-The reviewer process is bounded: `dori review` (foreground and background alike) kills it at the review ceiling's wall
-clock, 2 hours (`DORI_REVIEW_TIMEOUT_MS` raises or lowers it for one run), stops it as `stalled` when it emits no output
-for 30 minutes (`DORI_REVIEW_IDLE_MS` overrides that), and writes one progress line every 30 seconds naming the total
-deadline, the remaining budget, the bytes captured and the age of the last output. A stopped background job is `failed`
-with its `stopReason` (`timeout`, `stalled` or `killed`) and the progress line stays in its row and log; `dori review
---list` shows the same fields for a live row and the failure notice carries them. The foreground command exits non-zero
-with the same reason. A stop is never a verdict and never CLEAR: the captured output is kept in
-`receipts/<pr>@<sha>-<uuid>.timeout.txt` (the same 64 KB head-and-tail cap as the full
-review text, so an early error is not lost), and a BLOCK receipt is written whose summary names the guard
-(`stalled` or `timeout`) and lists the whole diff as `Unverified`; a stop with zero bytes of stdout says
-`no output at all (0 B) — treat as unverified`. The in-flight attempt already cleared the head's receipt, so the gate
-cannot read silence as CLEAR. The reason names the attempt (primary or fallback), the deadline
-and the remaining budget, and whether the reviewer was actually stopped; a deadline already exhausted before the fallback
-starts is reported as such, not as a kill. The deadline is a watchdog for one
-reviewer process, not the reviewer's own budget: duty still never kills, shortens or fails a review for its age, and the
-reviewer itself stops at the review ceiling (2 hours or 250000 tokens, whichever comes first; the token count is the
-reviewer's own session count, not a harness counter). A partial review is never CLEAR, and a hook that needs longer than
-the default raises `DORI_REVIEW_TIMEOUT_MS`. A review that outlives two hours (only possible with a raised deadline) is
-reported to the lead once with its last output line and the log path. A dead worker is checked against the sha recorded
-before the reviewer ran: if the receipt exists the job is done, and only a dead worker without that receipt fails (once,
-with the log path). A recorded reviewer pid that still matches its start time is killed first. A pid whose start time
-cannot be read is unknown, not dead; a record from another host is skipped. Free
-memory, not a clock, decides admission: one reviewer needs about 500 MB, and a start is refused while `memFreePct < 10`
-or `memFreeMb < 700`, or while the number of live reviews already equals `memFreeMb / 500`.
+The reviewer is a supervised session, so duty never kills it for its age. Duty watches the pane on every pass: a review
+past the slow mark (the review ceiling's wall clock, 2 hours) is reported to the lead once and left running, and a pane
+that shows no new output for 30 minutes (`REVIEW_STALL_MS`) is `reviewer_timeout` while a pane that closes without a
+verdict is `reviewer_dead`. Either failure writes a non-CLEAR receipt for a lane and opens exactly one new session in its
+place (`review-retried`); a PR failure has no receipt to write and only clears the head. A session that never reports a
+pane within 60 seconds (`REVIEW_LAUNCH_MS`) is a failed launch, not a slow review. The reviewer's own ceiling (2 hours
+or 250000 tokens, whichever comes first; the token count is the reviewer's own session count, not a harness counter) is
+where it stops at a safe point and lists what stayed unverified. There is no watchdog for one reviewer process, no
+`DORI_REVIEW_TIMEOUT_MS`/`DORI_REVIEW_IDLE_MS` override, no fallback attempt and no captured `.timeout.txt`: a stall or
+a death is a failure record plus the one retry, never a partial pass.
+
+The reviewer prints its `VERDICT:` line on the pane and duty reads it there before the file. A verdict that was printed
+is never lost because `verdict.txt` was not written, not found, or written to an unexpected path; the file
+(`<dir>/verdict.txt`, or the recorded `verdictAt` when the reviewer saved beside its own checkout) is the second source.
+The pane carries omo's one-column transcript gutter (` VERDICT: CLEAR`), which duty strips before scanning, so the
+reviewer's own column is what decides while an example the reviewer indented further or put in a list still never does.
+The in-flight attempt already cleared the receipt at the head, so a failure can never leave an earlier CLEAR behind.
+Free memory, not a clock, decides admission: one reviewer needs about 500 MB, and a start is refused while
+`memFreePct < 10` or `memFreeMb < 700`, or while the number of live reviews already equals `memFreeMb / 500`.
+
+A restart (`--restart`) or a lane that moved to a new tip supersedes the live job: its pane is closed and its row is
+marked `superseded`, not failed. A superseded job is never announced to the lead as a failure and never opens a retry,
+so a newer session never races a duplicate reviewer.
 
 The lead records the answer as the lane receipt:
 
@@ -171,9 +171,11 @@ that reason. Without an exact receipt (which still gates its tip), close such a 
 
 `dori duty` drains every review session at the end of each pass. It reports `review-starting`/`review-running` with the
 last screen row, `review-slow` once past two hours, and `review-done`/`review-failed` when the receipt or failure lands.
-A verdict in `verdict.txt` is recorded and the pane closed; a pane silent for 30 minutes or gone is `reviewer_timeout` or
-`reviewer_dead` and one new session follows (`review-retried`). Duty never kills a review for its age, never runs
-`omo -p`, never splits a diff, and never writes a partial receipt. A record that cannot be read is dropped.
+The verdict is read off the pane's text first and `verdict.txt` second; the receipt is recorded and the pane closed. A
+pane silent for 30 minutes or gone is `reviewer_timeout` or `reviewer_dead` and one new session follows
+(`review-retried`); a superseded job (a restart, a moved tip) is closed quietly, with no failure notice and no retry.
+Duty never kills a review for its age, never runs `omo -p`, never splits a diff, and never writes a partial receipt. A
+record that cannot be read is dropped.
 
 `dori done` never waits on a live review: while a reviewer session covers the lane's current tip it refuses, naming that
 job. Once the receipt exists, `dori merge <key>` lands the lane. `dori status` shows `review=reviewing` while it runs.
@@ -234,10 +236,11 @@ refusal leaves the lane open and watched.
 
 ## `dori status`
 
-Each lane row ends with `review=reviewed`, `review=queued`, `review=<verdict>` (for example `review=BLOCK`) or
+Each lane row ends with `review=reviewed`, `review=reviewing`, `review=<verdict>` (for example `review=BLOCK`) or
 `review=no receipt`, read from the receipt pinned to the lane's current tip (or one whose patch-id matches the current
-`base..tip`) and the request record at that tip. `reviewed` means a CLEAR receipt covers the tip; `queued` means the lead has a request to answer; any other verdict means that
-receipt refused the tip; `no receipt` means neither.
+`base..tip`) and the live review job at that tip. `reviewed` means a CLEAR receipt covers the tip; `reviewing` means a
+reviewer session is live at the tip and no receipt has landed yet; any other verdict means that receipt refused the tip;
+`no receipt` means none.
 
 ## Limits
 

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
+import { Refusal } from "./refusal.ts";
 
 /** An argv template: element 0 is the command; placeholders are substituted per element and never shell-expanded. */
 export type ArgvTemplate = readonly string[];
@@ -70,6 +71,22 @@ function readConfig(root: string): ReviewSettings {
 
 /** Reads `hooks` from `<root>/config.json`. No file or no `hooks` key = no hooks; other keys are ignored. */
 export const loadHooks = (root: string): Hooks => readConfig(root).hooks;
+
+/**
+ * `hooks.reviewCommand` replaced the built-in reviewer before review sessions existed. A session never reads it, so a
+ * config that still sets it would silently review with the built-in prompt instead of the operator's command: refuse
+ * the start instead of ignoring it.
+ */
+export function refuseIgnoredReviewHook(root: string): void {
+  const parsed = readConfigFile(root);
+  const hooks: unknown = parsed === undefined ? undefined : Reflect.get(parsed, "hooks");
+  if (typeof hooks !== "object" || hooks === null || Array.isArray(hooks)) return;
+  if (Reflect.get(hooks, "reviewCommand") === undefined) return;
+  throw new Refusal(
+    "config.json sets hooks.reviewCommand, which a review session no longer runs; remove the key so the built-in " +
+      "reviewer is used, or run your command yourself and record its verdict with dori review <target> --attest",
+  );
+}
 
 /** Substitutes `{key}`, `{text}` and `{evidence}` inside each element. */
 export function substitute(argv: ArgvTemplate, vars: HookVars): string[] {

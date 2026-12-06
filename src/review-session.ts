@@ -3,6 +3,7 @@
 
 import { shq } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import { refuseIgnoredReviewHook } from "./hooks.ts";
 import { laneReviewTarget } from "./lane-review-target.ts";
 import { planLane, planPr, prView, type Plan } from "./review-plan.ts";
 import { refText } from "./refs.ts";
@@ -36,7 +37,7 @@ function admit(d: Deps, existing: ReviewRunJob | undefined, restart: boolean): {
   return {};
 }
 
-/** Ends a live job that a newer start replaces: closes its pane and marks it failed, so it can never be reported again. */
+/** Ends a live job that a newer start replaces: closes its pane and marks it superseded, so it can never be reported, announced or retried. */
 async function supersede(d: Deps, job: ReviewRunJob, why: string): Promise<void> {
   const ref = job.session === undefined ? undefined : parseRef(job.session);
   if (ref !== undefined)
@@ -47,11 +48,21 @@ async function supersede(d: Deps, job: ReviewRunJob, why: string): Promise<void>
   writeRunJob(d.store.root, {
     ...job,
     state: "failed",
-    stop: "reviewer_dead",
+    superseded: true,
     error: why,
     closedAt: d.now(),
     finishedAt: d.now(),
   });
+}
+
+/**
+ * Clears the receipt a new review supersedes, before the reviewer starts: an in-flight or failed re-review must never
+ * leave the older CLEAR receipt merge-eligible at the same head. A lane is cleared at its tip and for the exact diff;
+ * a PR at the reviewed head, which its verdict is pinned to.
+ */
+function clearSupersededReceipt(d: Deps, planned: Plan): void {
+  if (planned.lane !== undefined) d.store.clearLaneClears(planned.lane, planned.sha, planned.ids);
+  else if (planned.pr !== undefined) d.store.clearReceipt(planned.pr, planned.sha);
 }
 
 /**
@@ -71,6 +82,7 @@ async function open(
         "select a terminal runtime, then run the review again",
     );
   if (replacing !== undefined) await supersede(d, replacing, "superseded by --restart");
+  clearSupersededReceipt(d, planned);
   const record: ReviewRunJob = {
     job: planned.id,
     ...(planned.lane === undefined ? {} : { lane: planned.lane }),
@@ -132,6 +144,7 @@ export async function startLaneReview(
   if (live !== undefined && !sameTip) await supersede(d, live, "the lane moved to a new tip");
   const admitted = admit(d, sameTip ? live : undefined, opts.restart === true);
   if (admitted.existing !== undefined) return { job: admitted.existing, existing: true, restarted: false };
+  refuseIgnoredReviewHook(d.store.root);
   const planned = await planLane(d, key, opts.model);
   return open(d, planned, opts, sameTip ? live : undefined);
 }
@@ -145,5 +158,6 @@ export async function startPrReview(
   const live = prJob(d.store.root, pr, view.headRefOid);
   const admitted = admit(d, live, opts.restart === true);
   if (admitted.existing !== undefined) return { job: admitted.existing, existing: true, restarted: false };
+  refuseIgnoredReviewHook(d.store.root);
   return open(d, await planPr(d, pr, opts.model), opts, live);
 }

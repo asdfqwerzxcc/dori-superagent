@@ -25,8 +25,5 @@
   },
   "test/module-graph.test.ts": {
     "dori-testing/no-flake-masking": 1
-  },
-  "test/review-signals.test.ts": {
-    "dori-testing/no-flake-masking": 1
   }
 }
