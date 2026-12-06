@@ -8,6 +8,7 @@ import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { HOSTNAME } from "./process-identity.ts";
 import { announceRun, claimMarker, pruneRuns, releaseMarker } from "./review-meta.ts";
+import { harvestSessionVerdict } from "./review-harvest.ts";
 import { closeJobSession, settleDeadWorker, stopDeadReviewer } from "./review-stop.ts";
 import {
   activeJobs,
@@ -27,13 +28,13 @@ import {
 export type ReviewRunEvent = {
   readonly pr?: string;
   readonly action:
-    | "review-starting"
-    | "review-running"
-    | "review-slow"
-    | "review-done"
-    | "review-failed"
-    | "review-stopping"
-    | "review-record-dropped";
+  | "review-starting"
+  | "review-running"
+  | "review-slow"
+  | "review-done"
+  | "review-failed"
+  | "review-stopping"
+  | "review-record-dropped";
   readonly detail?: string;
 };
 
@@ -105,6 +106,24 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
     if (launching && elapsed >= launchMs) {
       const latest = readRunJob(runPath(d.store.root, job.job)) ?? job;
       if (latest.workerPid === undefined && (latest.state === "starting" || latest.state === "running")) {
+        const harvested = await harvestSessionVerdict(d, latest);
+        if (harvested !== undefined && "verdict" in harvested) {
+          const done: ReviewRunJob = {
+            ...latest,
+            state: "done",
+            verdict: harvested.verdict,
+            finishedAt: d.now(),
+          };
+          writeRunJob(d.store.root, done);
+          if (await announceRun(d, done))
+            events.push({ pr: done.pr, action: "review-done", detail: `${done.verdict} harvested from the reviewer's verdict file` });
+          await closeJobSession(d, done);
+          continue;
+        }
+        if (harvested !== undefined) {
+          events.push({ pr: latest.pr, action: "review-failed", detail: harvested.failure });
+          continue;
+        }
         const receipt = latest.sha === undefined ? undefined : d.store.receipt(latest.pr, latest.sha);
         if (receipt !== undefined) {
           const done: ReviewRunJob = {
@@ -196,7 +215,7 @@ export function reviewRunLines(d: Deps, all = false): string[] {
       job.deadlineMs === undefined
         ? "deadline=?"
         : `deadline=${duration(job.deadlineMs)}` +
-          (job.deadlineAt === undefined ? "" : ` remaining=${duration(job.deadlineAt - d.now())}`);
+        (job.deadlineAt === undefined ? "" : ` remaining=${duration(job.deadlineAt - d.now())}`);
     const output =
       `bytes=${job.bytes ?? 0}` +
       (job.lastOutputAt === undefined

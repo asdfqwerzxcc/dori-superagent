@@ -63,6 +63,7 @@ describe("invariants-first rule (D3+)", () => {
       sha: "abc",
       title: "t",
       diff: "d",
+      verdictPath: "v",
       ...CEILING_VARS,
     });
     expect(review).toContain(MIRROR_HEAD);
@@ -77,6 +78,7 @@ describe("invariants-first rule (D3+)", () => {
       brief: "brief",
       diff: "d",
       diffPath: "p",
+      verdictPath: "v",
       checkout: "c",
       ...CEILING_VARS,
     });

@@ -22,4 +22,5 @@ Then print exactly one final line, at the start of the line, with <CLEAR|BLOCK> 
 VERDICT: <CLEAR|BLOCK>
 Use CLEAR when there is no HIGH or MEDIUM finding, BLOCK otherwise.
 An entire final line may be wrapped in markdown emphasis only when nothing follows the value; a short reason may follow an unemphasised verdict.
-Do not modify any files and do not touch GitHub; everything you need is above or in your working directory.
+Write that same line into the file `{{verdictPath}}`. dori's duty loop reads that file and records the receipt; without it your review records nothing, and an unwritten verdict is never read as CLEAR.
+Do not modify any other files and do not touch GitHub; everything you need is above or in your working directory.

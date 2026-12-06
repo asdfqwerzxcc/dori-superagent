@@ -132,6 +132,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
       onProgress,
       timeoutMs: limitMs,
       idleMs,
+      ...(initial.verdictPath === undefined ? {} : { verdictPath: initial.verdictPath }),
       ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
     });
     persist({

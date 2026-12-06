@@ -48,6 +48,8 @@ export type ReviewOptions = {
   readonly idleMs?: number;
   readonly progressMs?: number;
   readonly onSpawn?: (pid: number | undefined) => void;
+  /** The file this review's prompt tells the reviewer to write its verdict into; absent for a hook reviewer. */
+  readonly verdictPath?: string;
 };
 
 /** Runs a fresh, non-interactive reviewer session pinned to the PR head and records its verdict as a receipt. */
@@ -101,26 +103,27 @@ export async function review(
       sha,
       title,
       diff: lane?.diff ?? diff,
+      verdictPath: opts.verdictPath ?? "",
       ...CEILING_VARS,
       ...(lane === undefined
         ? {}
         : {
-            key: lane.key,
-            base: lane.base,
-            tip: sha,
-            brief: lane.brief,
-            diffPath: lane.diffPath,
-            checkout: sandbox === undefined ? lane.checkout : join(sandbox.dir, "repo"),
-          }),
+          key: lane.key,
+          base: lane.base,
+          tip: sha,
+          brief: lane.brief,
+          diffPath: lane.diffPath,
+          checkout: sandbox === undefined ? lane.checkout : join(sandbox.dir, "repo"),
+        }),
     };
     const text = prompt(lane === undefined ? "review.md" : "review-lane.md", vars);
     const callbacks =
       opts.onOutput === undefined
         ? undefined
         : {
-            onStdout: (chunk: string) => opts.onOutput?.({ stream: "stdout", chunk }),
-            onStderr: (chunk: string) => opts.onOutput?.({ stream: "stderr", chunk }),
-          };
+          onStdout: (chunk: string) => opts.onOutput?.({ stream: "stdout", chunk }),
+          onStderr: (chunk: string) => opts.onOutput?.({ stream: "stderr", chunk }),
+        };
     // The reviewer runs in its own process group so a POSIX deadline kill reaches its children too; Windows keeps the
     // hidden child and uses taskkill /T.
     const execOptions = (stdin?: string): ExecOptions => ({
@@ -140,7 +143,7 @@ export async function review(
       if (length > HOOK_ARGV_LIMIT)
         throw new Error(
           `hooks.reviewCommand argv is ${length} chars (limit ${HOOK_ARGV_LIMIT}); shorten the hook template instead of ` +
-            `putting {text} or {diff} in argv`,
+          `putting {text} or {diff} in argv`,
         );
       const [hookCmd, ...hookArgv] = parts;
       cmd = hookCmd ?? d.agentCmd;
@@ -197,11 +200,11 @@ export async function review(
     const retryRun =
       scanFirst.kind === "none" && fallback !== undefined && fallback !== model
         ? await runReviewer(
-            fallbackName,
-            d.agentCmd,
-            ["-p", "--no-session", "--tools", REVIEWER_TOOLS, "--model", fallback, "-"],
-            text,
-          ).catch(() => undefined)
+          fallbackName,
+          d.agentCmd,
+          ["-p", "--no-session", "--tools", REVIEWER_TOOLS, "--model", fallback, "-"],
+          text,
+        ).catch(() => undefined)
         : undefined;
     if (retryRun?.kind === "timeout") throw timeoutError(fallbackName, retryRun);
     const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;

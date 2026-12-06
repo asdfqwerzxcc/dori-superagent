@@ -9,7 +9,7 @@ import { CEILING_VARS } from "../src/worker-limits.ts";
 const DIFF = "diff --git a/src/x.ts b/src/x.ts\nindex 1111111..2222222 100644\n--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n";
 
 const review = (): string =>
-  prompt("review.md", { pr: "owner/repo#1", sha: "abc", title: "t", diff: DIFF, ...CEILING_VARS });
+  prompt("review.md", { pr: "owner/repo#1", sha: "abc", title: "t", diff: DIFF, verdictPath: "v", ...CEILING_VARS });
 
 const laneReview = (): string =>
   prompt("review-lane.md", {
@@ -19,6 +19,7 @@ const laneReview = (): string =>
     brief: "brief",
     diff: DIFF,
     diffPath: "p",
+    verdictPath: "v",
     checkout: "c",
     ...CEILING_VARS,
   });

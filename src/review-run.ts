@@ -38,6 +38,8 @@ export type ReviewRunJob = {
   readonly startedAt: number;
   readonly log: string;
   readonly session?: string;
+  /** The file the reviewer writes its verdict line into; duty reads it to record the receipt without the lead. */
+  readonly verdictPath?: string;
   readonly workerPid?: number;
   readonly host?: string;
   readonly startTime?: number | null;
@@ -70,7 +72,9 @@ export type ReviewRunJob = {
 };
 
 export const runsDir = (root: string): string => join(root, "state", "reviews", "jobs");
-export const reviewLogPath = (root: string, job: string): string => join(root, "state", "reviews", `${job}.log`);
+export const reviewLogPath = (root: string, job: string): string => join(root, "state", "reviews", `${job}.log`);/** Where a reviewer session writes its one-line verdict; duty harvests it into the receipt and the job row. */
+export const reviewVerdictPath = (root: string, job: string): string =>
+  join(root, "state", "reviews", `${job}.verdict`);
 export const runPath = (root: string, job: string): string => join(runsDir(root), `${job}.json`);
 
 const optionalString = (value: unknown): boolean => value === undefined || typeof value === "string";
@@ -193,7 +197,7 @@ export const progressOf = (job: ReviewRunJob, now: number = Date.now()): string 
     job.deadlineMs === undefined
       ? ""
       : `; deadline ${duration(job.deadlineMs)}` +
-        (job.deadlineAt === undefined ? "" : `, ${duration(job.deadlineAt - now)} left`);
+      (job.deadlineAt === undefined ? "" : `, ${duration(job.deadlineAt - now)} left`);
   const stop = job.stopReason === undefined ? "" : `; stopped: ${job.stopReason}`;
   const empty =
     job.stopReason !== undefined && (job.stdoutBytes ?? job.bytes ?? 0) === 0

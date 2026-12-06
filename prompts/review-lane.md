@@ -23,4 +23,5 @@ List each finding as: severity (HIGH/MEDIUM/LOW), the named reason when one fits
 Then print exactly one final line:
 VERDICT: CLEAR   (no HIGH or MEDIUM findings; LOW notes may be listed above)
 VERDICT: BLOCK   (at least one HIGH or MEDIUM finding)
-Do not modify any files and do not touch GitHub in any way.
+Write that same line into the file `{{verdictPath}}` with your shell (`printf 'VERDICT: BLOCK\n' > '<verdictPath>'`). dori's duty loop reads that file and records the receipt for the lane; without it your review records nothing, and an unwritten verdict is never read as CLEAR.
+Do not modify any other files and do not touch GitHub in any way.

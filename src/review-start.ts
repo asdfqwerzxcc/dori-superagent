@@ -17,6 +17,7 @@ import {
   REVIEW_MEM_MB,
   reviewLogPath,
   reviewRunId,
+  reviewVerdictPath,
   writeRunJob,
   type ReviewRunJob,
 } from "./review-run.ts";
@@ -125,7 +126,7 @@ export async function startBackgroundReview(
       if (opts.restart === true)
         throw new Refusal(
           `a review for ${pr} is already running (job ${same.job}); --restart only replaces a start that never ` +
-            `wrote its running row`,
+          `wrote its running row`,
         );
       return { job: { ...same, ...(session === undefined ? {} : { session }) }, existing: true, restarted: false };
     }
@@ -149,7 +150,7 @@ export async function startBackgroundReview(
   if (active.length >= slots)
     throw new Refusal(
       `cannot start a review for ${pr}: ${active.length} already running and free memory ${host.memFreePct}% ` +
-        `(${host.memFreeMb} MB) holds ${slots} reviewer(s) at about ${REVIEW_MEM_MB} MB each; wait for one to finish`,
+      `(${host.memFreeMb} MB) holds ${slots} reviewer(s) at about ${REVIEW_MEM_MB} MB each; wait for one to finish`,
     );
   const job = opts.job ?? reviewRunId(pr);
   if (!JOB_RE.test(job)) throw new Refusal(`invalid review job id ${job}`);
@@ -160,6 +161,7 @@ export async function startBackgroundReview(
     state: "starting",
     startedAt: d.now(),
     log: reviewLogPath(d.store.root, job),
+    verdictPath: reviewVerdictPath(d.store.root, job),
   };
   mkdirSync(dirname(record.log), { recursive: true });
   writeRunJob(d.store.root, record);

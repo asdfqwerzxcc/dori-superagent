@@ -162,6 +162,7 @@ describe("family addenda", () => {
       brief: "brief",
       diff: "d",
       diffPath: "p",
+      verdictPath: "v",
       checkout: "c",
       ...CEILING_VARS,
     });
