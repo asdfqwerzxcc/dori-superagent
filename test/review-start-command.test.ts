@@ -44,10 +44,12 @@ describe("review worker command", () => {
 
   test("a background review forwards review settings in the create argv and excludes a token", async () => {
     const previous = process.env["DORI_REVIEW_TIMEOUT_MS"];
+    const previousIdle = process.env["DORI_REVIEW_IDLE_MS"];
     const previousToken = process.env["DORI_DISCORD_TOKEN"];
     const previousPrompts = process.env["DORI_PROMPTS_DIR"];
     const previousTrack = process.env["DO_NOT_TRACK"];
     process.env["DORI_REVIEW_TIMEOUT_MS"] = "1234";
+    process.env["DORI_REVIEW_IDLE_MS"] = "5678";
     process.env["DORI_DISCORD_TOKEN"] = "secret-token";
     process.env["DORI_PROMPTS_DIR"] = "relative/prompts";
     process.env["DO_NOT_TRACK"] = "1";
@@ -58,6 +60,7 @@ describe("review worker command", () => {
         (call) => call.cmd === "herdr" && call.argv[0] === "tab" && call.argv[1] === "create",
       );
       expect(create?.argv).toContain("DORI_REVIEW_TIMEOUT_MS=1234");
+      expect(create?.argv).toContain("DORI_REVIEW_IDLE_MS=5678");
       expect(create?.argv).toContain(`DORI_PROMPTS_DIR=${resolve("relative/prompts")}`);
       expect(create?.argv).toContain("DO_NOT_TRACK=1");
       expect(create?.argv).toContain(`DORI_HOME=${resolve(d.store.root)}`);
@@ -65,6 +68,8 @@ describe("review worker command", () => {
     } finally {
       if (previous === undefined) delete process.env["DORI_REVIEW_TIMEOUT_MS"];
       else process.env["DORI_REVIEW_TIMEOUT_MS"] = previous;
+      if (previousIdle === undefined) delete process.env["DORI_REVIEW_IDLE_MS"];
+      else process.env["DORI_REVIEW_IDLE_MS"] = previousIdle;
       if (previousToken === undefined) delete process.env["DORI_DISCORD_TOKEN"];
       else process.env["DORI_DISCORD_TOKEN"] = previousToken;
       if (previousPrompts === undefined) delete process.env["DORI_PROMPTS_DIR"];

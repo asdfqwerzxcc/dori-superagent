@@ -27,6 +27,7 @@ const CLI = join(import.meta.dir, "cli.ts");
 /** The review settings the worker reads; a token or other secret must not land in the pane's create argv. */
 const REVIEW_ENV = [
   "DORI_REVIEW_TIMEOUT_MS",
+  "DORI_REVIEW_IDLE_MS",
   "DORI_AGENT_CMD",
   "DORI_PROMPTS_DIR",
   "DORI_RUNTIME",
