@@ -179,7 +179,7 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return r.ok ? 0 : 1;
     }
     case "status":
-      await status(d);
+      await status(d, { all: a.flags.has("all") });
       return 0;
     case "tests":
       return runTests(d, a);

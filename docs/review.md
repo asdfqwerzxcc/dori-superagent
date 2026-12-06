@@ -256,10 +256,17 @@ refusal leaves the lane open and watched.
 
 ## `dori status`
 
+Every open lane is listed, then the 30 most recently active closed ones (`done`/`dropped`) behind one summary line,
+`... <n> older closed lanes; dori status --all shows the full list`; `dori status --all` prints the whole history.
+Every lane's pane is placed from a single pane listing per runtime, so the table does not cost one subprocess per
+record, and a closed lane is read from its record and receipts alone. An open lane whose pane is gone is printed as
+`STALE <key>=<ref>: pane not found`; a pane running outside its worktree still prints `MISMATCH <key>: ...`.
+
 Each lane row ends with `review=reviewed`, `review=queued`, `review=<verdict>` (for example `review=BLOCK`) or
 `review=no receipt`, read from the receipt pinned to the lane's current tip (or one whose patch-id matches the current
 `base..tip`) and the request record at that tip. `reviewed` means a CLEAR receipt covers the tip; `queued` means the lead has a request to answer; any other verdict means that
-receipt refused the tip; `no receipt` means neither.
+receipt refused the tip; `no receipt` means neither. A closed lane's `review=` column is read from the receipt pinned to
+the tip it closed with, without a git call: a closed lane can take no new review.
 
 ## Limits
 

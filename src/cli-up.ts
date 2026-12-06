@@ -2,8 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shq } from "./delivery.ts";
 import { prompt, type Deps } from "./harness.ts";
-import { reviewLabel } from "./lane-gate.ts";
-import { paneWorktreeMismatch } from "./lane-worktree.ts";
 import { leadRestartBusy } from "./lead-restart-busy.ts";
 import { LEAD_ENV, leadCheck, reviveLeadInPane } from "./lead-revive.ts";
 import { leadStarting, markLeadStarting, clearLeadStarting } from "./lead-starting.ts";
@@ -13,6 +11,7 @@ import { reviewRunLines } from "./review-drain.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
+import { laneStatusLines, type LaneStatusOptions } from "./status-scan.ts";
 import { superviseHome, type SupervisedState } from "./supervise-home.ts";
 import { pluginLines, enabledPluginNames } from "./plugins/state.ts";
 import { CORE_UNITS, formatEnsureUp, formatSupervised, supervisorHealth } from "./supervisors.ts";
@@ -202,7 +201,7 @@ function runtimeLine(d: Deps): string {
  * Runtime, roles with their liveness, the supervised processes and their heartbeats, then the lanes. A role whose pane
  * is gone is printed as STALE, never silently accepted by the next send.
  */
-export async function status(d: Deps): Promise<void> {
+export async function status(d: Deps, opts: LaneStatusOptions = {}): Promise<void> {
   console.log(runtimeLine(d));
   const roles = d.store.roles();
   const show = (ref: SessionRef | undefined) => (ref ? refText(ref) : "-");
@@ -218,16 +217,7 @@ export async function status(d: Deps): Promise<void> {
   }
   for (const line of formatSupervised(supervisorHealth(d.store.root))) console.log(line);
   for (const line of pluginLines(d.store.root)) console.log(line);
-  for (const l of d.store.lanes()) {
-    const last = l.log.at(-1);
-    const age = Math.round((d.now() - l.lastActivityAt) / 60_000);
-    const review = await reviewLabel(d, l);
-    console.log(
-      `${l.key.padEnd(24)} ${l.status.padEnd(8)} ${l.sessionRef.runtime.padEnd(5)} ${refText(l.sessionRef).padEnd(14)} review=${review.padEnd(10)} active ${age}m ago  ${last ? `${last.kind}: ${last.text.slice(0, 60)}` : ""}`,
-    );
-    const mismatch = await paneWorktreeMismatch(d, l);
-    if (mismatch !== undefined) console.log(`MISMATCH ${l.key}: ${mismatch}`);
-  }
+  for (const line of await laneStatusLines(d, d.store.lanes(), opts)) console.log(line);
   for (const line of reviewRunLines(d)) console.log(line);
   try {
     const { orphans } = await scanWorktrees(d, { dirty: false });

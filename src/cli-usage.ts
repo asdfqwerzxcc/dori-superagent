@@ -126,7 +126,8 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori exec <device> [--cwd DIR] -- <command> [args...]
                                               run a whitelisted command on a paired device over sealed /exec
   dori doctor [--json] [--online]             PASS/WARN/FAIL for this machine; --online also checks gh/glab auth
-  dori status
+  dori status [--all]                        runtime, roles, supervisors, plugins, every open lane and the most
+                                              recent closed ones; --all prints the whole lane history
   dori tests [--diff <range>] [--json]        the test files a diff reaches: name convention, imports, one reverse
                                               hop; prints the ready-to-run bun test line (default origin/main...HEAD)
 
