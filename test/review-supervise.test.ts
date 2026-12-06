@@ -188,4 +188,14 @@ describe("review supervision", () => {
     await drainReviewRuns(d);
     expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("CLEAR");
   });
+  test("the lead's done notice names the lane and never asks for an attestation duty already wrote", async () => {
+    const { d, started, lead } = await laneReview();
+    await writeVerdict(started.job, "CLEAR");
+    await dutyTick(d);
+    const notice = lead.received.find((m) => m.startsWith("[REVIEW lane fix-login] CLEAR"));
+    expect(notice).toBeDefined();
+    expect(notice).not.toContain("undefined");
+    expect(notice).not.toContain("--attest");
+    expect(notice).toContain("dori merge fix-login");
+  });
 });

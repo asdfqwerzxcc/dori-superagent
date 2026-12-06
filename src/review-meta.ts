@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
-import { duration, readRunJob, runFiles, runPath, runsDir, type ReviewRunJob, writeRunJob } from "./review-run.ts";
+import { duration, jobLabel, readRunJob, runFiles, runPath, runsDir, type ReviewRunJob, writeRunJob } from "./review-run.ts";
 
 export const REVIEW_RETENTION_KEEP = 20;
 export const REVIEW_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -63,14 +63,14 @@ export async function announceRun(d: Deps, job: ReviewRunJob): Promise<boolean> 
   if (current === undefined || current.announcedAt !== undefined) return false;
   if (!claimMarker(d.store.root, current.job, "announced")) return false;
   const elapsed = duration(d.now() - current.startedAt);
+  const label = jobLabel(current);
   const text =
     current.state === "done"
-      ? `[REVIEW ${current.pr}] ${current.verdict ?? "?"} receipt ${current.receipt ?? ""} (job ${current.job}, ${elapsed})` +
+      ? `[REVIEW ${label}] ${current.verdict ?? "?"} receipt ${current.receipt ?? ""} (job ${current.job}, ${elapsed})` +
         (current.lane === undefined
           ? ""
-          : `; record the lane receipt with dori review ${current.lane} --attest --verdict CLEAR|BLOCK --reviewer ` +
-            `<reviewer> --evidence <report>, then dori merge ${current.lane}`)
-      : `[REVIEW ${current.pr}] failed after ${elapsed} (job ${current.job}): ${current.stop ?? "failed"}; ` +
+          : `; the lane receipt is written, so run dori merge ${current.lane} once its checks are green`)
+      : `[REVIEW ${label}] failed after ${elapsed} (job ${current.job}): ${current.stop ?? "failed"}; ` +
         `${current.error ?? "no reason given"}${current.retryJob === undefined ? "" : `; retry ${current.retryJob} opened`}`;
   try {
     const sent = await tellLead(d, text, "review");
