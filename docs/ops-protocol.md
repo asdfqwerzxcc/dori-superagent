@@ -33,8 +33,8 @@
 
 ### 두 착지 모드: 레인 게이트(기본)와 번들(선택) (2026-11-23)
 
-- **레인 게이트(기본)**: 레인마다 `dori review --lane <key>`로 리뷰 요청을 기록하고, `dori review <owner/repo#N> --background`의 자체 세션 판정을 `dori review <key> --attest`로 영수증에 쓰면, `dori merge <key>`가 레인 브랜치를 자기 리모트(`fork`가 있으면 `fork`, 없으면 `origin`)에 푸시해 PR을 연다. PR 체크가 있으면 전부 green일 때 merge commit으로 머지하고, 워크플로가 없으면 `checks=none`으로 머지한다.
-- **리뷰 소유자**: `dori review --lane <key>`는 요청만 기록하고 `QUEUED <key> <tip> <job>`을 출력한다. 리뷰는 리드가 `dori review <owner/repo#N> --background`로 자기 workspace의 탭에서 열고, 그 판정을 `dori review <key> --attest --verdict ... --reviewer ... --evidence ...`로 영수증에 쓴다. duty는 요청 상태와 진행 상황을 보고하며 리뷰어를 띄우지 않는다. 리뷰 천장은 2시간 또는 250000 토큰 중 먼저 닿는 쪽이고(값: `src/worker-limits.ts`), 천장에서 리뷰어가 스스로 안전 지점에서 멈춰 미검증 항목을 남기며 불완전하면 BLOCK이다. duty는 2시간을 넘긴 리뷰를 죽이지 않고 리드에게 1회 알린다. 동시 리뷰 수는 메모리(리뷰어당 약 500MB)로만 제한한다. `--background --restart`는 running row를 쓰지 못한 시작만 교체하고, reviewer 전체 출력은 `receipts/<pr>@<sha>.review.txt`(64KB 상한)에 남긴다.
+- **레인 게이트(기본)**: 레인마다 `dori review --lane <key>`로 리뷰어 세션을 열고 그 판정이 duty를 거쳐 영수증이 되면, `dori merge <key>`가 레인 브랜치를 자기 리모트(`fork`가 있으면 `fork`, 없으면 `origin`)에 푸시해 PR을 연다. PR 체크가 있으면 전부 green일 때 merge commit으로 머지하고, 워크플로가 없으면 `checks=none`으로 머지한다.
+- **리뷰 소유자**: `dori review --lane <key>`는 리뷰어 세션을 열어 `REVIEW_STARTED <key> job=<id> pane=<ref>`를 출력한다. duty가 pane을 감시하고, 리뷰어가 `verdict.txt`에 쓴 판정을 레인 영수증으로 기록하며 pane을 닫는다. 30분 무출력이거나 pane이 죽으면 `reviewer_timeout`/`reviewer_dead` 실패 영수증 + 새 세션 1회다. 리뷰 천장은 2시간 또는 250000 토큰 중 먼저 닿는 쪽이고(값: `src/worker-limits.ts`), 천장에서 리뷰어가 스스로 안전 지점에서 멈춰 미검증 항목을 남기며 불완전하면 BLOCK이다. duty는 2시간을 넘긴 리뷰를 죽이지 않고 리드에게 1회 알린다. 동시 리뷰 수는 메모리(리뷰어당 약 500MB)로만 제한한다. `--restart`는 같은 팁에 살아 있는 pane을 닫고 새 세션을 열며, 리뷰어의 마지막 화면 줄과 판정은 `state/reviews/<job>/`과 job row에 남는다.
 - **번들(선택)**: 여러 레인을 한 PR/한 승인으로 묶어야 할 때만 `bundle/<id>`를 만든다. 대표 이슈 하나만 `Closes`, 나머지는 `Refs`; 게이트는 구성원 영수증 또는 PR head 리뷰다.
 - 그래서 기본 원격 단위는 **레인 PR 하나**이고, 사람이 보는 단위도 그 PR이다. 번들은 brief가 레인들을 명시적으로 묶을 때만 등장한다.
 
