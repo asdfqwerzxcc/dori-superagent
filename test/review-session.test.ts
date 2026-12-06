@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { ready, startLane } from "../src/lanes.ts";
 import { reviewRunLines } from "../src/review-supervise.ts";
+import { readRunJob, runPath } from "../src/review-run.ts";
 import { parseRef } from "../src/runtime/types.ts";
 import { startLaneReview, startPrReview } from "../src/review-session.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
@@ -113,5 +114,14 @@ describe("review session", () => {
     const create = w.calls.find((c) => c.cmd === "herdr" && c.argv[0] === "tab" && c.argv[1] === "create");
     expect(create?.argv).toContain(`--cwd`);
     expect(existsSync(join(dir, "prompt.md"))).toBe(true);
+  });
+  test("a restart leaves the old job terminal, so it never blocks the lane again", async () => {
+    const { w, d } = await laneWorld();
+    const first = await startLaneReview(d, "fix-login", {});
+    await startLaneReview(d, "fix-login", { restart: true });
+    const old = readRunJob(runPath(d.store.root, first.job.job));
+    expect(old).toMatchObject({ state: "failed", stop: "reviewer_dead", error: "superseded by --restart" });
+    expect(old?.closedAt).toBeDefined();
+    expect(w.calls.some((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "close")).toBe(true);
   });
 });

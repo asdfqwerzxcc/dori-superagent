@@ -61,10 +61,30 @@ describe("verdict parsing", () => {
 
   test("the shipped review prompts never parse as a verdict", () => {
     for (const [name, vars] of [
-      ["review.md", { pr: "o/r#1", sha: "abc", title: "t", body: "b", diffPath: "/d/pr.diff", verdictPath: "/d/verdict.txt", job: "j" }],
+      [
+        "review.md",
+        {
+          pr: "o/r#1",
+          sha: "abc",
+          title: "t",
+          body: "b",
+          diffPath: "/d/pr.diff",
+          verdictPath: "/d/verdict.txt",
+          job: "j",
+        },
+      ],
       [
         "review-lane.md",
-        { key: "k", tip: "t", base: "b", brief: "brief", diffPath: "p", verdictPath: "/d/verdict.txt", checkout: "c", job: "j" },
+        {
+          key: "k",
+          tip: "t",
+          base: "b",
+          brief: "brief",
+          diffPath: "p",
+          verdictPath: "/d/verdict.txt",
+          checkout: "c",
+          job: "j",
+        },
       ],
     ] as const) {
       const text = prompt(name, { ...vars, dori: "dori", ...CEILING_VARS });

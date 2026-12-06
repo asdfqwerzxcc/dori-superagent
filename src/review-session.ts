@@ -14,7 +14,6 @@ export const REVIEW_SERIAL = 1;
 
 export type StartReview = { readonly job: ReviewRunJob; readonly existing: boolean; readonly restarted: boolean };
 
-
 /**
  * Refuses a start this host cannot carry, or returns the live session a start would duplicate. Runs before the plan is
  * built, so a refusal costs no gh call and leaves no half-written review directory.
@@ -53,11 +52,21 @@ async function open(
         "select a terminal runtime, then run the review again",
     );
   const oldRef = replacing?.session === undefined ? undefined : parseRef(replacing.session);
-  if (replacing !== undefined && oldRef !== undefined)
-    await d.runtimes
-      .for(oldRef)
-      .close(oldRef)
-      .catch(() => undefined);
+  if (replacing !== undefined) {
+    if (oldRef !== undefined)
+      await d.runtimes
+        .for(oldRef)
+        .close(oldRef)
+        .catch(() => undefined);
+    writeRunJob(d.store.root, {
+      ...replacing,
+      state: "failed",
+      stop: "reviewer_dead",
+      error: "superseded by --restart",
+      closedAt: d.now(),
+      finishedAt: d.now(),
+    });
+  }
   const record: ReviewRunJob = {
     job: planned.id,
     ...(planned.lane === undefined ? {} : { lane: planned.lane }),

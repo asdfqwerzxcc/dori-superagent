@@ -28,7 +28,7 @@ const review = (): string =>
     body: "b",
     diff: "d",
     diffPath: "p",
-      verdictPath: "/d/verdict.txt",
+    verdictPath: "/d/verdict.txt",
     dori: "dori",
     ...CEILING_VARS,
   });
@@ -41,7 +41,7 @@ const laneReview = (): string =>
     brief: "brief",
     diff: "d",
     diffPath: "p",
-      verdictPath: "/d/verdict.txt",
+    verdictPath: "/d/verdict.txt",
     checkout: "c",
     dori: "dori",
     ...CEILING_VARS,

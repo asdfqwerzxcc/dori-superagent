@@ -122,7 +122,14 @@ export async function planPr(d: Deps, pr: string, model: string | undefined): Pr
   const ref = parsePr(pr);
   writeFileSync(diffPath, await gh(d, ["pr", "diff", String(ref.number), "--repo", ref.repo]));
   writeFileSync(join(dir, "pr.md"), `${view.title ?? ""}\n\n${view.body ?? ""}`.trim());
-  const text = prompt("review.md", { ...common, sha, title: view.title ?? "", body: view.body ?? "", diffPath, verdictPath });
+  const text = prompt("review.md", {
+    ...common,
+    sha,
+    title: view.title ?? "",
+    body: view.body ?? "",
+    diffPath,
+    verdictPath,
+  });
   writeFileSync(promptPath, `${text.trimEnd()}\n`);
   return { id, pr, sha, dir, promptPath, verdictPath, cwd: dir, diffPath };
 }
