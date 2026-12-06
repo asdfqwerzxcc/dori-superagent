@@ -78,7 +78,10 @@ describe("review supervision", () => {
     const failed = row(d, started.job.job);
     expect(failed).toMatchObject({ state: "failed", stop: "reviewer_timeout" });
     expect(failed.error).toContain("no new output");
-    expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
+    const stalledReceipt = d.store.laneReceipt("fix-login", tip);
+    expect(stalledReceipt?.verdict).toBe("reviewer_timeout");
+    expect(stalledReceipt?.summary).toContain("no new output");
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).not.toBe("CLEAR");
     expect(failed.retryJob).toBeDefined();
     const retry = row(d, failed.retryJob!);
     expect(retry).toMatchObject({ state: "starting", retries: 1, fromJob: started.job.job });
@@ -148,6 +151,21 @@ describe("review supervision", () => {
       detail: expect.stringContaining("running bun test"),
     });
     expect(row(d, started.job.job).state).toBe("reviewing");
+  });
+
+  test("an unreadable pane still stalls on its own clock, never reported as healthy", async () => {
+    const { w, d, started } = await laneReview();
+    w.processInfoFails = true;
+    w.clock += 31 * 60_000;
+    const events = await drainReviewRuns(d);
+    expect(events).toContainEqual({
+      lane: "fix-login",
+      action: "review-failed",
+      detail: expect.stringContaining("reviewer_timeout"),
+    });
+    const stalled = row(d, started.job.job);
+    expect(stalled).toMatchObject({ state: "failed", stop: "reviewer_timeout" });
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("reviewer_timeout");
   });
 
   test("duty tells the lead once when a review passes the slow mark and leaves it running", async () => {

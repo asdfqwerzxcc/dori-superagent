@@ -7,7 +7,6 @@ import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { outputRegion } from "./lane-watch.ts";
-import { refText } from "./refs.ts";
 import { fail, jobTarget, recordVerdict, settle, type DrainOptions } from "./review-end.ts";
 import type { ReviewRunEvent } from "./review-events.ts";
 import { claimMarker, pruneRuns, releaseMarker } from "./review-meta.ts";
@@ -69,17 +68,6 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
       continue;
     }
     const rt = d.runtimes.for(ref);
-    let status: string;
-    try {
-      status = (await rt.probe(ref)).status;
-    } catch (e) {
-      events.push({
-        ...jobTarget(listed),
-        action: "review-running",
-        detail: `cannot probe ${refText(ref)}: ${firstLine(e)}`,
-      });
-      continue;
-    }
     const verdict = verdictInFile(listed);
     if (verdict !== undefined) {
       let done: ReviewRunJob;
@@ -92,10 +80,31 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
       await settle(d, done, events, opts);
       continue;
     }
+    let status: string;
+    let probeError: unknown;
+    try {
+      status = (await rt.probe(ref)).status;
+    } catch (e) {
+      status = "unknown";
+      probeError = e;
+    }
     if (status === "gone") {
       const dead = await fail(d, listed, "reviewer_dead", "the reviewer pane closed without a verdict");
       writeRunJob(d.store.root, dead);
       await settle(d, dead, events, opts);
+      continue;
+    }
+    const silentSoFar = d.now() - (listed.lastOutputAt ?? listed.startedAt);
+    if (silentSoFar >= stallMs) {
+      const why = probeError === undefined ? null : firstLine(probeError);
+      const stalled = await fail(
+        d,
+        listed,
+        "reviewer_timeout",
+        `no new output for ${duration(silentSoFar)}` + (why === null ? "" : ` (pane unreadable: ${why})`),
+      );
+      writeRunJob(d.store.root, stalled);
+      await settle(d, stalled, events, opts);
       continue;
     }
     let screen = "";
@@ -114,13 +123,6 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
       ...(row === undefined ? {} : { lastLine: row }),
     };
     if (moved || listed.state === "starting") writeRunJob(d.store.root, next);
-    const silent = d.now() - (next.lastOutputAt ?? next.startedAt);
-    if (silent >= stallMs) {
-      const stalled = await fail(d, next, "reviewer_timeout", `no new output for ${duration(silent)}`);
-      writeRunJob(d.store.root, stalled);
-      await settle(d, stalled, events, opts);
-      continue;
-    }
     events.push({
       ...jobTarget(next),
       action: listed.state === "starting" ? "review-starting" : "review-running",
