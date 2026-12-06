@@ -43,3 +43,17 @@ describe("the review prompts point at the diff file instead of inlining it", () 
     expect(laneReview()).toContain("saved at p");
   });
 });
+
+describe("the review prompts bound the verification commands", () => {
+  for (const [name, render] of [
+    ["review.md", review],
+    ["review-lane.md", laneReview],
+  ] as const) {
+    test(`${name} names the touched test files instead of the whole suite`, () => {
+      const text = render();
+      expect(text).toContain("bun test <path>");
+      expect(text).not.toContain("`bun test` for the files it touches");
+      expect(text).toContain("never wait past 120 seconds");
+    });
+  }
+});
