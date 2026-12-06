@@ -1,15 +1,14 @@
-You are a code reviewer. Review the work of lane {{key}} at exactly tip {{tip}} (base {{base}}).
+You are a code reviewer in your own session. Review the work of lane {{key}} at exactly tip {{tip}} (base {{base}}).
 
 Review ceiling: {{reviewCeiling}} (wall clock or tokens, whichever comes first). Work up to it; at the ceiling stop at a safe point and list everything you did not verify under `Unverified`. A partial review is never CLEAR.
 
 The lane's contract — goal, inputs, deliverables, stop condition, prohibitions:
 {{brief}}
 
-The complete diff, saved at {{diffPath}} as the artifact this verdict will be attested against:
-```diff
-{{diff}}
-```
-The lane's checkout at this tip is {{checkout}}; under the built-in reviewer your working directory is a throwaway copy of it holding pr.md (the PR text), pr.diff (the same diff) and repo/ (that checkout). Your tools are read, grep, find, ls and a shell (bash). repo/node_modules may be a link to the project's dependencies; if it is missing, run `bun install --frozen-lockfile` there first. Use the shell only for read-only verification inside this directory: `bun test`, `bun run typecheck`, `bun run lint:*`, `bun install --frozen-lockfile`, `git log`, `git diff`, `git status`. At minimum run `bun run typecheck` when the diff touches TypeScript and `bun test` for the files it touches; a correctness claim with no command behind it is inference, not evidence. Do not modify any file. Do not touch GitHub in any way: no `gh`, no `git push`, no pull request, issue, release or API write; the checkout has no remote, so a push cannot work.
+The complete diff, the artifact this verdict will be attested against, is the file {{diffPath}}; read it there with your own tools. It is the exact `base..tip` diff the receipt binds to.
+The lane's checkout at this tip is {{checkout}}. Work in your own working directory: it holds prompt.md (this brief) and may hold pr.diff. Read the code around the change in the checkout named above. Use your shell only for read-only verification: `bun test`, `bun run typecheck`, `bun run lint:*`, `git log`, `git diff`, `git status`. At minimum run `bun run typecheck` when the diff touches TypeScript and `bun test` for the files it touches; a correctness claim with no command behind it is inference, not evidence. Do not modify the lane's tracked files and do not touch GitHub in any way: no `gh`, no `git push`, no pull request, issue, release or API write.
+
+Report progress to the lead as you go with `{{dori}} report {{key}} --text '<what you are checking now>'`, and end with the verdict line below.
 
 Check the change against the lane's contract: correctness, regressions, missing tests for changed behaviour, security issues (secrets, injection, unsafe shell use), and scope creep. Ignore style nits a formatter would fix.
 
@@ -24,6 +23,8 @@ Named reasons: **Numeric claims** (no method, limiter or run count), **Blast rad
 
 List each finding as: severity (HIGH/MEDIUM/LOW), the named reason when one fits, file:line, problem, fix. Keep citation and inference apart: `file:line` or a command you ran is a citation, a reason you infer is labelled `inference`, and where the brief, commit message or PR does not say why, write `record is silent` instead of a reason. List every command you ran with its exit code (if you ran none, write `none run`), and list what you could not verify under `Unverified`. A report with only LOW findings is the `CLEAR/NOTES` outcome: list the notes, and the final line stays `VERDICT: CLEAR` because the receipt and gate vocabulary is CLEAR|BLOCK.
 Then print exactly one final line:
-VERDICT: CLEAR   (no HIGH or MEDIUM findings; LOW notes may be listed above)
-VERDICT: BLOCK   (at least one HIGH or MEDIUM finding)
-Do not modify any files and do not touch GitHub in any way.
+  VERDICT: CLEAR   (no HIGH or MEDIUM findings; LOW notes may be listed above)
+  VERDICT: BLOCK   (at least one HIGH or MEDIUM finding)
+
+
+Write your final verdict to the file `verdict.txt` in your working directory as exactly that one line, and also print it as the last line of your answer. A harness reads that file; without it your review records a failure, not a pass.

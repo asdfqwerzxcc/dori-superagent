@@ -1,0 +1,172 @@
+// Duty's half of a review session: read the pane, keep its last row as progress, take the verdict the reviewer wrote,
+// record the receipt, close the pane. A pane that goes silent or dies is a failure record, never a pass, and its one
+// retry is a new session.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Deps } from "./harness.ts";
+import { tellLead } from "./inbox.ts";
+import { outputRegion } from "./lane-watch.ts";
+import { refText } from "./refs.ts";
+import { fail, jobTarget, recordVerdict, settle, type DrainOptions } from "./review-end.ts";
+import type { ReviewRunEvent } from "./review-events.ts";
+import { claimMarker, pruneRuns, releaseMarker } from "./review-meta.ts";
+import {
+  activeJobs,
+  duration,
+  firstLine,
+  jobLabel,
+  lastNonEmptyLine,
+  progressOf,
+  REVIEW_LAUNCH_MS,
+  REVIEW_SLOW_MS,
+  REVIEW_STALL_MS,
+  runFiles,
+  writeRunJob,
+  type ReviewRunJob,
+} from "./review-run.ts";
+import { parseRef } from "./runtime/types.ts";
+import { scanVerdicts } from "./verdict.ts";
+
+const SCREEN_LINES = 80;
+
+/** The verdict the reviewer wrote to `verdict.txt`, which is the one file duty reads a verdict from. */
+function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | undefined {
+  const path = join(job.dir, "verdict.txt");
+  if (!existsSync(path)) return undefined;
+  try {
+    const scan = scanVerdicts(readFileSync(path, "utf8"));
+    return scan.kind === "verdict" ? scan.verdict : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Watches every review session: keeps its last row as progress, takes the verdict the reviewer left, and closes the
+ * pane. A pane that dies or shows no new output for `stallMs` is a failure record plus one new session. Age alone never
+ * stops a live review; it only triggers one notice to the lead.
+ */
+export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise<ReviewRunEvent[]> {
+  const events: ReviewRunEvent[] = [];
+  const longMs = opts.longMs ?? REVIEW_SLOW_MS;
+  const launchMs = opts.launchMs ?? REVIEW_LAUNCH_MS;
+  const stallMs = opts.stallMs ?? REVIEW_STALL_MS;
+  for (const { job: listed } of runFiles(d.store.root)) {
+    if (listed.state === "done" || listed.state === "failed") {
+      await settle(d, listed, events, opts);
+      continue;
+    }
+    const elapsed = Math.max(0, d.now() - listed.startedAt);
+    const ref = listed.session === undefined ? undefined : parseRef(listed.session);
+    if (ref === undefined) {
+      if (elapsed >= launchMs) {
+        const gone = await fail(d, listed, "reviewer_dead", "the reviewer session never reported a pane");
+        writeRunJob(d.store.root, gone);
+        await settle(d, gone, events, opts);
+      } else
+        events.push({ ...jobTarget(listed), action: "review-starting", detail: `${duration(elapsed)}; no pane yet` });
+      continue;
+    }
+    const rt = d.runtimes.for(ref);
+    let status: string;
+    try {
+      status = (await rt.probe(ref)).status;
+    } catch (e) {
+      events.push({
+        ...jobTarget(listed),
+        action: "review-running",
+        detail: `cannot probe ${refText(ref)}: ${firstLine(e)}`,
+      });
+      continue;
+    }
+    const verdict = verdictInFile(listed);
+    if (verdict !== undefined) {
+      let done: ReviewRunJob;
+      try {
+        done = await recordVerdict(d, listed, verdict);
+      } catch (e) {
+        done = await fail(d, listed, "reviewer_dead", `the verdict ${verdict} could not be recorded: ${firstLine(e)}`);
+      }
+      writeRunJob(d.store.root, done);
+      await settle(d, done, events, opts);
+      continue;
+    }
+    if (status === "gone") {
+      const dead = await fail(d, listed, "reviewer_dead", "the reviewer pane closed without a verdict");
+      writeRunJob(d.store.root, dead);
+      await settle(d, dead, events, opts);
+      continue;
+    }
+    let screen = "";
+    try {
+      screen = await rt.read(ref, SCREEN_LINES);
+    } catch {
+      screen = "";
+    }
+    const digest = outputRegion(screen);
+    const moved = digest !== "" && digest !== listed.screen;
+    const row = lastNonEmptyLine(digest);
+    const next: ReviewRunJob = {
+      ...listed,
+      state: "reviewing",
+      ...(moved ? { screen: digest, lastOutputAt: d.now() } : {}),
+      ...(row === undefined ? {} : { lastLine: row }),
+    };
+    if (moved || listed.state === "starting") writeRunJob(d.store.root, next);
+    const silent = d.now() - (next.lastOutputAt ?? next.startedAt);
+    if (silent >= stallMs) {
+      const stalled = await fail(d, next, "reviewer_timeout", `no new output for ${duration(silent)}`);
+      writeRunJob(d.store.root, stalled);
+      await settle(d, stalled, events, opts);
+      continue;
+    }
+    events.push({
+      ...jobTarget(next),
+      action: listed.state === "starting" ? "review-starting" : "review-running",
+      detail: `${duration(elapsed)}; ${progressOf(next, d.now())}; pane ${status}`,
+    });
+    if (elapsed >= longMs && next.slowNotifiedAt === undefined) await slowOnce(d, next, elapsed, ref, events);
+  }
+  pruneRuns(d.store.root, d.now());
+  return events;
+}
+
+async function slowOnce(
+  d: Deps,
+  job: ReviewRunJob,
+  elapsed: number,
+  ref: { readonly id: string },
+  events: ReviewRunEvent[],
+): Promise<void> {
+  if (!claimMarker(d.store.root, job.job, "slow")) return;
+  const text =
+    `[REVIEW ${jobLabel(job)}] still running after ${duration(elapsed)}; not interrupted (job ${job.job}). ` +
+    `${progressOf(job, d.now())}; pane ${ref.id}`;
+  try {
+    if ((await tellLead(d, text, "review")) === undefined) return releaseMarker(d.store.root, job.job, "slow");
+    writeRunJob(d.store.root, { ...job, slowNotifiedAt: d.now() });
+    events.push({ ...jobTarget(job), action: "review-slow", detail: "notified once; left running" });
+  } catch {
+    releaseMarker(d.store.root, job.job, "slow");
+  }
+}
+
+/** One line per active review for `dori status`, or every recent row for `dori review --list`. */
+export function reviewRunLines(d: Deps, all = false): string[] {
+  const jobs = all ? runFiles(d.store.root).map(({ job }) => job) : activeJobs(d.store.root);
+  return jobs.map((job) => {
+    const elapsed = duration(Math.max(0, d.now() - job.startedAt));
+    const where = job.session === undefined ? "pane=none" : `pane=${job.session}`;
+    const outcome =
+      job.state === "failed"
+        ? ` stop=${job.stop ?? "failed"} error=${JSON.stringify(job.error ?? "")}`
+        : job.state === "done"
+          ? ` verdict=${job.verdict ?? "?"} receipt=${job.receipt ?? "?"}`
+          : "";
+    return (
+      `REVIEW ${jobLabel(job)} ${job.state} ${elapsed} ${where} ` +
+      `last=${JSON.stringify(job.lastLine ?? "no output yet")} job=${job.job}${outcome}`
+    );
+  });
+}

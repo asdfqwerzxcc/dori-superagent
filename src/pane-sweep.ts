@@ -6,7 +6,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
 import { worktreeRoot } from "./lane-worktree.ts";
 import { sameSession } from "./refs.ts";
-import { reviewFiles } from "./review-job.ts";
+import { activeJobs } from "./review-run.ts";
 import type { AgentStatus, SessionInfo, SessionRef } from "./runtime/types.ts";
 import type { HostLoad, Lane } from "./store-types.ts";
 
@@ -55,11 +55,13 @@ function targetOf(d: Deps, cwd: string | undefined): Target | undefined {
   return lane === undefined ? undefined : { name: lane.key, lane, review: false };
 }
 
-/** A queued review still needs its worktree, whatever the lane record says. */
+/** A running review still needs its checkout, whatever the lane record says. */
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const queuedReview = (d: Deps, target: Target): boolean =>
-  reviewFiles(d.store.root).some(
-    ({ job }) => sameName(job.lane, target.name) || (target.lane !== undefined && sameName(job.lane, target.lane.key)),
+  activeJobs(d.store.root).some(
+    (job) =>
+      (job.lane !== undefined && sameName(job.lane, target.name)) ||
+      (target.lane !== undefined && job.lane !== undefined && sameName(job.lane, target.lane.key)),
   );
 
 type Verdict = { readonly target?: Target; readonly why: string };

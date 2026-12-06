@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { ready } from "../src/lanes.ts";
 import { HOUR, loopTick } from "../src/loop.ts";
-import { HOSTNAME, pidAlive, processStartTime } from "../src/process-identity.ts";
-import { queueDir, runPath } from "../src/review-job.ts";
+import { runPath, writeRunJob } from "../src/review-run.ts";
 import { setup } from "./loop-setup.ts";
 
 const notices = (received: string[]) => received.filter((m) => m.startsWith("[HOLD"));
@@ -59,31 +58,26 @@ describe("loop holds", () => {
     expect(notices(lead.received)).toHaveLength(0);
   });
 
-  test("a memory hold leaves an old review runner marker and its process alone", async () => {
+  test("a memory hold leaves a running review session and its pane alone", async () => {
     const { w, d, add } = setup();
     add("next");
     w.host = { load1: 0, cores: 8, memFreePct: 8, memFreeMb: 600 };
-    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
-      stdio: "ignore",
-      windowsHide: true,
+    const pane = w.addPane("w1:p8", "working");
+    writeRunJob(d.store.root, {
+      job: "lane-x-job",
+      lane: "x",
+      sha: "a".repeat(40),
+      state: "reviewing",
+      startedAt: w.clock - 2 * HOUR,
+      dir: join(d.store.root, "state", "reviews", "lane-x-job"),
+      prompt: join(d.store.root, "state", "reviews", "lane-x-job", "prompt.md"),
+      session: "herdr:w1:p8",
     });
-    child.unref();
-    const pid = child.pid;
-    if (pid === undefined) throw new Error("spawned review runner has no pid");
-    try {
-      const startTime = processStartTime(pid);
-      expect(startTime).not.toBeNull();
-      const sha = "a".repeat(40);
-      const path = runPath(d.store.root, "reviewed", sha);
-      mkdirSync(queueDir(d.store.root), { recursive: true });
-      writeFileSync(path, JSON.stringify({ requestedAt: w.clock - 2 * HOUR, pid, host: HOSTNAME, startTime }));
-      const run = await loopTick(d, { force: true });
-      expect(existsSync(path)).toBe(true);
-      expect(pidAlive(pid)).toBe(true);
-      expect(run.reclaimed?.join("\n") ?? "").not.toContain("killed review runner");
-      expect(run.reclaimed?.join("\n") ?? "").toContain("memory reclaim: closed 0 landed lane(s), failed 0");
-    } finally {
-      if (pidAlive(pid)) child.kill("SIGKILL");
-    }
+    const run = await loopTick(d, { force: true });
+    expect(existsSync(runPath(d.store.root, "lane-x-job"))).toBe(true);
+    expect(w.panes.has("w1:p8")).toBe(true);
+    expect(pane.received).toEqual([]);
+    expect(run.reclaimed?.join("\n") ?? "").not.toContain("killed review runner");
+    expect(run.reclaimed?.join("\n") ?? "").toContain("memory reclaim: closed 0 landed lane(s), failed 0");
   });
 });

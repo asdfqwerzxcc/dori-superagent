@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Deps } from "./harness.ts";
 import { laneDiff, patchIdentity, type PatchIds } from "./lane-patch.ts";
 import { gitOut } from "./lane-repo.ts";
-import { jobPath, readJob } from "./review-job.ts";
+import { laneJob } from "./review-run.ts";
 import type { Lane } from "./store-types.ts";
 
 /** The saved review diff for `key@tip`, or undefined when the file is missing or unreadable. */
@@ -18,27 +18,32 @@ function savedDiff(d: Deps, key: string, tip: string): string | undefined {
   }
 }
 
-/** The base the saved diff for `reviewedTip` was generated from, from its request or a receipt that names it. */
+/** The base the saved diff for `reviewedTip` was generated from: its sidecar, a receipt that names it, or the request still open. */
 function savedBase(d: Deps, lane: Lane, reviewedTip: string, tip: string, base: string): string | undefined {
-  const job = readJob(jobPath(d.store.root, lane.key, reviewedTip));
-  if (job !== undefined) return job.base;
+  try {
+    const saved = readFileSync(`${d.store.laneDiffPath(lane.key, reviewedTip)}.base`, "utf8").trim();
+    if (/^[0-9a-f]{7,64}$/.test(saved)) return saved;
+  } catch {
+    // No sidecar: fall back to a record that still names the base.
+  }
   const receipts = d.store.receipts.laneReceipts(lane.key);
   const at = receipts.find((r) => r.tip === reviewedTip);
   if (at !== undefined) return at.base;
   const recorded = receipts.find((r) => r.reviewedTip === reviewedTip && r.reviewedBase !== undefined);
   if (recorded?.reviewedBase !== undefined) return recorded.reviewedBase;
+  const job = laneJob(d.store.root, lane.key);
+  if (job !== undefined && job.sha === reviewedTip && job.base !== undefined) return job.base;
   return reviewedTip === tip ? base : undefined;
 }
-
 /** The base a saved diff at `tip` was generated from, for the reviewer prompt: recorded first, else the merge-base. */
 export async function savedDiffBase(d: Deps, lane: Lane, repo: string, tip: string): Promise<string | undefined> {
-  const job = readJob(jobPath(d.store.root, lane.key, tip));
-  if (job !== undefined) return job.base;
   const receipts = d.store.receipts.laneReceipts(lane.key);
   const at = receipts.find((r) => r.tip === tip);
   if (at !== undefined) return at.base;
   const recorded = receipts.find((r) => r.reviewedTip === tip && r.reviewedBase !== undefined);
   if (recorded?.reviewedBase !== undefined) return recorded.reviewedBase;
+  const job = laneJob(d.store.root, lane.key);
+  if (job !== undefined && job.sha === tip && job.base !== undefined) return job.base;
   if (lane.baseSha === undefined) return undefined;
   return gitOut(d, repo, ["merge-base", lane.baseSha, tip]);
 }

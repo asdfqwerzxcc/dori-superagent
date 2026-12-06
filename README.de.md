@@ -180,7 +180,7 @@ Ein `pull_request`-Workflow eines Fork-PRs kann auf die Freigabe durch einen Mai
 
 ### Hooks für dein eigenes Tooling
 
-`$DORI_HOME/config.json` kann unter `hooks` argv-Vorlagen nennen: `onReady`, `onReport` und `onLost` laufen im Hintergrund, wenn diese Ereignisse eintreten (mit `{key}`, `{text}` und `{evidence}` pro Argument eingesetzt), und `reviewCommand` ersetzt den eingebauten Reviewer, solange es dieselbe am Zeilenanfang stehende `VERDICT: CLEAR`- oder `VERDICT: BLOCK`-Zeile (Grund dahinter erlaubt) oder die hervorgehobene ganze Zeile ausgibt. `DORI_PROMPTS_DIR` verweist den Harness auf deine eigenen Kopien der Prompts.
+`$DORI_HOME/config.json` kann unter `hooks` argv-Vorlagen nennen: `onReady`, `onReport` und `onLost` laufen im Hintergrund, wenn diese Ereignisse eintreten (mit `{key}`, `{text}` und `{evidence}` pro Argument eingesetzt). `DORI_PROMPTS_DIR` verweist den Harness auf deine eigenen Kopien der Prompts.
 
 ## Dori mode im Detail
 

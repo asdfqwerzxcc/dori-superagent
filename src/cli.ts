@@ -21,7 +21,7 @@ import { listWorktrees, pruneWorktrees } from "./worktrees.ts";
 import { isPrId, mergeGate } from "./gate.ts";
 import { mergeLane } from "./lane-land.ts";
 import { runDoctor } from "./doctor.ts";
-import { runReviewCommand } from "./review-lane-cli.ts";
+import { runReviewCommand } from "./review-cli.ts";
 import { runTests } from "./cli-tests.ts";
 import { COMMANDS, deliveryOutcome, need, one, parse, textOf, USAGE } from "./cli-args.ts";
 import { runRole } from "./cli-role.ts";

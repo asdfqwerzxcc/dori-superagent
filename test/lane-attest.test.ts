@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import type { Deps } from "../src/harness.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
-import { reviewJobFor } from "../src/review-queue.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
@@ -49,7 +48,6 @@ describe("lane attestation", () => {
       summary: "no findings\nreport.md",
       evidence: ["report.md"],
     });
-    expect(reviewJobFor(d.store.root, "fix-login", tip)).toBeUndefined();
     expect(await done(d, "fix-login")).toBeUndefined();
     expect(d.store.lane("fix-login")!.status).toBe("done");
   });

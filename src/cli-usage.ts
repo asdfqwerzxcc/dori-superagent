@@ -53,23 +53,20 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori stale [--repo owner/name] [--days-pr 14] [--days-comment 7] [--apply]
                                               stale PRs get a nudge then a close; stale issues get needs-info (never closed)
                                               no --repo = this checkout's github origin; writes need config/repos.json allow
-  dori review <owner/repo#N> [--model M]      fresh omo reviewer at the exact head -> receipt; no time cap
-  dori review <owner/repo#N> --background [--restart]
-                                              open the reviewer in its own session and return; --restart replaces a
-                                              start that never wrote its running row; a start that never does fails
-                                              after 60s; memory, never a clock, limits the count
-  dori review --job <id>                      the background reviewer's worker (started in its own session)
-  dori review --list                          active and recent jobs; finished rows/logs are pruned (20 kept, 7 days)
-  dori review <owner/repo#N> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E
-                                             record a review done elsewhere as the PR receipt (no child process)
-  dori review <lane-key> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E [--summary S]
-                                             record the lead reviewer's verdict as the lane receipt; needs a saved
-                                             review diff whose patch-id matches the current base..tip
-  dori review --lane <key> [--model M] [--restart] [--legacy-kill]
-                                              record the request and print QUEUED <key> <tip> <job>; duty never
-                                              spawns a reviewer; a request has no deadline and is never expired.
-                                              --restart replaces the request; --legacy-kill also kills a reviewer
-                                              tree an older dori recorded
+  dori review --lane <key> [--model M] [--restart]
+                                              open a reviewer session (new herdr tab) running prompts/review-lane.md
+                                              with the saved diff at the lane tip; prints REVIEW_STARTED <key> job=<id>
+                                              pane=<ref>. Prints REVIEW_RUNNING for a live session at that tip;
+                                              --restart closes it and opens a new one; memory, never a clock, limits
+                                              the count and reviews run one at a time
+  dori review <owner/repo#N> [--model M] [--restart]
+                                              the same session runner for a PR head; a lane/<key> PR is reviewed from
+                                              its saved lane diff and the lane's checkout
+  dori review --list                          running and recent reviews; finished rows are pruned (20 kept, 7 days)
+  dori review <owner/repo#N|lane-key> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E [--summary S]
+                                              record a review done elsewhere: the PR receipt at its head, or the lane
+                                              receipt (which needs a saved review diff whose patch-id matches the
+                                              current base..tip); the only non-session path
   dori merge <lane-key|lane/key> [--dry-run]  default gate: CLEAR lane receipt at the head -> push lane/<key> to the
                                               lane repo's own remote (fork when present, else origin) -> PR against
                                               main -> checks green (or none) -> merge commit -> delete the remote branch

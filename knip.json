@@ -6,7 +6,6 @@
     "src/plugins/run.ts",
     "test/**/*.test.ts",
     "test/fixtures/out-of-tree-*.ts",
-    "test/fixtures/signal-review.ts",
     "test/fixtures/temp-cleanup-probe.ts",
     "test/fixtures/ensure-up-*.ts",
     "test/fixtures/link-exec-*.ts",

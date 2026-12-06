@@ -3,9 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Deps } from "../src/harness.ts";
 import { pickLaneReceipt } from "../src/lane-patch.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
-import { attestLane } from "../src/review-lane-cli.ts";
-import { queueLaneReview, reviewJobFor } from "../src/review-queue.ts";
-import { jobPath } from "../src/review-job.ts";
+import { attestLane, saveLaneDiff } from "../src/lane-receipt.ts";
 import type { LaneReceipt } from "../src/store-types.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
@@ -47,9 +45,11 @@ const laneAttest = (d: Deps, verdict: "CLEAR" | "BLOCK" = "CLEAR") =>
   attestLane(d, "fix-login", { verdict, reviewer: "reviewer", evidence: ["file:///report"] });
 
 const attest = async (d: Deps, verdict: "CLEAR" | "BLOCK" = "CLEAR") => {
-  await queueLaneReview(d, "fix-login", undefined);
+  await saveLaneDiff(d, "fix-login");
   return laneAttest(d, verdict);
 };
+
+const save = (d: Deps) => saveLaneDiff(d, "fix-login");
 
 describe("patch-id receipt judgment", () => {
   test("an exact tip wins; another tip is covered only by the same patch content", () => {
@@ -129,7 +129,7 @@ describe("patch-id lane receipts", () => {
 
   test("attest refuses a lane that committed after the review", async () => {
     const { d, repo } = await laneWorld();
-    await queueLaneReview(d, "fix-login", undefined);
+    await save(d);
     repo.head = other;
     delete repo.patchId;
     repo.diff = changedDiff;
@@ -138,7 +138,7 @@ describe("patch-id lane receipts", () => {
 
   test("attest accepts a rebase that leaves the patch unchanged and records the reviewed tip", async () => {
     const { d, repo } = await laneWorld();
-    await queueLaneReview(d, "fix-login", undefined);
+    await save(d);
     repo.head = rebased;
     const result = await laneAttest(d);
     expect(result).toMatchObject({ verdict: "CLEAR", tip: rebased });
@@ -146,12 +146,11 @@ describe("patch-id lane receipts", () => {
     expect(written?.reviewedTip).toBe(tip);
     expect(written?.reviewedBase).toBe(base);
     expect(written?.patchId).toBe(patch);
-    expect(reviewJobFor(d.store.root, "fix-login", tip)).toBeUndefined();
   });
 
   test("attest refuses a rebase that changed the patch", async () => {
     const { d, repo } = await laneWorld();
-    await queueLaneReview(d, "fix-login", undefined);
+    await save(d);
     repo.head = rebased;
     delete repo.patchId;
     repo.diff = changedDiff;
@@ -190,17 +189,17 @@ describe("patch-id lane receipts", () => {
     await expect(done(d, "fix-login")).rejects.toThrow("cannot inspect");
   });
 
-  test("attest refuses a saved diff whose tip has no request or receipt record", async () => {
+  test("attest refuses a saved diff whose tip has no receipt and no recorded base", async () => {
     const { d, repo } = await laneWorld();
-    await queueLaneReview(d, "fix-login", undefined);
-    rmSync(jobPath(d.store.root, "fix-login", tip));
+    await save(d);
+    rmSync(d.store.laneDiffPath("fix-login", tip) + ".base", { force: true });
     repo.head = rebased;
     await expect(laneAttest(d)).rejects.toThrow("cannot be verified against git");
   });
 
   test("attest fails closed when git does not support patch-id --verbatim", async () => {
     const { d, repo } = await laneWorld();
-    await queueLaneReview(d, "fix-login", undefined);
+    await save(d);
     repo.patchIdVerbatimFails = "error: unknown option `verbatim'";
     await expect(laneAttest(d)).rejects.toThrow("does not support git patch-id --verbatim");
   });
@@ -215,7 +214,7 @@ describe("patch-id lane receipts", () => {
   test("attest refuses a saved diff that changed only in whitespace", async () => {
     const { d, repo } = await laneWorld();
     delete repo.patchId;
-    await queueLaneReview(d, "fix-login", undefined);
+    await save(d);
     repo.diff = "diff --git a/src/x.ts b/src/x.ts\n+export const x =  1;\n";
     await expect(laneAttest(d)).rejects.toThrow("only in whitespace");
     expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
@@ -223,7 +222,7 @@ describe("patch-id lane receipts", () => {
 
   test("attest refuses a saved diff that was edited away from what git produces", async () => {
     const { d } = await laneWorld();
-    await queueLaneReview(d, "fix-login", undefined);
+    await save(d);
     const path = d.store.laneDiffPath("fix-login", tip);
     writeFileSync(path, `${readFileSync(path, "utf8")}+// edited after the queue\n`);
     await expect(laneAttest(d)).rejects.toThrow("not the diff git produces");

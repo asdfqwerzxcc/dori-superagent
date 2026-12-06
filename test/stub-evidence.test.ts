@@ -21,7 +21,16 @@ const REVIEW_DOC_RULE =
 const ROOT = resolve(import.meta.dir, "..");
 
 const review = (): string =>
-  prompt("review.md", { pr: "owner/repo#1", sha: "abc", title: "t", diff: "d", ...CEILING_VARS });
+  prompt("review.md", {
+    pr: "owner/repo#1",
+    sha: "abc",
+    title: "t",
+    body: "b",
+    diff: "d",
+    diffPath: "p",
+    dori: "dori",
+    ...CEILING_VARS,
+  });
 
 const laneReview = (): string =>
   prompt("review-lane.md", {
@@ -32,6 +41,7 @@ const laneReview = (): string =>
     diff: "d",
     diffPath: "p",
     checkout: "c",
+    dori: "dori",
     ...CEILING_VARS,
   });
 

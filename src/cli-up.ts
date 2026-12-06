@@ -9,7 +9,7 @@ import { LEAD_ENV, leadCheck, reviveLeadInPane } from "./lead-revive.ts";
 import { leadStarting, markLeadStarting, clearLeadStarting } from "./lead-starting.ts";
 import { loopArgs, readLoopCaps } from "./loop-caps.ts";
 import { refText } from "./refs.ts";
-import { reviewRunLines } from "./review-drain.ts";
+import { reviewRunLines } from "./review-supervise.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";

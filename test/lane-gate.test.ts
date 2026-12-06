@@ -3,8 +3,7 @@ import { status } from "../src/cli-up.ts";
 import { backlogAdd } from "../src/backlog.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
 import { loopTick } from "../src/loop.ts";
-import { attestLane } from "../src/review-lane-cli.ts";
-import { queueLaneReview } from "../src/review-queue.ts";
+import { attestLane, saveLaneDiff } from "../src/lane-receipt.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
@@ -26,7 +25,7 @@ async function world(keys: readonly string[] = ["fix-login"]) {
 }
 
 const attest = async (d: Parameters<typeof attestLane>[0], key: string, verdict: "CLEAR" | "BLOCK" = "CLEAR") => {
-  await queueLaneReview(d, key, undefined);
+  await saveLaneDiff(d, key);
   return attestLane(d, key, { verdict, reviewer: "omo-native-gate-reviewer", evidence: ["file:///report"] });
 };
 

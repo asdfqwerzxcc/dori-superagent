@@ -4,7 +4,7 @@ import type { Deps } from "./harness.ts";
 import { repoHead } from "./lane-repo.ts";
 import { Refusal } from "./refusal.ts";
 import type { ExecResult } from "./runtime/exec.ts";
-import { cancelLaneReviews, legacyKillEnabled } from "./review-job.ts";
+import { cancelLaneReview } from "./review-stop.ts";
 import type { Lane } from "./store-types.ts";
 
 export const branchOf = (key: string): string => `lane/${key}`;
@@ -208,9 +208,9 @@ export async function dropLane(d: Deps, lane: Lane, reason: string): Promise<str
   if (!reason.trim()) throw new Refusal("done --drop needs a non-empty --reason");
   // The same preflight `done` runs, before anything is destroyed. A worktree already gone has nothing left to keep.
   if (lane.worktree !== undefined && existsSync(lane.worktree)) await assertCleanWorktree(d, lane);
-  const failures = cancelLaneReviews(d.store.root, lane.key, { legacyKill: legacyKillEnabled() });
+  const failures = await cancelLaneReview(d, lane.key);
   if (failures.length > 0)
-    process.stderr.write(`dori: lane ${lane.key}: could not kill reviewer tree(s): ${failures.join("; ")}\n`);
+    process.stderr.write(`dori: lane ${lane.key}: could not close its reviewer pane(s): ${failures.join("; ")}\n`);
   const rt = d.runtimes.for(lane.sessionRef);
   const { status: st } = await rt.probe(lane.sessionRef);
   if (st !== "gone") await rt.close(lane.sessionRef);

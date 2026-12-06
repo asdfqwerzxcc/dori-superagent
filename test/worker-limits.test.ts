@@ -12,7 +12,7 @@ describe("worker ceilings", () => {
   });
 
   test("review and lane prompts state the ceiling and the stop behavior", () => {
-    const review = prompt("review.md", CEILING_VARS);
+    const review = prompt("review.md", { diffPath: "p", dori: "dori", ...CEILING_VARS });
     expect(review).toContain("Review ceiling: 2 hours or 250000 tokens");
     expect(review).not.toContain("{{reviewCeiling}}");
     expect(review).toContain("A partial review is never CLEAR");
@@ -25,6 +25,7 @@ describe("worker ceilings", () => {
       diff: "d",
       diffPath: "p",
       checkout: "c",
+      dori: "dori",
       ...CEILING_VARS,
     });
     expect(laneReview).toContain("Review ceiling: 2 hours or 250000 tokens");

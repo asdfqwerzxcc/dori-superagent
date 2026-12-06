@@ -9,21 +9,15 @@ export type Hooks = {
   readonly onReady?: ArgvTemplate;
   readonly onReport?: ArgvTemplate;
   readonly onLost?: ArgvTemplate;
-  readonly reviewCommand?: ArgvTemplate;
 };
 
 export type HookName = keyof Hooks;
-export type HookVars = Partial<
-  Record<
-    "key" | "text" | "evidence" | "pr" | "repo" | "number" | "sha" | "lane" | "base" | "tip" | "brief" | "diff",
-    string
-  >
->;
+export type HookVars = Partial<Record<"key" | "text" | "evidence", string>>;
 
 /** `$DORI_HOME/config.json` is present but its `hooks` value is not the documented shape. */
 export class ConfigError extends Error {}
 
-const NAMES: readonly HookName[] = ["onReady", "onReport", "onLost", "reviewCommand"];
+const NAMES: readonly HookName[] = ["onReady", "onReport", "onLost"];
 
 function template(name: string, value: unknown): ArgvTemplate {
   if (!Array.isArray(value) || value.length === 0)
@@ -37,13 +31,9 @@ function template(name: string, value: unknown): ArgvTemplate {
   return argv;
 }
 
-/** The config values a lane review reads: the hooks and the optional fallback model for a failed reviewer. */
+/** The config values a lane review reads: its hooks. */
 export type ReviewSettings = {
   readonly hooks: Hooks;
-  /** `reviewModel`: the reviewer to run when the caller passes no `--model`. */
-  readonly model?: string;
-  /** `reviewFallbackModel`: one retry of the built-in reviewer when the first attempt produces no verdict. */
-  readonly fallbackModel?: string;
 };
 
 /** The parsed `<root>/config.json`, or undefined when absent; invalid JSON or a non-object is a `ConfigError`. */
@@ -75,33 +65,16 @@ function readConfig(root: string): ReviewSettings {
       if (value !== undefined) hooks[name] = template(name, value);
     }
   }
-  const fallback: unknown = Reflect.get(parsed, "reviewFallbackModel");
-  if (fallback !== undefined && (typeof fallback !== "string" || fallback.trim() === ""))
-    throw new ConfigError("config.json: reviewFallbackModel must be a non-empty string");
-  const model: unknown = Reflect.get(parsed, "reviewModel");
-  if (model !== undefined && (typeof model !== "string" || model.trim() === ""))
-    throw new ConfigError("config.json: reviewModel must be a non-empty string");
-  return {
-    hooks,
-    ...(model === undefined ? {} : { model: model.trim() }),
-    ...(fallback === undefined ? {} : { fallbackModel: fallback.trim() }),
-  };
+  return { hooks };
 }
 
 /** Reads `hooks` from `<root>/config.json`. No file or no `hooks` key = no hooks; other keys are ignored. */
 export const loadHooks = (root: string): Hooks => readConfig(root).hooks;
 
-/** The hooks and the review fallback model from `<root>/config.json`, parsed once. */
-export const loadReviewSettings = (root: string): ReviewSettings => readConfig(root);
-
-/** Substitutes `{key}`, `{text}`, `{evidence}`, `{pr}`, `{repo}`, `{number}`, `{sha}`, `{lane}`, `{base}`, `{tip}`, `{brief}`,
- * `{diff}` inside each element. */
+/** Substitutes `{key}`, `{text}` and `{evidence}` inside each element. */
 export function substitute(argv: ArgvTemplate, vars: HookVars): string[] {
   return argv.map((element) =>
-    element.replace(
-      /\{(key|text|evidence|pr|repo|number|sha|lane|base|tip|brief|diff)\}/g,
-      (whole, k: keyof HookVars) => vars[k] ?? whole,
-    ),
+    element.replace(/\{(key|text|evidence)\}/g, (whole, k: keyof HookVars) => vars[k] ?? whole),
   );
 }
 
@@ -139,7 +112,7 @@ const firstLine = (s: string): string => s.trim().split("\n")[0] ?? "";
  * Runs a lifecycle hook fire-and-forget: the caller never waits for it and it never throws. A bad config, a spawn
  * error or a non-zero exit writes one stderr line. The returned promise is only for callers that want to await it.
  */
-export function runHook(d: Deps, name: Exclude<HookName, "reviewCommand">, vars: HookVars): Promise<void> {
+export function runHook(d: Deps, name: HookName, vars: HookVars): Promise<void> {
   const hook: Running = { name };
   const fail = (why: string) => {
     if (hook.killed) return;

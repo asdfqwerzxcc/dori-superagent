@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import type { Deps } from "../src/harness.ts";
 import { summary, loopTick } from "../src/loop.ts";
 import { sweepFinishedPanes } from "../src/pane-sweep.ts";
-import { queueDir } from "../src/review-job.ts";
+import { writeRunJob } from "../src/review-run.ts";
 import type { AgentStatus } from "../src/runtime/types.ts";
 import type { Lane } from "../src/store-types.ts";
 import { World, href } from "./fake.ts";
@@ -54,11 +54,16 @@ function fixture() {
     return worktree;
   };
   const queue = (name: string) => {
-    mkdirSync(queueDir(d.store.root), { recursive: true });
-    writeFileSync(
-      join(queueDir(d.store.root), `${name}@${SHA}.json`),
-      JSON.stringify({ lane: name, tip: SHA, base: SHA, requestedAt: 1, state: "queued" }),
-    );
+    writeRunJob(d.store.root, {
+      job: `${name}-job`,
+      lane: name,
+      sha: SHA,
+      state: "reviewing",
+      startedAt: 1,
+      dir: join(d.store.root, "state", "reviews", `${name}-job`),
+      prompt: join(d.store.root, "state", "reviews", `${name}-job`, "prompt.md"),
+      session: "herdr:w1:p9",
+    });
   };
   return { w, d, root, lane, review, queue };
 }
@@ -108,7 +113,7 @@ describe("sweep", () => {
     expect(w.panes.has("w1:p2")).toBe(true);
   });
 
-  test("a review worktree is closed only when no queued review names it", async () => {
+  test("a review worktree is closed only when no running review names it", async () => {
     const { w, d, review, queue } = fixture();
     review("review-30c", "w1:p6");
     review("review-29", "w1:p7");

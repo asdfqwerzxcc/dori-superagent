@@ -100,28 +100,17 @@ export type ReviewReceipt = {
   summary: string;
 };
 
-/** A reviewer's answer to one lane diff. New receipts write `CLEAR` or `BLOCK`; `reviewer_timeout`, `reviewer_empty`
- * and `review_partial` are legacy failures an older built-in reviewer wrote, and the `done` gate still refuses them
- * rather than treating a missing answer as pending. */
-export type LaneVerdict = "CLEAR" | "BLOCK" | "reviewer_timeout" | "reviewer_empty" | "review_partial";
-
-/** Where one chunk of a chunked review stands; `not run` means the job budget ran out before it was attempted. */
-export type LaneChunkState = "pending" | "running" | "CLEAR" | "BLOCK" | "timed out" | "empty" | "failed" | "not run";
-
-/** One row of a chunked lane receipt: enough to tell what was reviewed, by which model, and how it ended. */
-export type LaneChunkReceipt = {
-  label: string;
-  paths: readonly string[];
-  bytes: number;
-  lines: number;
-  state: LaneChunkState;
-  model?: string;
-  durationMs?: number;
-  reused?: true;
-  /** True when the primary was known to be unusable while this chunk used the fallback (skipped, or retried after its failure). */
-  primaryDown?: true;
-  note?: string;
-};
+/** A reviewer's answer to one lane diff. New receipts write `CLEAR` or `BLOCK`; `reviewer_timeout` and `reviewer_dead`
+ * are the failure a supervised session records when it never printed a verdict, and the `done` gate refuses them
+ * rather than treating a missing answer as pending. `reviewer_empty` and `review_partial` are legacy verdicts an older
+ * built-in reviewer wrote; the gate refuses those too. */
+export type LaneVerdict =
+  | "CLEAR"
+  | "BLOCK"
+  | "reviewer_timeout"
+  | "reviewer_dead"
+  | "reviewer_empty"
+  | "review_partial";
 
 /** The verdict a reviewer gave one lane diff: `receipts/lane_<key>@<tip>.json`. */
 export type LaneReceipt = {
@@ -143,10 +132,6 @@ export type LaneReceipt = {
   summary: string;
   /** The report, task id or path the reviewer's verdict rested on. */
   evidence?: readonly string[];
-  /** Every chunk of a legacy chunked review; new receipts never carry it. */
-  chunks?: readonly LaneChunkReceipt[];
-  /** The lock epoch (acquisition time) an older chunked review stamped on this receipt. */
-  writerAt?: number;
 };
 
 /**
