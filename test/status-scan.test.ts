@@ -44,6 +44,32 @@ describe("dori status reads lanes in one pass", () => {
     expect(out).toContain(second.paneId);
   });
 
+  test("a run whose lanes are all closed makes no pane, git or herdr call at all", async () => {
+    const { w, d, brief } = laneWorld();
+    for (const key of ["shut-a", "shut-b", "shut-c"])
+      closeRecord(d, (await startLane(d, key, brief, { group: "w1" })).key, d.now());
+    w.calls.length = 0;
+
+    const lines = await laneStatusLines(d, d.store.lanes());
+
+    expect(lines.join("\n")).toContain("shut-a");
+    expect(w.calls).toEqual([]);
+  });
+
+  test("every open lane shares exactly one snapshot: one pane list for six lanes", async () => {
+    const { w, d, brief } = laneWorld();
+    const keys = ["one", "two", "three", "four", "five", "six"];
+    for (const key of keys) await startLane(d, key, brief, { group: "w1" });
+    w.calls.length = 0;
+
+    const lines = await laneStatusLines(d, d.store.lanes());
+
+    expect(keys).toHaveLength(6);
+    expect(lines.filter((line) => keys.some((key) => line.startsWith(key)))).toHaveLength(6);
+    expect(paneCalls(w, "list")).toHaveLength(1);
+    expect([...paneCalls(w, "get"), ...paneCalls(w, "process-info")]).toEqual([]);
+  });
+
   test("a live lane keeps its pane, a gone pane is STALE, and a pane outside its worktree is MISMATCH", async () => {
     const { w, d, brief } = laneWorld();
     const live = await startLane(d, "live-lane", brief, { group: "w1" });
