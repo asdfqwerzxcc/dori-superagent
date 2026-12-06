@@ -124,4 +124,15 @@ describe("review session", () => {
     expect(old?.closedAt).toBeDefined();
     expect(w.calls.some((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "close")).toBe(true);
   });
+  test("a lane that moved to a new tip supersedes the old review instead of reporting it", async () => {
+    const { w, d, repo } = await laneWorld();
+    const first = await startLaneReview(d, "fix-login", {});
+    repo.head = "c".repeat(40);
+    const next = await startLaneReview(d, "fix-login", {});
+    expect(next.existing).toBe(false);
+    expect(next.job.sha).toBe("c".repeat(40));
+    const old = readRunJob(runPath(d.store.root, first.job.job));
+    expect(old).toMatchObject({ state: "failed", stop: "reviewer_dead", error: "the lane moved to a new tip" });
+    expect(w.calls.some((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "close")).toBe(true);
+  });
 });
