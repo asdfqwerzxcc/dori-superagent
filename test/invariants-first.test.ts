@@ -64,6 +64,7 @@ describe("invariants-first rule (D3+)", () => {
       title: "t",
       diff: "d",
       diffPath: "p",
+      verdictPath: "/d/verdict.txt",
       dori: "dori",
       ...CEILING_VARS,
     });
@@ -79,6 +80,7 @@ describe("invariants-first rule (D3+)", () => {
       brief: "brief",
       diff: "d",
       diffPath: "p",
+      verdictPath: "/d/verdict.txt",
       checkout: "c",
       dori: "dori",
       ...CEILING_VARS,

@@ -21,6 +21,7 @@ export type Plan = {
   readonly dir: string;
   readonly promptPath: string;
   readonly cwd: string;
+  readonly verdictPath: string;
   readonly base?: string;
   readonly diffPath?: string;
   readonly lane?: string;
@@ -63,7 +64,9 @@ export async function planLane(d: Deps, key: string, model: string | undefined):
   const dir = reviewDir(d.store.root, id);
   mkdirSync(dir, { recursive: true });
   const promptPath = join(dir, "prompt.md");
+  const verdictPath = join(dir, "verdict.txt");
   const text = prompt("review-lane.md", {
+    verdictPath,
     key,
     tip,
     base,
@@ -76,7 +79,7 @@ export async function planLane(d: Deps, key: string, model: string | undefined):
     ...(model === undefined ? {} : { model }),
   });
   writeFileSync(promptPath, `${text.trimEnd()}\n`);
-  return { id, sha: tip, dir, promptPath, cwd: repo, lane: key, base, diffPath };
+  return { id, sha: tip, dir, promptPath, verdictPath, cwd: repo, lane: key, base, diffPath };
 }
 
 /** A PR review: the saved lane diff and its checkout when the head is a lane here, else the PR's own diff. */
@@ -89,6 +92,7 @@ export async function planPr(d: Deps, pr: string, model: string | undefined): Pr
   mkdirSync(dir, { recursive: true });
   const promptPath = join(dir, "prompt.md");
   const diffPath = join(dir, "pr.diff");
+  const verdictPath = join(dir, "verdict.txt");
   const common = { pr, job: id, dori: d.doriCmd, ...CEILING_VARS, ...(model === undefined ? {} : { model }) };
   const key = LANE_BRANCH_RE.exec(view.headRefName ?? "")?.[1];
   const lane = key === undefined ? undefined : d.store.lane(key);
@@ -108,16 +112,17 @@ export async function planPr(d: Deps, pr: string, model: string | undefined): Pr
         base,
         brief,
         diffPath,
+        verdictPath,
         checkout: repo,
       });
       writeFileSync(promptPath, `${text.trimEnd()}\n`);
-      return { id, pr, sha, dir, promptPath, cwd: repo, base, diffPath };
+      return { id, pr, sha, dir, promptPath, verdictPath, cwd: repo, base, diffPath };
     }
   }
   const ref = parsePr(pr);
   writeFileSync(diffPath, await gh(d, ["pr", "diff", String(ref.number), "--repo", ref.repo]));
   writeFileSync(join(dir, "pr.md"), `${view.title ?? ""}\n\n${view.body ?? ""}`.trim());
-  const text = prompt("review.md", { ...common, sha, title: view.title ?? "", body: view.body ?? "", diffPath });
+  const text = prompt("review.md", { ...common, sha, title: view.title ?? "", body: view.body ?? "", diffPath, verdictPath });
   writeFileSync(promptPath, `${text.trimEnd()}\n`);
-  return { id, pr, sha, dir, promptPath, cwd: dir, diffPath };
+  return { id, pr, sha, dir, promptPath, verdictPath, cwd: dir, diffPath };
 }

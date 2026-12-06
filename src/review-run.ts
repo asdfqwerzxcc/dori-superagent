@@ -49,6 +49,8 @@ export type ReviewRunJob = {
   /** The pane's ref string (`herdr:w12:pX`), so a later duty pass can reach and close it. */
   readonly session?: string;
   readonly lastLine?: string;
+  /** Where this reviewer writes its `verdict.txt`, when that is not the review directory (its own checkout). */
+  readonly verdictAt?: string;
   /** The screen at its last changed read, so progress is "the screen moved", never a clock. */
   readonly screen?: string;
   readonly lastOutputAt?: number;
@@ -95,6 +97,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.model) &&
     optionalString(job.session) &&
     optionalString(job.lastLine) &&
+    optionalString(job.verdictAt) &&
     optionalString(job.screen) &&
     optionalString(job.receipt) &&
     optionalString(job.error) &&

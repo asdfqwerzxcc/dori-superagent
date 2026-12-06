@@ -3,7 +3,7 @@
 
 import { shq } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
-import { planLane, planPr, prView } from "./review-plan.ts";
+import { planLane, planPr, prView, type Plan } from "./review-plan.ts";
 import { refText } from "./refs.ts";
 import { Refusal } from "./refusal.ts";
 import { activeJobs, firstLine, laneJob, prJob, reviewCapacity, writeRunJob, type ReviewRunJob } from "./review-run.ts";
@@ -14,19 +14,6 @@ export const REVIEW_SERIAL = 1;
 
 export type StartReview = { readonly job: ReviewRunJob; readonly existing: boolean; readonly restarted: boolean };
 
-type Plan = {
-  readonly id: string;
-  readonly sha: string;
-  readonly dir: string;
-  readonly promptPath: string;
-  readonly cwd: string;
-  /** Set when the receipt this review writes is the lane receipt (a `--lane` run). */
-  readonly lane?: string;
-  readonly base?: string;
-  readonly diffPath?: string;
-  /** Set when the receipt is the PR receipt at `sha`. */
-  readonly pr?: string;
-};
 
 /**
  * Refuses a start this host cannot carry, or returns the live session a start would duplicate. Runs before the plan is
@@ -82,6 +69,7 @@ async function open(
     prompt: planned.promptPath,
     ...(planned.base === undefined ? {} : { base: planned.base }),
     ...(planned.diffPath === undefined ? {} : { diffPath: planned.diffPath }),
+    ...(planned.lane === undefined ? {} : { verdictAt: planned.verdictPath }),
     ...(opts.model === undefined ? {} : { model: opts.model }),
   };
   writeRunJob(d.store.root, record);

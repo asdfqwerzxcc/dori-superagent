@@ -27,4 +27,4 @@ Then print exactly one final line:
   VERDICT: BLOCK   (at least one HIGH or MEDIUM finding)
 
 
-Write your final verdict to the file `verdict.txt` in your working directory as exactly that one line, and also print it as the last line of your answer. A harness reads that file; without it your review records a failure, not a pass.
+Write your final verdict to the file `{{verdictPath}}` as exactly that one line (create the file with your shell if your editor cannot reach that path), and also print it as the last line of your answer. A harness reads that file; without it your review records a failure, not a pass.

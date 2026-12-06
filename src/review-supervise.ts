@@ -29,16 +29,23 @@ import { scanVerdicts } from "./verdict.ts";
 
 const SCREEN_LINES = 80;
 
-/** The verdict the reviewer wrote to `verdict.txt`, which is the one file duty reads a verdict from. */
+/**
+ * The verdict the reviewer wrote to `verdict.txt`. The prompt names the review directory, but a reviewer that saves
+ * from its own checkout puts the file next to that checkout, so the recorded `verdictAt` path is read too.
+ */
 function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | undefined {
-  const path = join(job.dir, "verdict.txt");
-  if (!existsSync(path)) return undefined;
-  try {
-    const scan = scanVerdicts(readFileSync(path, "utf8"));
-    return scan.kind === "verdict" ? scan.verdict : undefined;
-  } catch {
-    return undefined;
+  const paths = [join(job.dir, "verdict.txt"), ...(job.verdictAt === undefined ? [] : [job.verdictAt])];
+  for (const path of paths) {
+    if (!existsSync(path)) continue;
+    try {
+      const scan = scanVerdicts(readFileSync(path, "utf8"));
+      if (scan.kind === "verdict") return scan.verdict;
+      if (scan.kind === "ambiguous") return undefined;
+    } catch {
+      // An unreadable verdict file is retried next pass.
+    }
   }
+  return undefined;
 }
 
 /**

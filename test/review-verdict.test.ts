@@ -61,8 +61,11 @@ describe("verdict parsing", () => {
 
   test("the shipped review prompts never parse as a verdict", () => {
     for (const [name, vars] of [
-      ["review.md", { pr: "o/r#1", sha: "abc", title: "t", body: "b", diffPath: "/d/pr.diff", job: "j" }],
-      ["review-lane.md", { key: "k", tip: "t", base: "b", brief: "brief", diffPath: "p", checkout: "c", job: "j" }],
+      ["review.md", { pr: "o/r#1", sha: "abc", title: "t", body: "b", diffPath: "/d/pr.diff", verdictPath: "/d/verdict.txt", job: "j" }],
+      [
+        "review-lane.md",
+        { key: "k", tip: "t", base: "b", brief: "brief", diffPath: "p", verdictPath: "/d/verdict.txt", checkout: "c", job: "j" },
+      ],
     ] as const) {
       const text = prompt(name, { ...vars, dori: "dori", ...CEILING_VARS });
       expect({ name, verdict: verdictOf(text) }).toEqual({ name, verdict: "none" });
@@ -77,12 +80,14 @@ describe("verdict parsing", () => {
       base: "b",
       brief: "brief",
       diffPath: "/saved/lane.diff",
+      verdictPath: "/review/verdict.txt",
       checkout: "c",
       job: "j",
       dori: "dori",
       ...CEILING_VARS,
     });
     expect(text).toContain("/saved/lane.diff");
+    expect(text).toContain("/review/verdict.txt");
     expect(text).toContain("verdict.txt");
     expect(text).not.toContain("```diff");
     expect(text).not.toContain("diff --git");

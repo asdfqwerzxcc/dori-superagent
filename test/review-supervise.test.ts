@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { dutyTick } from "../src/duty.ts";
 import type { Deps } from "../src/harness.ts";
 import { ready, startLane } from "../src/lanes.ts";
-import { readRunJob, runPath, type ReviewRunJob } from "../src/review-run.ts";
+import { readRunJob, runPath, writeRunJob, type ReviewRunJob } from "../src/review-run.ts";
 import { startLaneReview, startPrReview } from "../src/review-session.ts";
 import { drainReviewRuns } from "../src/review-supervise.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
@@ -178,5 +178,14 @@ describe("review supervision", () => {
     expect(lead.received.filter((m) => m.startsWith("[REVIEW lane fix-login] still running"))).toHaveLength(1);
     expect(row(d, started.job.job).state).toBe("reviewing");
     expect(row(d, started.job.job).slowNotifiedAt).toBeDefined();
+  });
+  test("a verdict written at the reviewer's own checkout is found through verdictAt", async () => {
+    const { d, started } = await laneReview();
+    const own = join(started.job.dir, "checkout-verdict.txt");
+    writeRunJob(d.store.root, { ...started.job, verdictAt: own });
+    await writeVerdict(started.job, "CLEAR");
+    await Bun.write(own, "VERDICT: BLOCK\n");
+    await drainReviewRuns(d);
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("CLEAR");
   });
 });
