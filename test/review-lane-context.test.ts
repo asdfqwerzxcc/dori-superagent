@@ -58,7 +58,7 @@ describe("lane review prompt", () => {
     const text = promptText();
     expect(text).toContain("Review the work of lane fix-login");
     expect(text).toContain("Fix the flaky login test.");
-    expect(text).toContain("+export const x = 1;");
+    expect(text).toContain("pr.diff");
     expect(text).not.toContain("{{");
     expect(lastSandboxDiff).toBe(diff);
     expect(ghDiffCalls(w)).toBe(0);
@@ -73,7 +73,8 @@ describe("lane review prompt", () => {
     expect(await review(d, "o/r#8")).toEqual({ verdict: "CLEAR", sha: tip });
     const text = promptText();
     expect(text).toContain("Review pull request o/r#8");
-    expect(text).toContain("+PR DIFF");
+    expect(text).toContain("pr.diff");
+    expect(text).not.toContain("+PR DIFF");
     expect(text).not.toContain("Review the work of lane");
     expect(ghDiffCalls(w)).toBe(1);
   });
@@ -88,7 +89,8 @@ describe("lane review prompt", () => {
     await review(d, "o/r#9");
     const text = promptText();
     expect(text).toContain("Review pull request o/r#9");
-    expect(text).toContain("+NO QUEUE");
+    expect(text).toContain("pr.diff");
+    expect(text).not.toContain("+NO QUEUE");
     expect(text).not.toContain("Review the work of lane");
   });
 

@@ -4,10 +4,7 @@ Review ceiling: {{reviewCeiling}} (wall clock or tokens, whichever comes first).
 The pull request title and body:
 {{title}}
 
-The complete diff:
-```diff
-{{diff}}
-```
+The complete diff is the file pr.diff in your working directory; read it there. (A `hooks.reviewCommand` reviewer has no sandbox and receives the same diff as its `{diff}` argument instead.)
 
 Your working directory is a throwaway checkout of this PR: pr.md is the PR text, pr.diff the same diff, and repo/ the repository at exactly {{sha}} for reading the code around the change. Your tools are read, grep, find, ls and a shell (bash). repo/node_modules may be a link to the project's dependencies; if it is missing, run `bun install --frozen-lockfile` there first. Use the shell only for read-only verification inside this directory: `bun test`, `bun run typecheck`, `bun run lint:*`, `bun install --frozen-lockfile`, `git log`, `git diff`, `git status`. At minimum run `bun run typecheck` when the diff touches TypeScript and `bun test` for the files it touches; a correctness claim with no command behind it is inference, not evidence. Do not modify any file. Do not touch GitHub in any way: no `gh`, no `git push`, no pull request, issue, release or API write; the checkout has no remote, so a push cannot work.
 

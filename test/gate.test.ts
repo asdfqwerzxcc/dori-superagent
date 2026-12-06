@@ -196,7 +196,7 @@ describe("review + merge gate", () => {
     expect(d.store.receipt("o/r#9", head)).toBeUndefined();
   });
 
-  test("a 40K+ diff reaches the reviewer on stdin, not argv, and its VERDICT is parsed", async () => {
+  test("a 40K+ diff reaches the reviewer as pr.diff in its sandbox, and its VERDICT is parsed", async () => {
     const { w, d } = setup();
     const diff = `diff --git a/x b/x\n+${"x".repeat(45_000)}\n`;
     w.gh = (argv) => {
@@ -204,16 +204,23 @@ describe("review + merge gate", () => {
       if (argv[1] === "diff") return { code: 0, stdout: diff };
       return { code: 1, stdout: "" };
     };
-    let seen: { argv: readonly string[]; stdin?: string | undefined } | undefined;
+    let seen: { argv: readonly string[]; stdin?: string | undefined; sandboxDiff?: string | undefined } | undefined;
     w.reviewer = (argv, options) => {
-      seen = { argv, stdin: options?.stdin };
+      const cwd = w.calls.at(-1)?.cwd;
+      seen = {
+        argv,
+        stdin: options?.stdin,
+        sandboxDiff: cwd === undefined ? undefined : readFileSync(join(cwd, "pr.diff"), "utf8"),
+      };
       return { code: 0, stdout: "ok\nVERDICT: CLEAR" };
     };
     expect((await review(d, "o/r#99")).verdict).toBe("CLEAR");
     expect(seen?.argv).toContain("-");
     expect(seen?.argv.join(" ")).not.toContain("diff --git");
-    expect(seen?.stdin).toContain(diff.slice(0, 60));
-    expect(seen?.stdin?.length ?? 0).toBeGreaterThan(40_000);
+    expect(seen?.stdin).toContain("pr.diff");
+    expect(seen?.stdin).not.toContain("diff --git");
+    expect(seen?.stdin?.length ?? 0).toBeLessThan(10_000);
+    expect(seen?.sandboxDiff).toBe(diff);
   });
 
   test("a reviewCommand hook that would exceed the argv limit fails before spawning", async () => {

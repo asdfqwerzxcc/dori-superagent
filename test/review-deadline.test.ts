@@ -35,18 +35,23 @@ const diagnostics = (root: string, pattern: RegExp): string[] =>
   readdirSync(join(root, "receipts")).filter((name) => pattern.test(name));
 
 describe("a large diff is reviewed or fails within the deadline", () => {
-  test("the whole large diff reaches the reviewer, and its answer becomes the receipt", async () => {
+  test("the whole large diff reaches the reviewer as pr.diff, and its answer becomes the receipt", async () => {
     const { w, d } = setup();
     gh(w);
     let seen = "";
+    let sandboxDiff = "";
     w.reviewer = (_argv, options) => {
       seen = options?.stdin ?? "";
+      const cwd = w.calls.at(-1)?.cwd;
+      sandboxDiff = cwd === undefined ? "" : readFileSync(join(cwd, "pr.diff"), "utf8");
       return { code: 0, stdout: "VERDICT: CLEAR" };
     };
     const result = await review(d, "o/r#80");
     expect(result.verdict).toBe("CLEAR");
-    expect(seen.length).toBeGreaterThan(200_000);
-    expect(seen).toContain("row 7999 of a large diff");
+    expect(seen).toContain("pr.diff");
+    expect(seen).not.toContain("row 7999 of a large diff");
+    expect(sandboxDiff.length).toBeGreaterThan(200_000);
+    expect(sandboxDiff).toContain("row 7999 of a large diff");
     expect(d.store.receipt("o/r#80", head)?.verdict).toBe("CLEAR");
   });
 
