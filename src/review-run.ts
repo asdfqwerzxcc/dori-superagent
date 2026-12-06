@@ -38,6 +38,8 @@ export type ReviewRunJob = {
   readonly startedAt: number;
   readonly log: string;
   readonly session?: string;
+  /** The lane this review covers, when the PR's head is `lane/<key>`; its receipt is a lane receipt, not a PR one. */
+  readonly lane?: string;
   /** The file the reviewer writes its verdict line into; duty reads it to record the receipt without the lead. */
   readonly verdictPath?: string;
   readonly workerPid?: number;
@@ -91,6 +93,7 @@ function validRunJob(job: ReviewRunJob): boolean {
   return (
     optionalString(job.model) &&
     optionalString(job.session) &&
+    optionalString(job.lane) &&
     optionalString(job.host) &&
     optionalString(job.lastLine) &&
     optionalString(job.sha) &&

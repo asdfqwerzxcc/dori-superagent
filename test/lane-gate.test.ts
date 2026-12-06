@@ -3,7 +3,7 @@ import { status } from "../src/cli-up.ts";
 import { backlogAdd } from "../src/backlog.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
 import { loopTick } from "../src/loop.ts";
-import { attestLane } from "../src/review-lane-cli.ts";
+import { attestLane } from "../src/lane-attest.ts";
 import { queueLaneReview } from "../src/review-queue.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";

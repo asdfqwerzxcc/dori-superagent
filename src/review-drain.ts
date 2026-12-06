@@ -115,12 +115,14 @@ export async function drainReviewRuns(d: Deps, opts: DrainRunsOptions = {}): Pro
             finishedAt: d.now(),
           };
           writeRunJob(d.store.root, done);
+          const where = harvested.lane === undefined ? "PR receipt" : `lane receipt for ${harvested.lane}`;
           if (await announceRun(d, done))
-            events.push({ pr: done.pr, action: "review-done", detail: `${done.verdict} harvested from the reviewer's verdict file` });
+            events.push({ pr: done.pr, action: "review-done", detail: `${done.verdict} ${where} harvested from the verdict file` });
           await closeJobSession(d, done);
           continue;
         }
         if (harvested !== undefined) {
+          // A verdict exists but earned no receipt: say why, so a row beside a written verdict is traceable.
           events.push({ pr: latest.pr, action: "review-failed", detail: harvested.failure });
           continue;
         }

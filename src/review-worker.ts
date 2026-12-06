@@ -124,6 +124,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     const result = await review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
       onOutput,
       onHead: (sha) => persist({ sha }),
+      onLane: (key) => persist({ lane: key }),
       onSpawn: (pid) => {
         if (pid === undefined) return;
         persist({ reviewerPid: pid });

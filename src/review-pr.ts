@@ -41,7 +41,8 @@ export type ReviewOutput = { readonly stream: "stdout" | "stderr"; readonly chun
 export type ReviewOptions = {
   readonly onOutput?: (out: ReviewOutput) => void;
   readonly onHead?: (sha: string) => void;
-  /** A line while the reviewer is still running; defaults to stderr so a foreground review is never silent. */
+  /** The lane key this review covers (its PR head is `lane/<key>`), and the line while it runs; both optional. */
+  readonly onLane?: (key: string) => void;
   readonly onProgress?: (line: string) => void;
   /** Overrides the ceiling's wall clock and the 30-minute silence guard for one run (tests, a longer hook). */
   readonly timeoutMs?: number;
@@ -74,6 +75,7 @@ export async function review(
       await gh(d, ["pr", "view", String(pr.number), "--repo", pr.repo, "--json", "title,body,headRefName"]),
     );
     const lane = await laneReview(d, view, sha);
+    if (lane !== undefined) opts.onLane?.(lane.key);
     const diff = lane === undefined ? await gh(d, ["pr", "diff", String(pr.number), "--repo", pr.repo]) : "";
     const title = `${String(view.title ?? "")}\n\n${String(view.body ?? "")}`.trim();
     // The built-in reviewer reads a throwaway checkout with a shell; a hook is the operator's own command.

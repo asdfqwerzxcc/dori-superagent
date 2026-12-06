@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Deps } from "../src/harness.ts";
 import { pickLaneReceipt } from "../src/lane-patch.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
-import { attestLane } from "../src/review-lane-cli.ts";
+import { attestLane } from "../src/lane-attest.ts";
 import { queueLaneReview, reviewJobFor } from "../src/review-queue.ts";
 import { jobPath } from "../src/review-job.ts";
 import type { LaneReceipt } from "../src/store-types.ts";
