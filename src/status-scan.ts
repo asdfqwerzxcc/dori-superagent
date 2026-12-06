@@ -55,16 +55,22 @@ function snapshotsOf(d: Deps): (ref: SessionRef) => Promise<Snapshot> {
 
 /**
  * The review column of a closed lane, from its record and receipts only: a lane that is done or dropped can never take
- * a new review, so the receipt pinned to the tip it closed with is the whole answer, and a closed lane costs no git call.
+ * a new review, so the receipt pinned to its recorded tip is the whole answer, and a closed lane costs no git call.
  */
 export function closedReviewLabel(d: Deps, lane: Lane): string {
   const tip = lane.tipSha;
   if (lane.baseSha === undefined || tip === undefined) return "no receipt";
-  const exact = d.store.receipts.laneReceipts(lane.key).find((receipt) => receipt.tip === tip);
-  if (exact !== undefined) return exact.verdict === "CLEAR" ? "reviewed" : exact.verdict;
-  const job = reviewJobFor(d.store.root, lane.key, tip);
-  if (job === "corrupt") return "unreadable";
-  return job === undefined ? "no receipt" : "queued";
+  try {
+    const exact = d.store.receipts.laneReceipts(lane.key).find((receipt) => receipt.tip === tip);
+    if (exact !== undefined) return exact.verdict === "CLEAR" ? "reviewed" : exact.verdict;
+    const job = reviewJobFor(d.store.root, lane.key, tip);
+    if (job === "corrupt") return "unreadable";
+    return job === undefined ? "no receipt" : "queued";
+  } catch {
+    // A receipt file that does not parse, or a key the receipt rule refuses: the column is doubt, never a crash. It is
+    // the contract reviewLabel keeps, so one damaged receipt cannot cost the whole table.
+    return "unreadable";
+  }
 }
 
 const rowLine = (d: Deps, lane: Lane, review: string): string => {

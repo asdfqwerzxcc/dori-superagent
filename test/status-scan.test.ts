@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { status } from "../src/cli-up.ts";
 import { startLane } from "../src/lanes.ts";
 import { CLOSED_LANE_ROWS, closedReviewLabel, laneStatusLines, planLaneRows } from "../src/status-scan.ts";
@@ -190,5 +192,27 @@ describe("dori status reads lanes in one pass", () => {
       log: [],
     });
     expect(closedReviewLabel(d, d.store.lane("bare")!)).toBe("no receipt");
+  });
+
+  test("a damaged closed-lane receipt is doubt, not a crash: the table still prints", async () => {
+    const { d, brief } = laneWorld();
+    const live = await startLane(d, "live-lane", brief, { group: "w1" });
+    const lane = closeRecord(d, (await startLane(d, "shut-lane", brief, { group: "w1" })).key, d.now());
+    lane.baseSha = "a".repeat(40);
+    lane.tipSha = tip;
+    d.store.saveLane(lane);
+    // A receipt at the closed lane's tip that no JSON reader can parse (an interrupted write, a bad merge).
+    writeFileSync(
+      join(d.store.root, "receipts", `lane_shut-lane@${tip}.json`),
+      '{"lane": "shut-lane", "verdict": "CLE',
+    );
+
+    const { out } = await captureIo(async () => {
+      await status(d);
+      return 0;
+    });
+    const row = (key: string): string => out.split("\n").find((line) => line.startsWith(key)) ?? "";
+    expect(row("shut-lane")).toContain("review=unreadable");
+    expect(row("live-lane")).toContain(live.paneId);
   });
 });
