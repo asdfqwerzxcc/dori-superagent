@@ -41,10 +41,7 @@ const stripGutter = (text: string): string =>
     .map((line) => (line.startsWith(" ") ? line.slice(1) : line))
     .join("\n");
 
-/**
- * The verdict the reviewer printed on its pane, the primary source: a reviewer that prints `VERDICT: CLEAR|BLOCK` must
- * not have it lost because the file was not written, not found, or written to another path.
- */
+/** The verdict the reviewer printed on its pane: the primary source, so a printed answer survives a file that never came. */
 function verdictOnScreen(screen: string): "CLEAR" | "BLOCK" | undefined {
   for (const text of [outputRegion(screen), outputRegion(stripGutter(screen))]) {
     const scan = scanVerdicts(text);
@@ -54,11 +51,12 @@ function verdictOnScreen(screen: string): "CLEAR" | "BLOCK" | undefined {
 }
 
 /**
- * The verdict the reviewer wrote to `verdict.txt`, the second source. The prompt names the review directory, but a
- * reviewer that saves from its own checkout puts the file next to that checkout, so the recorded `verdictAt` path is
- * read too. A file written through a terminal-safe path can carry the same gutter, so both forms are read.
+ * The verdict the reviewer wrote to `verdict.txt`: the second source, and the one that outlives the pane. The prompt
+ * names the review directory, but a reviewer that saves from its own checkout puts the file next to that checkout, so the
+ * recorded `verdictAt` path is read too. A file written through a terminal-safe path can carry the same gutter, so both
+ * forms are read; two forms that disagree are `ambiguous` and never a verdict.
  */
-function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | undefined {
+function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | "ambiguous" | undefined {
   const paths = [join(job.dir, "verdict.txt"), ...(job.verdictAt === undefined ? [] : [job.verdictAt])];
   for (const path of paths) {
     if (!existsSync(path)) continue;
@@ -67,7 +65,7 @@ function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | undefined {
       for (const form of [text, stripGutter(text)]) {
         const scan = scanVerdicts(form);
         if (scan.kind === "verdict") return scan.verdict;
-        if (scan.kind === "ambiguous") return undefined;
+        if (scan.kind === "ambiguous") return "ambiguous";
       }
     } catch {
       // An unreadable verdict file is retried next pass.
@@ -77,9 +75,21 @@ function verdictInFile(job: ReviewRunJob): "CLEAR" | "BLOCK" | undefined {
 }
 
 /**
+ * The verdict a reviewer left, read from both sources before any pane state can fail it: a reviewer that writes
+ * `verdict.txt` and exits closes its pane (on hc it reports `finished`, which probes as gone), and its answer must still
+ * be the receipt.
+ */
+function leftVerdict(job: ReviewRunJob, screen: string): "CLEAR" | "BLOCK" | undefined {
+  const printed = verdictOnScreen(screen);
+  if (printed !== undefined) return printed;
+  const filed = verdictInFile(job);
+  return filed === "ambiguous" ? undefined : filed;
+}
+
+/**
  * Watches every review session: keeps its last row as progress, takes the verdict the reviewer left, and closes the
- * pane. A pane that dies or shows no new output for `stallMs` is a failure record plus one new session. Age alone never
- * stops a live review; it only triggers one notice to the lead.
+ * pane. A pane that dies or shows no new output for `stallMs` is a failure record plus one new session, but only when it
+ * left no verdict. Age alone never stops a live review; it only triggers one notice to the lead.
  */
 export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise<ReviewRunEvent[]> {
   const events: ReviewRunEvent[] = [];
@@ -105,12 +115,29 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
     const rt = d.runtimes.for(ref);
     let status: string;
     let probeError: unknown;
+    let screen = "";
     try {
       status = (await rt.probe(ref)).status;
+      if (status !== "gone") screen = await rt.read(ref, SCREEN_LINES);
     } catch (e) {
       status = "unknown";
       probeError = e;
     }
+    // Both sources are read before the pane state decides anything: the pane is the same read this pass already did,
+    // and verdict.txt is read whether or not the pane exists.
+    const verdict = leftVerdict(listed, screen);
+    if (verdict !== undefined) {
+      let done: ReviewRunJob;
+      try {
+        done = await recordVerdict(d, listed, verdict);
+      } catch (e) {
+        done = await fail(d, listed, "reviewer_dead", `the verdict ${verdict} could not be recorded: ${firstLine(e)}`);
+      }
+      writeRunJob(d.store.root, done);
+      await settle(d, done, events, opts);
+      continue;
+    }
+    // No verdict was left, so a closed pane is a death and a silence is a stall. Only now is the pane a reason to fail.
     if (status === "gone") {
       const dead = await fail(d, listed, "reviewer_dead", "the reviewer pane closed without a verdict");
       writeRunJob(d.store.root, dead);
@@ -128,27 +155,6 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
       );
       writeRunJob(d.store.root, stalled);
       await settle(d, stalled, events, opts);
-      continue;
-    }
-    let screen = "";
-    try {
-      screen = await rt.read(ref, SCREEN_LINES);
-    } catch {
-      screen = "";
-    }
-    // The pane is read once per pass and its text is scanned before the file: a printed verdict is never lost to a
-    // missing, unwritten or misplaced verdict.txt.
-    const printed = verdictOnScreen(screen);
-    const verdict = printed ?? verdictInFile(listed);
-    if (verdict !== undefined) {
-      let done: ReviewRunJob;
-      try {
-        done = await recordVerdict(d, listed, verdict);
-      } catch (e) {
-        done = await fail(d, listed, "reviewer_dead", `the verdict ${verdict} could not be recorded: ${firstLine(e)}`);
-      }
-      writeRunJob(d.store.root, done);
-      await settle(d, done, events, opts);
       continue;
     }
     const digest = outputRegion(screen);

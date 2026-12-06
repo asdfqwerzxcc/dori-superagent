@@ -12,8 +12,11 @@ The reviewer works under the review ceiling (2 hours or 250000 tokens, whichever
 `src/worker-limits.ts`): at the ceiling it stops at a safe point, lists what stayed unverified, and prints
 `VERDICT: BLOCK` when that could hide a HIGH or MEDIUM finding. A session that shows no new output for 30 minutes, or
 whose pane dies, is `reviewer_timeout` or `reviewer_dead` — a failure record, never a pass — and duty opens **one** new
-session in its place. Duty never stops a review for its age; it tells the lead once when one passes the slow mark. The
-lane receipt schema is additive: `patchId`,
+session in its place. Duty never stops a review for its age; it tells the lead once when one passes the slow mark. The lane receipt schema is additive: `patchId`, `contentId` and `reviewedTip` are optional, and older receipts need no
+migration (a receipt written before `contentId` still covers its exact tip). A reviewer that leaves its verdict in
+`verdict.txt` and exits is read from that file even when its pane has already closed; a pane that dies or goes silent
+with no verdict is `reviewer_timeout` or `reviewer_dead`.
+
 ## The three layers
 
 | Layer | Who runs it | Evidence |
@@ -127,7 +130,9 @@ is never lost because `verdict.txt` was not written, not found, or written to an
 (`<dir>/verdict.txt`, or the recorded `verdictAt` when the reviewer saved beside its own checkout) is the second source.
 The pane carries omo's one-column transcript gutter (` VERDICT: CLEAR`), which duty strips before scanning, so the
 reviewer's own column is what decides while an example the reviewer indented further or put in a list still never does.
-The in-flight attempt already cleared the receipt at the head, so a failure can never leave an earlier CLEAR behind.
+The attempt clears the receipt at the head as soon as the head is known, before any gh or git call the plan needs, and
+again if that plan fails, so neither a failed re-review nor a plan that cannot produce its diff leaves an earlier CLEAR
+merge-eligible. A lane is cleared at its tip and again for the exact patch once its diff identity is known.
 Free memory, not a clock, decides admission: one reviewer needs about 500 MB, and a start is refused while
 `memFreePct < 10` or `memFreeMb < 700`, or while the number of live reviews already equals `memFreeMb / 500`.
 

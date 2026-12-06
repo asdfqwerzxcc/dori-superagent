@@ -40,6 +40,23 @@ const clear = (d: Deps, pr: string, sha: string = head) =>
   });
 
 describe("PR receipts at one head: a re-review clears the older CLEAR", () => {
+  test("a plan that fails after the head is known still leaves no CLEAR receipt", async () => {
+    const { w, d } = setup();
+    gh(w);
+    clear(d, "o/r#70");
+    expect(await mergeGate(d, "o/r#70", { dryRun: true })).toBe(`MERGE_OK o/r#70 head=${head} (dry run)`);
+    // gh answers the head, then fails the diff the plan needs: the call throws after the head was fixed.
+    w.gh = (argv) =>
+      argv[1] === "view"
+        ? { code: 0, stdout: JSON.stringify({ headRefOid: head, title: "t", body: "b" }) }
+        : argv[1] === "diff"
+          ? { code: 1, stdout: "", stderr: "HTTP 502: bad gateway" }
+          : { code: 1, stdout: "" };
+    await expect(startPrReview(d, "o/r#70", {})).rejects.toThrow("HTTP 502");
+    expect(d.store.receipt("o/r#70", head)).toBeUndefined();
+    await expect(mergeGate(d, "o/r#70")).rejects.toThrow("no review receipt");
+  });
+
   test("starting a re-review drops the CLEAR receipt at that head before the reviewer decides", async () => {
     const { w, d } = setup();
     gh(w);

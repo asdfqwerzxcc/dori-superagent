@@ -56,13 +56,22 @@ async function supersede(d: Deps, job: ReviewRunJob, why: string): Promise<void>
 }
 
 /**
- * Clears the receipt a new review supersedes, before the reviewer starts: an in-flight or failed re-review must never
- * leave the older CLEAR receipt merge-eligible at the same head. A lane is cleared at its tip and for the exact diff;
- * a PR at the reviewed head, which its verdict is pinned to.
+ * Clears the receipt a new review supersedes at the head it already tracks: called the moment the head is known and
+ * before any gh or git call the plan needs, so a plan that fails (a `gh pr diff` 502, a broken checkout) leaves no
+ * earlier CLEAR merge-eligible. `ids` is the diff identity when the caller already knows it; without it only the exact
+ * head is cleared.
  */
-function clearSupersededReceipt(d: Deps, planned: Plan): void {
-  if (planned.lane !== undefined) d.store.clearLaneClears(planned.lane, planned.sha, planned.ids);
-  else if (planned.pr !== undefined) d.store.clearReceipt(planned.pr, planned.sha);
+function clearSupersededReceipt(
+  d: Deps,
+  target: {
+    readonly pr?: string;
+    readonly lane?: string;
+    readonly sha: string;
+    readonly ids?: { readonly patchId: string; readonly contentId: string };
+  },
+): void {
+  if (target.lane !== undefined) d.store.clearLaneClears(target.lane, target.sha, target.ids);
+  else if (target.pr !== undefined) d.store.clearReceipt(target.pr, target.sha);
 }
 
 /**
@@ -82,7 +91,13 @@ async function open(
         "select a terminal runtime, then run the review again",
     );
   if (replacing !== undefined) await supersede(d, replacing, "superseded by --restart");
-  clearSupersededReceipt(d, planned);
+  // Again with the diff identity the plan resolved, so a CLEAR written for the same patch under another SHA is dropped too.
+  clearSupersededReceipt(d, {
+    ...(planned.pr === undefined ? {} : { pr: planned.pr }),
+    ...(planned.lane === undefined ? {} : { lane: planned.lane }),
+    sha: planned.sha,
+    ...(planned.ids === undefined ? {} : { ids: planned.ids }),
+  });
   const record: ReviewRunJob = {
     job: planned.id,
     ...(planned.lane === undefined ? {} : { lane: planned.lane }),
@@ -145,7 +160,12 @@ export async function startLaneReview(
   const admitted = admit(d, sameTip ? live : undefined, opts.restart === true);
   if (admitted.existing !== undefined) return { job: admitted.existing, existing: true, restarted: false };
   refuseIgnoredReviewHook(d.store.root);
-  const planned = await planLane(d, key, opts.model);
+  // Before the diff is produced: a plan that fails must not leave the tip's CLEAR receipt merge-eligible.
+  clearSupersededReceipt(d, { lane: tail.lane.key, sha: tail.tip });
+  const planned = await planLane(d, key, opts.model).catch((e: unknown) => {
+    clearSupersededReceipt(d, { lane: tail.lane.key, sha: tail.tip });
+    throw e;
+  });
   return open(d, planned, opts, sameTip ? live : undefined);
 }
 
@@ -159,5 +179,11 @@ export async function startPrReview(
   const admitted = admit(d, live, opts.restart === true);
   if (admitted.existing !== undefined) return { job: admitted.existing, existing: true, restarted: false };
   refuseIgnoredReviewHook(d.store.root);
-  return open(d, await planPr(d, pr, opts.model), opts, live);
+  // Before `gh pr diff`: a plan that fails must not leave this head's CLEAR receipt merge-eligible.
+  clearSupersededReceipt(d, { pr, sha: view.headRefOid });
+  const planned = await planPr(d, pr, opts.model).catch((e: unknown) => {
+    clearSupersededReceipt(d, { pr, sha: view.headRefOid });
+    throw e;
+  });
+  return open(d, planned, opts, live);
 }

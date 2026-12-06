@@ -32,8 +32,10 @@ const receiptPathOf = (d: Deps, job: ReviewRunJob): string | undefined =>
 export async function recordVerdict(d: Deps, job: ReviewRunJob, verdict: "CLEAR" | "BLOCK"): Promise<ReviewRunJob> {
   const reviewer = job.model === undefined ? "review-session" : `review-session ${job.model}`;
   const evidence = [job.prompt, ...(job.diffPath === undefined ? [] : [job.diffPath])];
-  if (job.lane !== undefined) await attestLane(d, job.lane, { verdict, reviewer, evidence });
-  else
+  if (job.lane !== undefined) {
+    // attestLane records this lane's dori.review_completed event; recording it here too would count one verdict twice.
+    await attestLane(d, job.lane, { verdict, reviewer, evidence });
+  } else {
     d.store.saveReceipt({
       pr: job.pr ?? "",
       sha: job.sha,
@@ -42,7 +44,8 @@ export async function recordVerdict(d: Deps, job: ReviewRunJob, verdict: "CLEAR"
       at: d.now(),
       summary: [`review session ${job.job}`, ...evidence].join("\n"),
     });
-  d.usage.record({ name: "dori.review_completed", verdict });
+    d.usage.record({ name: "dori.review_completed", verdict });
+  }
   const receipt = receiptPathOf(d, job);
   return { ...job, state: "done", verdict, finishedAt: d.now(), ...(receipt === undefined ? {} : { receipt }) };
 }
