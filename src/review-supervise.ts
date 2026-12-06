@@ -101,7 +101,7 @@ export async function drainReviewRuns(d: Deps, opts: DrainOptions = {}): Promise
         d,
         listed,
         "reviewer_timeout",
-        `no new output for ${duration(silentSoFar)}` + (why === null ? "" : ` (pane unreadable: ${why})`),
+        `no new output for ${duration(silentSoFar)}${why === null ? "" : ` (pane unreadable: ${why})`}`,
       );
       writeRunJob(d.store.root, stalled);
       await settle(d, stalled, events, opts);

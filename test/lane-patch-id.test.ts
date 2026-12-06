@@ -192,7 +192,7 @@ describe("patch-id lane receipts", () => {
   test("attest refuses a saved diff whose tip has no receipt and no recorded base", async () => {
     const { d, repo } = await laneWorld();
     await save(d);
-    rmSync(d.store.laneDiffPath("fix-login", tip) + ".base", { force: true });
+    rmSync(`${d.store.laneDiffPath("fix-login", tip)}.base`, { force: true });
     repo.head = rebased;
     await expect(laneAttest(d)).rejects.toThrow("cannot be verified against git");
   });
