@@ -179,6 +179,11 @@ export class Store extends StoreRecords {
     this.receipts.clear(pr, sha);
   }
 
+  /** A lane re-review at this tip must not leave an earlier CLEAR receipt the lane gate would still trust. */
+  clearLaneClears(key: string, tip: string, ids?: { readonly patchId: string; readonly contentId: string }): void {
+    this.receipts.clearLaneClears(key, tip, ids);
+  }
+
   /** One review or merge at a time per (pr, sha); a held lock is a live attempt the gate must not ignore. */
   lockReceipt(pr: string, sha: string, now: number): (() => void) | undefined {
     return takeLock(`${this.receipts.receiptPath(pr, sha)}.lock`, now, HEAD_LOCK_STALE_MS);

@@ -89,6 +89,20 @@ export class Receipts {
     return this.path("receipts", `lane_${key}`, tip, "json");
   }
 
+  /**
+   * Drops the CLEAR receipts a re-review at `tip` supersedes: the tip's own, and any whose patch identity is exactly
+   * this diff's. A BLOCK stays: it already refuses the tip. A legacy CLEAR without `contentId` covers only its exact
+   * tip, so it is dropped only there.
+   */
+  clearLaneClears(key: string, tip: string, ids?: { readonly patchId: string; readonly contentId: string }): void {
+    for (const r of this.laneReceipts(key)) {
+      if (r.verdict !== "CLEAR") continue;
+      const sameTip = r.tip === tip;
+      const samePatch = ids !== undefined && r.patchId === ids.patchId && r.contentId === ids.contentId;
+      if (sameTip || samePatch) rmSync(this.laneReceiptPath(key, r.tip), { force: true });
+    }
+  }
+
   /** Tips whose review diff is saved for `key`: the diff a reviewer was handed, and the basis of an attestation. */
   laneDiffTips(key: string): string[] {
     const name = `lane_${key}`;
