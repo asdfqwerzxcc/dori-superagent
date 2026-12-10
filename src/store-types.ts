@@ -16,52 +16,52 @@ export type LaneStatus = "working" | "waiting" | "ready" | "done" | "lost" | "dr
  * skipped); `scripts/family-metric.ts` groups tuned lanes by it.
  */
 export type Lane = {
-  key: string;
-  sessionRef: SessionRef;
-  migratedFrom?: SessionRef[];
-  migration?: true;
-  sessionPath?: string;
-  paneId: string;
-  tabId: string;
-  brief: string;
-  cwd: string;
-  worktree?: string;
-  /** The backlog item this lane serves, so closing the lane closes the item even when their keys differ. */
-  item?: string;
-  repo?: string;
-  baseSha?: string;
-  tipSha?: string;
-  model?: string;
-  category?: string;
-  addendum?: Family;
-  status: LaneStatus;
-  createdAt: number;
-  lastActivityAt: number;
-  nudges: number;
-  /** Set when the duty loop demoted this lane for inactivity, so it keeps the nudge/escalation path. */
-  demotedAt?: number;
-  /** A pane stuck in `blocked` or `error`: when that stall was first seen, and whether the lead has been told. */
-  blockedSince?: number;
-  blockedAlerted?: boolean;
-  final?: { text: string; evidence: string[]; at: number };
-  /** The last pane output and checkout signature the duty loop saw, for demoting a stale `working` record. */
-  watch?: LaneWatch;
-  log: {
-    at: number;
-    kind:
-      | "start"
-      | "report"
-      | "ready"
-      | "nudge"
-      | "stuck"
-      | "demoted"
-      | "done"
-      | "lost"
-      | "lost-reminder"
-      | "lost-after-ready"
-      | "dropped";
-    text: string;
-  }[];
+	key: string;
+	sessionRef: SessionRef;
+	migratedFrom?: SessionRef[];
+	migration?: true;
+	sessionPath?: string;
+	paneId: string;
+	tabId: string;
+	brief: string;
+	cwd: string;
+	worktree?: string;
+	/** The backlog item this lane serves, so closing the lane closes the item even when their keys differ. */
+	item?: string;
+	repo?: string;
+	baseSha?: string;
+	tipSha?: string;
+	model?: string;
+	category?: string;
+	addendum?: Family;
+	status: LaneStatus;
+	createdAt: number;
+	lastActivityAt: number;
+	nudges: number;
+	/** Set when the duty loop demoted this lane for inactivity, so it keeps the nudge/escalation path. */
+	demotedAt?: number;
+	/** A pane stuck in `blocked` or `error`: when that stall was first seen, and whether the lead has been told. */
+	blockedSince?: number;
+	blockedAlerted?: boolean;
+	final?: { text: string; evidence: string[]; at: number };
+	/** The last pane output and checkout signature the duty loop saw, for demoting a stale `working` record. */
+	watch?: LaneWatch;
+	log: {
+		at: number;
+		kind:
+		| "start"
+		| "report"
+		| "ready"
+		| "nudge"
+		| "stuck"
+		| "demoted"
+		| "done"
+		| "lost"
+		| "lost-reminder"
+		| "lost-after-ready"
+		| "dropped";
+		text: string;
+	}[];
 };
 
 /** `at`: when the current output/files snapshot was first seen; hashes, so the lane record stays small. */
@@ -76,11 +76,11 @@ export type Role = "lead" | "duty" | "duty-loop" | "hourly-loop";
  * `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
  */
 export type DeliveryAttempt = {
-  at: number;
-  state: "typed" | "ambiguous";
-  detail?: string;
-  agent?: string;
-  pgid?: number;
+	at: number;
+	state: "typed" | "ambiguous";
+	detail?: string;
+	agent?: string;
+	pgid?: number;
 };
 
 /** A flush lock from another host (or an unreadable one) older than this is taken over; on this host only a dead pid frees it (#108). */
@@ -92,12 +92,12 @@ export const HEAD_LOCK_STALE_MS = 60 * 60_000;
 export type QueuedMessage = { at: number; from: string; text: string; attempt?: DeliveryAttempt };
 
 export type ReviewReceipt = {
-  pr: string;
-  sha: string;
-  verdict: "CLEAR" | "BLOCK";
-  model: string;
-  at: number;
-  summary: string;
+	pr: string;
+	sha: string;
+	verdict: "CLEAR" | "BLOCK";
+	model: string;
+	at: number;
+	summary: string;
 };
 
 /** A reviewer's answer to one lane diff. New receipts write `CLEAR` or `BLOCK`; `reviewer_timeout`, `reviewer_empty`
@@ -110,106 +110,89 @@ export type LaneChunkState = "pending" | "running" | "CLEAR" | "BLOCK" | "timed 
 
 /** One row of a chunked lane receipt: enough to tell what was reviewed, by which model, and how it ended. */
 export type LaneChunkReceipt = {
-  label: string;
-  paths: readonly string[];
-  bytes: number;
-  lines: number;
-  state: LaneChunkState;
-  model?: string;
-  durationMs?: number;
-  reused?: true;
-  /** True when the primary was known to be unusable while this chunk used the fallback (skipped, or retried after its failure). */
-  primaryDown?: true;
-  note?: string;
+	label: string;
+	paths: readonly string[];
+	bytes: number;
+	lines: number;
+	state: LaneChunkState;
+	model?: string;
+	durationMs?: number;
+	reused?: true;
+	/** True when the primary was known to be unusable while this chunk used the fallback (skipped, or retried after its failure). */
+	primaryDown?: true;
+	note?: string;
 };
 
 /** The verdict a reviewer gave one lane diff: `receipts/lane_<key>@<tip>.json`. */
 export type LaneReceipt = {
-  lane: string;
-  verdict: LaneVerdict;
-  base: string;
-  tip: string;
-  /** `git patch-id --stable` of `base..tip`; an older receipt with this id still covers a rebased tip. */
-  patchId?: string;
-  /** `git patch-id --verbatim`: the same identity with whitespace significant, so a whitespace-only edit never reuses it. */
-  contentId?: string;
-  /** The saved review diff this verdict rested on; different from `tip` when a rebase moved only the SHA. */
-  reviewedTip?: string;
-  /** The base the saved diff at `reviewedTip` was generated from, so a later attestation can still verify that file. */
-  reviewedBase?: string;
-  brief: string;
-  reviewer: string;
-  at: number;
-  summary: string;
-  /** The report, task id or path the reviewer's verdict rested on. */
-  evidence?: readonly string[];
-  /** Every chunk of a legacy chunked review; new receipts never carry it. */
-  chunks?: readonly LaneChunkReceipt[];
-  /** The lock epoch (acquisition time) an older chunked review stamped on this receipt. */
-  writerAt?: number;
-};
-
-/**
- * A bundle of finished lanes that lands as one `bundle/<id>` branch and one MR.
- * `members` records the lane receipt each member was admitted on, so the bundle gate can be re-checked later.
- * `issue` is the representative issue: only it may be closed by the MR; other issues would be Refs.
- */
-export type BundleMember = { lane: string; sha: string; verdict: "CLEAR"; reviewer: string };
-export type Bundle = {
-  id: string;
-  title: string;
-  issue: number | null;
-  repo: string;
-  members: BundleMember[];
-  branch: string;
-  pr: { number: number; url: string } | null;
-  status: "open" | "landed" | "closed";
+	lane: string;
+	verdict: LaneVerdict;
+	base: string;
+	tip: string;
+	/** `git patch-id --stable` of `base..tip`; an older receipt with this id still covers a rebased tip. */
+	patchId?: string;
+	/** `git patch-id --verbatim`: the same identity with whitespace significant, so a whitespace-only edit never reuses it. */
+	contentId?: string;
+	/** The saved review diff this verdict rested on; different from `tip` when a rebase moved only the SHA. */
+	reviewedTip?: string;
+	/** The base the saved diff at `reviewedTip` was generated from, so a later attestation can still verify that file. */
+	reviewedBase?: string;
+	brief: string;
+	reviewer: string;
+	at: number;
+	summary: string;
+	/** The report, task id or path the reviewer's verdict rested on. */
+	evidence?: readonly string[];
+	/** Every chunk of a legacy chunked review; new receipts never carry it. */
+	chunks?: readonly LaneChunkReceipt[];
+	/** The lock epoch (acquisition time) an older chunked review stamped on this receipt. */
+	writerAt?: number;
 };
 
 export type ItemStatus = "open" | "running" | "done" | "dropped";
 
 /** One backlog entry. Its id is the lane key the hourly loop starts it under. */
 export type Item = {
-  id: string;
-  title: string;
-  brief: string;
-  cwd: string;
-  /** Checkout the work belongs to, from `--repo` or the brief's `repo:` front-matter; absent means the default. */
-  repo?: string;
-  priority: number;
-  status: ItemStatus;
-  decision?: string;
-  askedAt?: number;
-  remindedAt?: number;
-  attempts: number;
-  startFailures?: number;
-  source?: string;
-  createdAt: number;
-  updatedAt: number;
-  log: { at: number; kind: "add" | "start" | "reopen" | "done" | "drop" | "ask" | "remind" | "decide"; text: string }[];
+	id: string;
+	title: string;
+	brief: string;
+	cwd: string;
+	/** Checkout the work belongs to, from `--repo` or the brief's `repo:` front-matter; absent means the default. */
+	repo?: string;
+	priority: number;
+	status: ItemStatus;
+	decision?: string;
+	askedAt?: number;
+	remindedAt?: number;
+	attempts: number;
+	startFailures?: number;
+	source?: string;
+	createdAt: number;
+	updatedAt: number;
+	log: { at: number; kind: "add" | "start" | "reopen" | "done" | "drop" | "ask" | "remind" | "decide"; text: string }[];
 };
 
 export type HostLoad = { load1: number; cores: number; memFreePct: number; memFreeMb: number };
 
 export type LoopRun = {
-  at: number;
-  skipped?: string;
-  status?: {
-    lanes: number;
-    maxLanes: number;
-    adhoc: string[];
-    /** LOST lanes, with how long ago each was recorded lost; they are not open, but they are not closed either. */
-    lost?: { key: string; hours: number }[];
-    items: { open: number; decide: number; running: number };
-    host: HostLoad;
-  };
-  synced: string[];
-  findings: string[];
-  started: string[];
-  held: string[];
-  asked: string[];
-  /** What a memory hold closed or cleaned, with the memory recovered; absent on records written before this existed. */
-  reclaimed?: string[];
+	at: number;
+	skipped?: string;
+	status?: {
+		lanes: number;
+		maxLanes: number;
+		adhoc: string[];
+		/** LOST lanes, with how long ago each was recorded lost; they are not open, but they are not closed either. */
+		lost?: { key: string; hours: number }[];
+		items: { open: number; decide: number; running: number };
+		host: HostLoad;
+	};
+	synced: string[];
+	findings: string[];
+	started: string[];
+	held: string[];
+	asked: string[];
+	/** What a memory hold closed or cleaned, with the memory recovered; absent on records written before this existed. */
+	reclaimed?: string[];
 };
 
 export const KEEP_RUNS = 168;
@@ -218,4 +201,4 @@ export const KEY_RE = /^[a-z][a-z0-9-]{1,40}$/;
 export const RESERVED_KEYS: readonly Role[] = ["lead", "duty", "duty-loop", "hourly-loop"];
 /** Refusal text for a reserved lane key, or undefined. Keys are lowercase-only (KEY_RE), so the exact match is the whole check. */
 export const reservedKey = (key: string): string | undefined =>
-  (RESERVED_KEYS as readonly string[]).includes(key) ? `lane key "${key}" is reserved for the ${key} role` : undefined;
+	(RESERVED_KEYS as readonly string[]).includes(key) ? `lane key "${key}" is reserved for the ${key} role` : undefined;
