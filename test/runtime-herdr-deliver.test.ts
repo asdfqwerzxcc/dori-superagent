@@ -59,7 +59,10 @@ describe("deliver outcomes", () => {
     const { w, rt, herdr, sleeps } = world();
     const p = w.addPane("w1:p1");
     w.promptFails.set("w1:p1", "agent_not_ready");
-    expect(await rt.deliver(ref("w1:p1"), "  one\n\n  two \n")).toEqual({ kind: "delivered" });
+    expect(await rt.deliver(ref("w1:p1"), "  one\n\n  two \n")).toEqual({
+      kind: "delivered",
+      into: { agent: "pi", pgid: 101 },
+    });
     expect(p.received).toEqual(["one / two"]);
     expect(sleeps).toEqual([400]);
     expect(herdr().slice(3)).toEqual([
@@ -120,7 +123,7 @@ describe("deliver outcomes", () => {
     Object.assign(w.addPane("w1:p1"), { pgid: 777 });
     w.promptFails.set("w1:p1", "agent_not_ready");
     w.keyFails = 2;
-    expect(await rt.deliver(ref("w1:p1"), "hi")).toEqual({ kind: "delivered" });
+    expect(await rt.deliver(ref("w1:p1"), "hi")).toEqual({ kind: "delivered", into: { agent: "pi", pgid: 777 } });
     w.keyFails = 3;
     const out = await rt.deliver(ref("w1:p1"), "hi");
     expect(out).toMatchObject({ kind: "typed", into: { agent: "pi", pgid: 777 } });

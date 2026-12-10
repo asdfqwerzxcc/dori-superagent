@@ -36,6 +36,8 @@ export type FakeKnobs = {
   readError?: string;
   /** What `ps` prints (the OS process table); unset, `ps` fails. */
   ps?: string;
+  /** Every `send` exits 0 but the TUI discards the text: nothing is sent and the screen never shows it. */
+  swallow?: boolean;
 };
 
 const EXIT: Readonly<Record<string, number>> = {
@@ -104,8 +106,15 @@ export class FakeHc {
     switch (verb) {
       case "get":
         return ok({ address: id, ...t });
-      case "read":
-        return ok({ text: t.screen ?? "", complete: true, how: "screen" });
+      case "read": {
+        const echo = this.knobs.swallow
+          ? ""
+          : this.sent
+              .filter((m) => m.id === id)
+              .map((m) => `echo: ${m.text}`)
+              .join("\n");
+        return ok({ text: [t.screen ?? "", echo].filter((s) => s !== "").join("\n"), complete: true, how: "screen" });
+      }
       case "send":
         return this.send(id, t, args);
       case "keys":
@@ -173,6 +182,12 @@ export class FakeHc {
     if (want !== undefined && t.status?.state !== want)
       return fail("status_mismatch", `${id} is ${t.status?.state ?? "unreported"}`);
     const text = args[args.length - 1] ?? "";
+    if (k.swallow)
+      return ok({
+        status: t.status?.state ?? null,
+        turn: t.turn + 1,
+        started: k.started === undefined ? true : k.started,
+      });
     this.sent.push({ id, text });
     t.turn += 1;
     return ok({ status: t.status?.state ?? null, turn: t.turn, started: k.started === undefined ? true : k.started });

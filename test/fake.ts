@@ -32,6 +32,8 @@ export class World {
   private gets = new Map<string, number>();
   /** `pane process-info` fails (exit 1) for every pane */
   processInfoFails = false;
+  /** Every `pane read` fails (exit 1): a pane whose screen cannot be read at all. */
+  readFails = false;
   /**
    * The OS process tree a herdr probe reads (D2). The default is a live pane — a shell (100) with one agent child (101),
    * matching the default process-info — so a test that models a dead TUI or an unreadable host sets this explicitly.
@@ -174,15 +176,21 @@ export class World {
       });
     }
     if (group === "pane" && verb === "read") {
-      return pane.screen === undefined
-        ? { code: 1, stdout: "", stderr: "read failed" }
-        : { code: 0, stdout: pane.screen, stderr: "" };
+      if (this.readFails) return { code: 1, stdout: "", stderr: "read failed" };
+      // A pane that took a prompt echoes what it received, as a TUI transcript would; a set screen stays the base.
+      // With neither a screen nor anything received there is nothing to read, as before: the read fails.
+      const lines = Number(argv[4] ?? 0);
+      const shown = pane.swallow || lines <= 80 ? [] : pane.received;
+      const base = pane.screen ?? "";
+      const text = [base, ...shown].filter((s) => s !== "").join("\n");
+      return text === "" ? { code: 1, stdout: "", stderr: "read failed" } : { code: 0, stdout: text, stderr: "" };
     }
     if (group === "pane" && verb === "run") {
       pane.ran.push(String(argv[3]));
       return ok({});
     }
     if (group === "pane" && verb === "send-text") {
+      // Typed text sits in the input even when a swallow hides the screen/submit; the retry Enter submits it.
       pane.received.push(String(argv[3]));
       return ok({});
     }
@@ -196,7 +204,7 @@ export class World {
     if (group === "agent" && verb === "prompt") {
       const fail = this.promptFails.get(id!);
       if (fail) return { code: 1, stdout: "", stderr: fail };
-      pane.received.push(String(argv[3]));
+      if (!pane.swallow) pane.received.push(String(argv[3]));
       return ok({});
     }
     if (group === "pane" && verb === "close") {

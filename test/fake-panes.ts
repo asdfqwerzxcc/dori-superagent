@@ -14,6 +14,8 @@ export type Pane = {
   pgid?: number;
   cwd?: string;
   shellPid?: number;
+  /** Prompt/send-text exit 0 but the TUI discards the text: nothing is received and the screen never shows it. */
+  swallow?: boolean;
 };
 
 /** `pane list` rows for the fake world, in insertion order, with herdr's own field names. */

@@ -21,6 +21,8 @@ function runtimeFor(text: string, sent: string[]): SessionRuntime {
     read: async () => text,
     deliver: async (_ref, body) => {
       sent.push(body);
+      // A pane that took the text shows it on its screen, as a TUI transcript would.
+      text = `${text}\n${body}`;
       return { kind: "delivered" };
     },
     submitTyped: async () => "submitted",

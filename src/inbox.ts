@@ -4,13 +4,18 @@ import { inboxReadiness } from "./inbox-readiness.ts";
 import { Refusal } from "./refusal.ts";
 import { resolveLiveTarget, StaleRole } from "./target.ts";
 import { refText } from "./refs.ts";
-import type { AgentStatus, SessionRef } from "./runtime/types.ts";
+import type { AgentStatus, SessionRef, SessionRuntime } from "./runtime/types.ts";
 import { migrating } from "./store-journal.ts";
 import type { DeliveryAttempt, QueuedMessage } from "./store-types.ts";
 
 // A session with no running agent (`shell`) is never ready: text typed into a bare shell runs as a command (#66).
 // `error` waits like `blocked`: the agent needs a person before it reads anything.
 const READY_TO_READ: readonly AgentStatus[] = ["idle", "done"];
+
+/** Screen reads that confirm a delivery landed: the text (or a query needle from it) must appear after the inject. */
+const CONFIRM_LINES = 120;
+const CONFIRM_ATTEMPTS = 4;
+const CONFIRM_DELAY_MS = 250;
 
 export type SendResult = "DELIVERED" | "QUEUED" | "HELD";
 
@@ -123,6 +128,15 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       await holdTyped(d, ref, typed, "a different agent is in the pane than the one the text was typed into");
       return typed.length === queued.length ? "held" : "queued";
     }
+    // The Enter was accepted; confirm the submitted batch shows before settling it (a swallowed Enter must not read delivered).
+    // On no confirmation the batch stays typed: the next flush presses Enter again, never re-types the text.
+    const batchBody = typed.map((m) => m.text).join("\n");
+    if (!(await confirmed(d, rt, ref, batchBody))) {
+      process.stderr.write(
+        `dori: inbox ${refText(ref)} delivery unconfirmed: Enter accepted but text not seen on screen; kept typed\n`,
+      );
+      return "queued";
+    }
     settleInbox(d, ref, typed);
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
     return typed.length === queued.length ? "delivered" : "queued";
@@ -137,6 +151,19 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   const out = await rt.deliver(ref, body, fromBusy ? { when: "working" } : undefined);
   switch (out.kind) {
     case "delivered":
+      if (!(await confirmed(d, rt, ref, body))) {
+        // The runtime accepted the inject but the session screen never showed it. Typed fallback text is still in
+        // the input, so it stays typed (next flush presses Enter only); a prompt-path inject stays plain queued
+        // and is retried whole. Never report either delivered.
+        const why = "inject accepted but the text never appeared on the session screen";
+        if (out.kind === "delivered" && out.into !== undefined) {
+          const e = new DeliveryUncertain(why, true, out.into);
+          await recordUncertain(d, ref, queued, e, rt.kind);
+          throw e;
+        }
+        process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; kept queued\n`);
+        return "queued";
+      }
       settleInbox(d, ref, queued);
       return "delivered";
     case "no-agent":
@@ -153,6 +180,60 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       throw e;
     }
   }
+}
+
+/**
+ * Confirms an accepted inject actually landed: one of the body's own lines (its longest substantive lines) must
+ * appear on the session screen within a bounded poll. A screen that cannot be read confirms nothing, so the
+ * batch stays queued and the next flush retries it, instead of reporting DELIVERED for text the TUI discarded.
+ */
+async function confirmed(d: Deps, rt: SessionRuntime, ref: SessionRef, body: string): Promise<boolean> {
+  const needles = confirmationNeedles(body);
+  if (needles.length === 0) return false;
+  const sleep = d.sleep ?? ((ms: number) => Bun.sleep(ms));
+  for (let attempt = 0; attempt < CONFIRM_ATTEMPTS; attempt++) {
+    if (attempt > 0) await sleep(CONFIRM_DELAY_MS);
+    let screen: string;
+    try {
+      screen = await rt.read(ref, CONFIRM_LINES);
+    } catch {
+      continue;
+    }
+    if (needles.some((needle) => screenShows(screen, needle))) return true;
+  }
+  return false;
+}
+
+/** The body's lines worth searching for: its longest trimmed lines, longest first, at most three distinct ones. */
+function confirmationNeedles(body: string): string[] {
+  const lines = body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const substantive = lines.filter((line) => line.length >= 4);
+  const pool = substantive.length > 0 ? substantive : lines;
+  const sorted = [...pool].sort((a, b) => b.length - a.length);
+  const needles: string[] = [];
+  for (const line of sorted) {
+    if (!needles.includes(line)) needles.push(line);
+    if (needles.length >= 3) break;
+  }
+  return needles;
+}
+
+/** True when the needle is on the screen as a whole line or a substring of one, whitespace-normalized both sides. */
+function screenShows(screen: string, needle: string): boolean {
+  const want = needle.replace(/\s+/g, " ");
+  if (want === "") return false;
+  const lines = screen.split("\n").map((line) => line.replace(/\s+/g, " ").trim());
+  if (lines.some((line) => line === want || line.endsWith(want) || line.includes(want))) return true;
+  // A long line wraps across rows on a narrow pane: its head still proves it arrived when the whole line is nowhere.
+  if (want.length > 48) {
+    const head = want.slice(0, 48);
+    const joined = lines.join(" ");
+    if (joined.includes(head)) return true;
+  }
+  return false;
 }
 
 /** Re-reads the inbox and drops the batch (delivered) or marks it with the failed attempt; messages queued meanwhile stay. */

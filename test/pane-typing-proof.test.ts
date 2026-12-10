@@ -44,7 +44,8 @@ describe("typeIntoShell types only at a childless shell whose bottom line is an 
 
   test("a pane read that fails gets nothing typed", async () => {
     const { w, rt } = rtOver([shell()]);
-    w.addPane(PANE, "shell").screen = undefined;
+    w.readFails = true;
+    w.addPane(PANE, "shell");
     expect(await rt.typeIntoShell(href(PANE), "ls")).toBe(false);
   });
 });

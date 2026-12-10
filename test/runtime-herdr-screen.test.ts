@@ -58,7 +58,7 @@ describe("omoScreenIdle (#62: herdr reports an omo with live monitors as working
       expect((await rt.probe(ref("w1:p1"))).status).toBe(want);
     }
     expect(herdr()).toContainEqual(["pane", "read", "w1:p1", "--lines", "30", "--source", "recent"]);
-    p.screen = undefined;
+    w.readFails = true;
     expect((await rt.probe(ref("w1:p1"))).status).toBe("working");
   });
 

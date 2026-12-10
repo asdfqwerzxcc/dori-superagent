@@ -108,7 +108,7 @@ export async function deliver(
     const missed = await pressEnter(cli, paneId);
     return missed
       ? { kind: "typed", into: identity(again.agent, again.pgid), failure: missed.failure }
-      : { kind: "delivered" };
+      : { kind: "delivered", into: identity(again.agent, again.pgid) };
   }
 }
 

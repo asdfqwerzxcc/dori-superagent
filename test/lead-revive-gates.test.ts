@@ -54,7 +54,7 @@ describe("the revive types only at a proven empty prompt", () => {
 
   test("an unreadable screen (pane read fails) is no proof either", async () => {
     const { w, d } = worldWith([shell()], "");
-    w.panes.get(PANE)!.screen = undefined;
+    w.readFails = true;
     const { out } = await runUp(d);
     expect(runsOn(w, PANE)).toEqual([]);
     expect(out).toContain("UP runtime=herdr lead=w1:p2");
