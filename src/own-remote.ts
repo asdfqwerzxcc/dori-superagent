@@ -1,6 +1,6 @@
 // The shared "which remote may be written to" rule: `fork` when present, else `origin`, but never a remote that is the
-// upstream. Both lane landing and bundle land use this, so a checkout whose origin is the upstream cannot be pushed to
-// by either path.
+// upstream. Lane landing uses this, so a checkout whose origin is the upstream cannot be pushed to even by the
+// lane gate.
 
 import type { Deps } from "./harness.ts";
 import { repoFromRemote } from "./repo-policy.ts";

@@ -21,8 +21,16 @@ describe("merge CLI dispatch", () => {
     expect(out).toContain("LANE_MERGE_DRY_RUN alpha");
   });
 
-  test("main merge <key> --bundle is refused", async () => {
+  test("main merge <key> --bundle is refused as unknown", async () => {
     const { d } = laneFixture();
-    await expect(main(["merge", "alpha", "--bundle", "b"], d)).rejects.toThrow("--bundle needs a PR id");
+    await expect(main(["merge", "alpha", "--bundle", "b"], d)).rejects.toThrow("unknown flag --bundle");
+  });
+
+  test("main bundle is an unknown command", async () => {
+    const { d } = laneFixture();
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const code = await main(["bundle", "list"], d);
+    log.mockRestore();
+    expect(code).toBe(64);
   });
 });

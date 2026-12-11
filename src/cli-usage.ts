@@ -41,13 +41,10 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori sop step <run> <node> --state S [--note T]
                                               S = waiting|running|blocked|done|failed|skipped
   dori sop gate list [--json]                 runs waiting for a human decision
-  dori sop gate show <run> <node> [--post] [--provider gh|glab]
-                                              read-only by default; --post publishes the rationale as one MR comment
+  dori sop gate show <run> <node>             read-only: sop, node, state and the bundle it names
   dori sop gate approve <run> --by NAME [--note T]
   dori sop gate reject|skip <run> --by NAME --reason T
                                               approval = the one human gate: at most one per SOP, and it names its bundle
-  dori sop sync <run> [--provider gh|glab] [--by NAME]
-                                              read the MR reviews: approval or change request -> the same receipt as approve|reject
   dori sop rerun <run> <node>                 reset that node and everything after it
   dori labels [--repo owner/name] [--apply]   one status: label per issue/PR; fixes 0 or 2+; dry-run unless --apply
   dori stale [--repo owner/name] [--days-pr 14] [--days-comment 7] [--apply]
@@ -76,15 +73,6 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori merge <owner/repo#N> [--dry-run]       PR form: CLEAR receipt at that head + green checks and pull_request
                                               workflow runs when configured -> squash merge (refused while workflow
                                               status cannot be verified)
-  dori merge <owner/repo#N> --bundle <id>     explicit bundle gate: every recorded member CLEAR at its sha + green
-                                              checks when configured -> squash merge
-  dori bundle open <id> --title T [--issue N] [--repo owner/name]
-  dori bundle add <id> <lane-key>...          only when a CLEAR lane receipt covers the current lane/<key> head
-                                              (exact tip or same patch-id)
-  dori bundle list [<id>] [--json]            bundles under state/bundles/<id>.json
-  dori bundle land <id> [--dry-run]           bundle/<id> from main (members merged --no-ff) + fork PR (explicit mode)
-  dori bundle close <id> [--text T]           after the PR merges: verify only issue N is Closes, comment Refs
-  dori bundle show <id> [--json]
   dori done <key> [--rebase]                  lead closes a READY lane; needs a CLEAR lane receipt unless it committed nothing
                                               --rebase moves the lane onto current main first and re-records its base; the
                                               receipt still covers the new tip when the patch-id matches, else review again

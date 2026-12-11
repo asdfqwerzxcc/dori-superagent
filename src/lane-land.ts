@@ -1,10 +1,9 @@
 // The default landing path: one reviewed lane becomes one PR against the lane repository's own remote (its fork when
-// it has one, else origin), merges as a merge commit, and its remote branch is deleted. Bundles remain the explicit
-// mode for grouping several lanes into one PR.
+// it has one, else origin), merges as a merge commit, and its remote branch is deleted.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { short } from "./bundles.ts";
+import { short } from "./lane-repo.ts";
 import { checkGate } from "./gate.ts";
 import type { Deps } from "./harness.ts";
 import { laneReceiptFor } from "./lane-patch.ts";

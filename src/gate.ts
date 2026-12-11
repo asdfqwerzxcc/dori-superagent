@@ -1,4 +1,3 @@
-import { bundleGate } from "./bundles.ts";
 import { workflowRefusal } from "./gate-workflow.ts";
 import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
@@ -56,15 +55,11 @@ type Check = { name: string; bucket: string };
 
 /**
  * Merge only when the review dimension is satisfied and every configured check passed. The review dimension is a CLEAR
- * receipt at the exact current head, or with `--bundle` every recorded member still CLEAR at the sha it was admitted on.
- * `checks=none` requires gh's no-checks answer and a repository with no workflows; pending, failed, skipped-only,
- * unreadable or failed gh calls refuse, and both forms read the pull_request runs at the head the same way.
+ * receipt at the exact current head. `checks=none` requires gh's no-checks answer and a repository with no workflows;
+ * pending, failed, skipped-only, unreadable or failed gh calls refuse, and both forms read the pull_request runs at
+ * the head the same way.
  */
-export async function mergeGate(
-  d: Deps,
-  prId: string,
-  opts: { dryRun?: boolean; bundle?: string } = {},
-): Promise<string> {
+export async function mergeGate(d: Deps, prId: string, opts: { dryRun?: boolean } = {}): Promise<string> {
   const pr = parsePr(prId);
   const sha = await headSha(d, pr);
   const release = d.store.lockReceipt(pr.id, sha, d.now());
@@ -75,7 +70,7 @@ export async function mergeGate(
     );
   }
   try {
-    const refused = await gateRefusal(d, pr, sha, opts.bundle);
+    const refused = await gateRefusal(d, pr, sha);
     if (refused) {
       if (!opts.dryRun) d.usage.record({ name: "dori.merge_decided", outcome: refused[0] });
       throw new Refusal(`MERGE_REFUSED ${refused[1]}`);
@@ -89,29 +84,19 @@ export async function mergeGate(
   }
 }
 
-async function gateRefusal(
-  d: Deps,
-  pr: PrRef,
-  sha: string,
-  bundleId?: string,
-): Promise<[MergeOutcome, string] | undefined> {
+async function gateRefusal(d: Deps, pr: PrRef, sha: string): Promise<[MergeOutcome, string] | undefined> {
   const receipt = d.store.receipt(pr.id, sha);
-  if (receipt === undefined || receipt.verdict !== "CLEAR") {
-    if (bundleId !== undefined) {
-      const why = await bundleGate(d, bundleId, { repo: pr.repo, number: pr.number });
-      if (why !== undefined) return ["bundle_members", why];
-    } else if (receipt === undefined) {
-      return ["no_receipt", `no review receipt at head ${sha.slice(0, 12)} (run: dori review ${pr.id})`];
-    } else {
-      return ["review_block", `review at ${sha.slice(0, 12)} is ${receipt.verdict}`];
-    }
+  if (receipt === undefined) {
+    return ["no_receipt", `no review receipt at head ${sha.slice(0, 12)} (run: dori review ${pr.id})`];
+  }
+  if (receipt.verdict !== "CLEAR") {
+    return ["review_block", `review at ${sha.slice(0, 12)} is ${receipt.verdict}`];
   }
   const checks = await checkGate(d, pr, sha);
   return checks.refusal;
 }
 
-/** The check and workflow-run dimensions together, shared by every merge path: the PR gate, the bundle gate and the lane
- * gate. `none` is true only when no check ran (`gh` reported no checks, or every check was skipped), the repository
+/** The check and workflow-run dimensions together, shared by every merge path: the PR gate and the lane gate. `none` is true only when no check ran (`gh` reported no checks, or every check was skipped), the repository
  * has no workflows, and no `pull_request` run at the exact head is outside green; any other uncertain answer is a
  * refusal. A green check list alone is not green while a `pull_request` workflow at the exact head is queued, waiting
  * for approval or cancelled. */

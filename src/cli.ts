@@ -2,7 +2,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { runBuild } from "./builds.ts";
-import { runBundle } from "./bundle-cli.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { runLink } from "./cli-link.ts";
 import { runExec } from "./cli-exec.ts";
@@ -109,24 +108,21 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
     case "review":
       return runReviewCommand(d, a, x);
     case "merge": {
-      const bundle = one(a, "bundle");
+      const unknownBundle = a.flags.has("bundle");
       const lane = one(a, "lane");
       const dryRun = one(a, "dry-run") === "true";
       if (lane !== undefined && x !== undefined) throw new Refusal("give a lane key or --lane, not both");
       const target = lane ?? x;
       if (target !== undefined && !isPrId(target)) {
-        if (bundle !== undefined) throw new Refusal("--bundle needs a PR id: dori merge <owner/repo#N> --bundle <id>");
+        if (unknownBundle) throw new Refusal("unknown flag --bundle");
         const key = target.startsWith("lane/") ? target.slice("lane/".length) : target;
         for (const line of await mergeLane(d, key, { dryRun })) console.log(line);
         return 0;
       }
-      console.log(
-        await mergeGate(d, need(target, "PR or lane key"), { dryRun, ...(bundle === undefined ? {} : { bundle }) }),
-      );
+      if (unknownBundle) throw new Refusal("unknown flag --bundle");
+      console.log(await mergeGate(d, need(target, "PR or lane key"), { dryRun }));
       return 0;
     }
-    case "bundle":
-      return runBundle(d, a, x);
     case "done": {
       if (a.flags.has("force"))
         throw new Refusal("done no longer takes --force; use: dori done --drop <key> --reason <text>");

@@ -6,8 +6,8 @@
 
 | 문서 | 상태 | 내용 |
 |---|---|---|
-| [workflow.md](workflow.md) | 구현 | 표준 워크플로우: 레인 → 리뷰 영수증 → PR → CI → 머지. 기본은 레인 게이트, 번들은 명시적 묶음 모드 |
-| [ops-protocol.md](ops-protocol.md) | 구현 | 브랜치 이름, 번들 규칙, PR 템플릿, `dori labels`/`dori stale` |
+| [workflow.md](workflow.md) | 구현 | 표준 워크플로우: 레인 → 리뷰 영수증 → PR → CI → 머지. 기본은 레인 게이트 |
+| [ops-protocol.md](ops-protocol.md) | 구현 | 브랜치 이름, 이슈 묶음 규칙, PR 템플릿, `dori labels`/`dori stale` |
 | [lane-isolation.md](lane-isolation.md) | 구현 | 레인별 워크트리 격리 |
 | [hourly-loop.md](hourly-loop.md) | 구현 | 시간당 루프: 백로그 시작·동기화·질문 |
 | [supervision.md](supervision.md) | 구현 | supervisor·watchdog·플러그인 상주 구조 |
@@ -21,8 +21,7 @@
 |---|---|---|
 | [board.md](board.md) | 구현 | Vercel Board 모델의 로컬 이식: 태스크=스레드, 리스, `needs` DAG |
 | [tests-from-diff.md](tests-from-diff.md) | 구현 | diff→테스트 선택: 이름 규칙·임포트·한 번의 역방향 홉, `dori tests --json`, 근거와 한계 |
-| [sop.md](sop.md) | 구현 | SOP 정의/런, 한 번들=한 게이트, MR 근거 게시와 `sop sync` 영수증 |
-| [bundle.md](bundle.md) | 구현 | 명시적 묶음 모드: 레인 영수증 게이트, `bundle land`로 MR 1개, `merge --bundle` |
+| [sop.md](sop.md) | 구현 | SOP 정의/런, 한 번들=한 게이트, 입력된 게이트 결정 영수증 |
 | [dori-link.md](dori-link.md) | 구현 | LAN 페어링(8자 코드+지문), `dori devices` |
 | [link.md](link.md) | 구현 | 봉인(E2EE) 페어 링크, `/exec` 와이어 포맷, 화이트리스트, 리플레이, 거부 매트릭스 |
 | [portable-install.md](portable-install.md) | 구현 | 새 머신/회사 PC 준비물, `dori doctor`, `DORI_HOME` 분리 |

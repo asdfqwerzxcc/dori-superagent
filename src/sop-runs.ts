@@ -4,7 +4,6 @@ import type {
   SopDecision,
   SopDef,
   SopGate,
-  SopGateOrigin,
   SopGateState,
   SopNodeDef,
   SopNodeState,
@@ -12,7 +11,6 @@ import type {
   SopRun,
   SopRunNode,
 } from "./sop-types.ts";
-import type { Bundle } from "./store-types.ts";
 
 const LEGAL: Record<SopNodeState, readonly SopNodeState[]> = {
   waiting: ["running", "blocked", "failed", "skipped"],
@@ -113,7 +111,6 @@ export function decideGate(
   reason: string | undefined,
   note: string | undefined,
   now: number,
-  origin?: SopGateOrigin,
 ): { run: SopRun; receipt: string } {
   const name = by.trim();
   const why = reason?.trim();
@@ -141,7 +138,6 @@ export function decideGate(
     at: now,
     ...(why === undefined || why === "" ? {} : { reason: why }),
     ...(comment === undefined || comment === "" ? {} : { note: comment }),
-    ...(origin === undefined ? {} : { source: origin.source, mr: origin.mr }),
   };
   const path = store.receipts.saveSop(receipt);
 
@@ -200,10 +196,9 @@ export type SopGateView = {
   node: string;
   state: SopGateState;
   bundle: string;
-  bundleRecord?: Bundle;
 };
 
-/** The gate's bundle and that bundle's record; a missing bundle is the caller's warning, not an error. */
+/** The gate's bundle id; the typed gate commands are the only surface for it. */
 export function gateView(store: SopStore, runId: string, nodeId: string): SopGateView {
   const run = store.run(runId);
   const def = store.required(run.sop);
@@ -216,14 +211,12 @@ export function gateView(store: SopStore, runId: string, nodeId: string): SopGat
     throw new Refusal(`run ${runId} has no approval gate at node ${nodeId}`);
   const bundle = node.bundle;
   if (bundle === undefined) throw new Refusal(`node ${nodeId} has no bundle`);
-  const bundleRecord = store.bundle(bundle);
   return {
     run: run.runId,
     sop: run.sop,
     node: nodeId,
     state: gate.state,
     bundle,
-    ...(bundleRecord === undefined ? {} : { bundleRecord }),
   };
 }
 

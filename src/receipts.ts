@@ -68,7 +68,7 @@ export class Receipts {
 
   /**
    * Every lane receipt of `key`, newest first. A review that moved past a receipt leaves the older file in place, so
-   * this is how the bundle gate tells a stale sha (a receipt exists at another tip) from a lane never reviewed at all.
+   * this is how the lane gate tells a stale sha (a receipt exists at another tip) from a lane never reviewed at all.
    * Failed-review diagnostics share the `lane_<key>@` prefix but are not receipts: only `<lane>@<sha>.json` counts.
    */
   laneReceipts(key: string): LaneReceipt[] {

@@ -12,6 +12,8 @@ export const asSha = (value: string | undefined): string | undefined => {
   return sha !== undefined && SHA_RE.test(sha) ? sha : undefined;
 };
 
+export const short = (sha: string): string => sha.slice(0, 12);
+
 export const laneGit = (d: Deps, cwd: string, argv: readonly string[]) => d.exec("git", ["-C", cwd, ...argv]);
 
 /** Run git and return its trimmed stdout, or undefined when it exits non-zero (a missing checkout is not an exception). */

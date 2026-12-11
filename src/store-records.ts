@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeJson } from "./json-file.ts";
-import { KEEP_RUNS, KEY_RE, type Bundle, type Item, type LoopRun } from "./store-types.ts";
+import { KEEP_RUNS, KEY_RE, type Item, type LoopRun } from "./store-types.ts";
 
 const checkedId = (id: string): string => {
   if (!KEY_RE.test(id)) throw new Error(`invalid id ${JSON.stringify(id)}: must match ${KEY_RE}`);
@@ -9,34 +9,11 @@ const checkedId = (id: string): string => {
 };
 
 /**
- * The JSON record collections under a store root: bundles, backlog items and hourly-loop runs. `Store` extends this so
+ * The JSON record collections under a store root: backlog items and hourly-loop runs. `Store` extends this so
  * one class keeps its API; every method here reads and writes only files under `root`.
  */
 export class StoreRecords {
   constructor(readonly root: string) {}
-
-  // ---------- bundles ----------
-
-  bundlePath(id: string): string {
-    return join(this.root, "state", "bundles", `${checkedId(id)}.json`);
-  }
-
-  bundle(id: string): Bundle | undefined {
-    return readJson<Bundle>(this.bundlePath(id));
-  }
-
-  saveBundle(bundle: Bundle): void {
-    writeJson(this.bundlePath(bundle.id), bundle);
-  }
-
-  bundles(): Bundle[] {
-    const dir = join(this.root, "state", "bundles");
-    return readdirSync(dir)
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => readJson<Bundle>(join(dir, f)))
-      .filter((b): b is Bundle => b !== undefined)
-      .sort((a, b) => a.id.localeCompare(b.id));
-  }
 
   // ---------- backlog ----------
 

@@ -16,7 +16,6 @@ export type MergeOutcome =
   | "merged"
   | "no_receipt"
   | "review_block"
-  | "bundle_members"
   | "review_in_progress"
   | "no_checks"
   | "checks_red"

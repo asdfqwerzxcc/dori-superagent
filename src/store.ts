@@ -51,7 +51,6 @@ export class Store extends StoreRecords {
       mkdirSync(join(root, d), { recursive: true });
     mkdirSync(join(root, "loop", "runs"), { recursive: true });
     mkdirSync(join(root, "state", "reviews"), { recursive: true });
-    mkdirSync(join(root, "state", "bundles"), { recursive: true });
   }
 
   lane(key: string): Lane | undefined {
