@@ -18,7 +18,12 @@ type Role = "anon" | "host" | "peer";
 type Client = { readonly ip: string; role: Role; sessionId?: string | undefined };
 
 type Pending = { readonly peer: Socket; readonly ip: string; readonly createdAt: number };
-type Session = { readonly host: Socket; readonly peer: Socket; readonly createdAt: number };
+type Session = {
+	readonly host: Socket;
+	readonly peer: Socket;
+	readonly createdAt: number;
+	readonly kx: { host: boolean; peer: boolean };
+};
 
 export type AppOptions = {
 	readonly hostname: string;
@@ -54,6 +59,7 @@ const pages = new Map<string, string>([
 	["/", "index.html"],
 	["/pair", "pair.html"],
 	["/app.js", "app.js"],
+	["/session.js", "session.js"],
 	["/channel.js", "channel.js"],
 	["/app.css", "app.css"],
 ]);
@@ -123,7 +129,7 @@ export const createPairServer = (opts: AppOptions): PairSocketApp => {
 	};
 
 	const startSession = (sessionId: string, hostWs: Socket, peerWs: Socket): void => {
-		sessions.set(sessionId, { host: hostWs, peer: peerWs, createdAt: now() });
+		sessions.set(sessionId, { host: hostWs, peer: peerWs, createdAt: now(), kx: { host: false, peer: false } });
 		const hostClient = clients.get(hostWs);
 		const peerClient = clients.get(peerWs);
 		if (hostClient !== undefined) hostClient.sessionId = sessionId;
@@ -134,13 +140,31 @@ export const createPairServer = (opts: AppOptions): PairSocketApp => {
 		log(`paired id=${sessionId.slice(0, 6)}… peers=2`);
 	};
 
-	const relay = (ws: Socket, type: "kx" | "enc", payload: Record<string, unknown>): void => {
+	const relay = (ws: Socket, payload: Record<string, unknown>): void => {
 		const other = counterpartOf(ws);
 		if (other === null) {
 			send(ws, { t: "error", code: "not_paired" });
 			return;
 		}
-		send(other, { t: type, ...payload });
+		send(other, { t: "enc", ...payload });
+	};
+
+	// One key exchange per party: a second kx would silently replace a key both sides already compared.
+	const relayKeyExchange = (ws: Socket, pub: Record<string, unknown>): void => {
+		const sessionId = clients.get(ws)?.sessionId;
+		const session = sessionId === undefined ? undefined : sessions.get(sessionId);
+		if (session === undefined) {
+			send(ws, { t: "error", code: "not_paired" });
+			return;
+		}
+		const side = session.host === ws ? "host" : "peer";
+		if (session.kx[side]) {
+			log(`kx refused reason=second_key side=${side}`);
+			send(ws, { t: "error", code: "kx_already_sent" });
+			return;
+		}
+		session.kx[side] = true;
+		send(side === "host" ? session.peer : session.host, { t: "kx", pub });
 	};
 
 	const handleHostAuth = (ws: Socket, msg: Record<string, unknown>): void => {
@@ -270,7 +294,7 @@ export const createPairServer = (opts: AppOptions): PairSocketApp => {
 					send(ws, { t: "error", code: "bad_key" });
 					return;
 				}
-				relay(ws, "kx", { pub });
+				relayKeyExchange(ws, pub);
 				return;
 			}
 			case "enc": {
@@ -280,7 +304,7 @@ export const createPairServer = (opts: AppOptions): PairSocketApp => {
 					send(ws, { t: "error", code: "bad_frame" });
 					return;
 				}
-				relay(ws, "enc", { iv, ct });
+				relay(ws, { iv, ct });
 				return;
 			}
 			default:

@@ -1,4 +1,5 @@
-import { b64, createKeyPair, deriveChannel, open, randomId, seal, sha256Hex, thumbprint } from "./channel.js";
+import { b64, randomId, sha256Hex } from "./channel.js";
+import { createSession } from "./session.js";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -14,16 +15,11 @@ const setStatus = (text, tone = "") => {
 };
 
 const state = {
-	sessionId: null,
-	role: null,
-	key: null,
-	keyPair: null,
-	counterpartJwk: null,
-	hostThumbprint: null,
-	peerThumbprint: null,
 	outgoing: new Map(),
 	incoming: new Map(),
 };
+
+let session = null;
 
 const transferTemplate = `
   <p class="fingerprint">세션 지문: <code id="fingerprint">…</code></p>
@@ -55,8 +51,8 @@ const sendRaw = (value) => {
 	else queue.push(text);
 };
 const sendEncrypted = async (payload) => {
-	if (state.key === null) return;
-	const sealed = await seal(state.key, payload, state.sessionId);
+	if (session === null) return;
+	const sealed = await session.sealPayload(payload);
 	sendRaw({ t: "enc", ...sealed });
 };
 
@@ -223,40 +219,27 @@ const handlePayload = async (payload) => {
 	}
 };
 
-const finishHandshake = async () => {
-	const own = state.keyPair?.publicJwk ?? null;
-	const other = state.counterpartJwk;
-	if (own === null || other === null) return;
-	const hostJwk = state.role === "host" ? own : other;
-	const peerJwk = state.role === "host" ? other : own;
-	const hostThumbprint = await thumbprint(hostJwk);
-	const peerThumbprint = await thumbprint(peerJwk);
-	const channel = await deriveChannel({
-		privateKey: state.keyPair.privateKey,
-		peerJwk: other,
-		hostThumbprint,
-		peerThumbprint,
-	});
-	state.key = channel.key;
-	state.hostThumbprint = hostThumbprint;
-	state.peerThumbprint = peerThumbprint;
-	el("fingerprint").textContent = channel.fingerprint;
-	el("send-text").disabled = false;
-	el("send-file").disabled = false;
-	setStatus(`암호화 채널 준비됨 · 지문 ${channel.fingerprint}`, "ok");
-};
-
 const beginPaired = async (msg) => {
-	state.sessionId = msg.sessionId;
-	state.role = msg.role;
-	state.keyPair = await createKeyPair();
 	mountTransfer();
+	session = createSession({
+		role: msg.role,
+		send: sendRaw,
+		onStatus: (text) => setStatus(text),
+		onReady: (fingerprint) => {
+			const label = el("fingerprint");
+			if (label !== null) label.textContent = fingerprint;
+			for (const id of ["send-text", "send-file"]) {
+				const button = el(id);
+				if (button !== null) button.disabled = false;
+			}
+			setStatus(`암호화 채널 확인됨 · 지문 ${fingerprint}`, "ok");
+		},
+	});
+	await session.start(msg.sessionId);
 	const approval = el("approval");
 	if (approval !== null) approval.hidden = true;
 	const codePanel = el("code-panel");
 	if (codePanel !== null) codePanel.hidden = true;
-	setStatus("승인됨 — 키 교환 중", "ok");
-	if (state.role === "host") sendRaw({ t: "kx", pub: state.keyPair.publicJwk });
 };
 
 const countdownTimer = setInterval(() => {
@@ -326,13 +309,12 @@ const handleMessage = async (msg) => {
 			await beginPaired(msg);
 			return;
 		case "kx":
-			state.counterpartJwk = msg.pub;
-			if (state.role === "peer") sendRaw({ t: "kx", pub: state.keyPair.publicJwk });
-			await finishHandshake();
+			if (session !== null) await session.onKx(msg.pub);
 			return;
 		case "enc":
 			try {
-				await handlePayload(await open(state.key, msg.iv, msg.ct, state.sessionId));
+				const result = session === null ? "no_key" : await session.onEncrypted(msg.iv, msg.ct);
+				if (result !== null && typeof result === "object" && "payload" in result) await handlePayload(result.payload);
 			} catch {
 				setStatus("복호화 실패 — 폐기", "warn");
 			}

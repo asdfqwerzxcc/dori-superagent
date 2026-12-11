@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { b64 } from "../public/channel.js";
-import { closeAll, exchangeKeys, pairPeers, receiveSealed, sendSealed, startApp, type WsClient } from "./helpers.ts";
+import { b64, createKeyPair } from "../public/channel.js";
+import {
+	closeAll,
+	exchangeKeys,
+	pairPeers,
+	receiveSealed,
+	sendSealed,
+	startApp,
+	waitUntil,
+	type WsClient,
+} from "./helpers.ts";
 import type { PairSocketApp } from "../src/app.ts";
 
 const live: PairSocketApp[] = [];
@@ -79,6 +88,28 @@ describe("encrypted pairing", () => {
 		const content = await receiveSealed(peer, keys.peerKey, sessionId);
 		expect(content["name"]).toBe("token.txt");
 		expect(Buffer.from(String(content["dataB64"]), "base64").equals(bytes)).toBe(true);
+	});
+
+	test("a second kx from either side is refused and never relayed", async () => {
+		const app = await boot();
+		const { host, peer } = await pairPeers(app);
+		sockets.push(host, peer);
+
+		const hostPair = await createKeyPair();
+		const peerPair = await createKeyPair();
+		host.send({ t: "kx", pub: hostPair.publicJwk });
+		await peer.expectType("kx");
+		host.send({ t: "kx", pub: hostPair.publicJwk });
+		expect(await host.expectType("error")).toMatchObject({ code: "kx_already_sent" });
+
+		peer.send({ t: "kx", pub: peerPair.publicJwk });
+		await host.expectType("kx");
+		peer.send({ t: "kx", pub: peerPair.publicJwk });
+		expect(await peer.expectType("error")).toMatchObject({ code: "kx_already_sent" });
+
+		await waitUntil(() => host.frames.length > 0 && peer.frames.length > 0, 500);
+		expect(peer.frames.filter((raw) => raw.includes('"t":"kx"'))).toHaveLength(1);
+		expect(host.frames.filter((raw) => raw.includes('"t":"kx"'))).toHaveLength(1);
 	});
 
 	test("a declined offer never gets its content delivered", async () => {
