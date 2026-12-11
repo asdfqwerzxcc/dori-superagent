@@ -5,12 +5,17 @@ import { FakeHc, type FakeTerminal } from "./fake-hc.ts";
 // The hc adapter over the FakeHc recorder, shared by the runtime-hc*.test.ts files.
 export const T1: SessionRef = { runtime: "hc", id: "t1" };
 
-export function rig(initial: Record<string, FakeTerminal> = {}, env: Record<string, string | undefined> = {}) {
+export function rig(
+  initial: Record<string, FakeTerminal> = {},
+  env: Record<string, string | undefined> = {},
+  platform: NodeJS.Platform = "linux",
+) {
   const fake = new FakeHc(initial);
   const sleeps: number[] = [];
   const logs: string[] = [];
   const rt = new HcRuntime(fake.exec, {
     env,
+    platform,
     sleep: async (ms) => void sleeps.push(ms),
     log: (line) => void logs.push(line),
   });

@@ -22,6 +22,8 @@ export type HcRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly log?: (line: string) => void;
+  /** The host whose `hc run` argv shape applies (POSIX `env` vs. Windows PowerShell); defaults to this process. */
+  readonly platform?: NodeJS.Platform;
 };
 
 /** herdr-core (`hc`) behind the session runtime interface, one `hc --json` call per step. */
@@ -30,6 +32,7 @@ export class HcRuntime implements SessionRuntime {
   private readonly env: Readonly<Record<string, string | undefined>>;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (line: string) => void;
+  private readonly platform: NodeJS.Platform;
 
   constructor(
     private readonly exec: Exec = spawnExec,
@@ -38,6 +41,7 @@ export class HcRuntime implements SessionRuntime {
     this.env = options.env ?? process.env;
     this.sleep = options.sleep ?? ((ms) => Bun.sleep(ms));
     this.log = options.log ?? ((line) => void process.stderr.write(`${line}\n`));
+    this.platform = options.platform ?? process.platform;
   }
 
   self(): SessionRef | undefined {
@@ -50,7 +54,7 @@ export class HcRuntime implements SessionRuntime {
   }
 
   create(spec: CreateSpec): Promise<SessionRef> {
-    return create(this.exec, spec, this.env["SHELL"] || "sh");
+    return create(this.exec, spec, this.env["SHELL"] || "sh", this.platform);
   }
 
   start(ref: SessionRef, command: string): Promise<void> {

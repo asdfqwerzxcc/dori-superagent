@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { HcError } from "../src/runtime/hc/exec.ts";
 import { parseProbe } from "../src/runtime/hc/probe.ts";
-import { slugName } from "../src/runtime/hc/sessions.ts";
+import { createArgv, slugName } from "../src/runtime/hc/sessions.ts";
 import { openSession } from "../src/runtime/types.ts";
 import { terminal } from "./fake-hc.ts";
 import { lane, rig, SH, T1 } from "./hc-rig.ts";
 
 describe("create / start / createGroup", () => {
-  test("create argv is exact: background, no parent, no notes, labels, slug name, env utility then the user's shell", async () => {
+  test("POSIX create argv is exact: background, no parent, no notes, labels, slug name, env utility then the user's shell", async () => {
     const { fake, rt } = rig({}, SH);
     const ref = await rt.create(lane);
     expect(ref).toEqual({ runtime: "hc", id: "t1", group: "g1" });
@@ -106,6 +106,38 @@ describe("create / start / createGroup", () => {
     const { fake, rt } = rig();
     await expect(rt.create({ ...lane, env: { "-i": "x" } })).rejects.toThrow(/-i/);
     expect(fake.calls.some((c) => c[0] === "run")).toBe(false);
+  });
+});
+
+describe("createArgv platform", () => {
+  test("win32: PowerShell sets every env key and stays as the shell; no env or sh in the argv", () => {
+    const argv = createArgv(lane, "/bin/zsh", "lane-k", "win32");
+    const at = argv.indexOf("--");
+    expect(at).toBeGreaterThan(0);
+    expect(argv.slice(at + 1)).toEqual([
+      "powershell",
+      "-NoProfile",
+      "-NoExit",
+      "-Command",
+      "$env:A='1'; $env:B='it''s a b'",
+    ]);
+    expect(argv).not.toContain("env");
+    expect(argv).not.toContain("sh");
+  });
+
+  test("win32: everything before -- is the POSIX prefix (flags, cwd, labels, name)", () => {
+    const win = createArgv(lane, "/bin/zsh", "lane-k", "win32");
+    const posix = createArgv(lane, "/bin/zsh", "lane-k", "linux");
+    expect(win.slice(0, win.indexOf("--"))).toEqual(posix.slice(0, posix.indexOf("--")));
+  });
+
+  test("HcRuntime on win32 creates through the PowerShell wrapper", async () => {
+    const { fake, rt } = rig({}, SH, "win32");
+    await rt.create(lane);
+    const run = fake.calls.find((c) => c[0] === "run") ?? [];
+    expect(run).not.toContain("env");
+    expect(run).not.toContain("sh");
+    expect(run.join(" ")).toContain("$env:A='1'");
   });
 });
 

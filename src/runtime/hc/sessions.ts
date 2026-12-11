@@ -40,8 +40,32 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
   return names;
 }
 
-/** The `hc run` argv for a spec: labels for grouping, the env through the `env` utility (one argv element per K=V). */
-export function createArgv(spec: CreateSpec, shell: string, name: string | undefined): string[] {
+/** One PowerShell single-quoted word: an apostrophe doubles. */
+const psQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
+
+/**
+ * The program hc runs in the terminal with the spec's env set. POSIX: the `env` utility (one argv element per K=V) then
+ * the shell. Windows has neither `env` nor `sh`: PowerShell assigns each `$env:K` and, with -NoExit, stays as the shell.
+ */
+function programArgv(env: Readonly<Record<string, string>>, shell: string, platform: NodeJS.Platform): string[] {
+  const pairs = Object.entries(env);
+  if (platform === "win32") {
+    const script = pairs.map(([k, v]) => `$env:${k}=${psQuote(v)}`).join("; ");
+    return ["powershell", "-NoProfile", "-NoExit", ...(script === "" ? [] : ["-Command", script])];
+  }
+  return ["env", ...pairs.map(([k, v]) => `${k}=${v}`), shell];
+}
+
+/**
+ * The `hc run` argv for a spec: labels for grouping, then the env-carrying program (POSIX `env`, or PowerShell on
+ * Windows). `platform` exists so the POSIX argv stays pinned whatever host runs the tests.
+ */
+export function createArgv(
+  spec: CreateSpec,
+  shell: string,
+  name: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
   for (const key of Object.keys(spec.env))
     if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
   const labels = [
@@ -60,9 +84,7 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
     ...labels.flatMap((l) => ["--label", l]),
     ...(name === undefined ? [] : ["--name", name]),
     "--",
-    "env",
-    ...Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
-    shell,
+    ...programArgv(spec.env, shell, platform),
   ];
 }
 
@@ -71,15 +93,20 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
  * path). The slug name is used only when no live terminal holds it; a name taken in between is retried without one.
  * Identity is the address plus labels, never the name.
  */
-export async function create(exec: Exec, spec: CreateSpec, shell: string): Promise<SessionRef> {
+export async function create(
+  exec: Exec,
+  spec: CreateSpec,
+  shell: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<SessionRef> {
   const slug = slugName(spec.name);
   const name = slug !== undefined && !(await liveNames(exec)).has(slug) ? slug : undefined;
   let result: Record<string, unknown>;
   try {
-    result = await hcCall(exec, createArgv(spec, shell, name));
+    result = await hcCall(exec, createArgv(spec, shell, name, platform));
   } catch (e) {
     if (name === undefined || !isKind(e, "name_taken")) throw e;
-    result = await hcCall(exec, createArgv(spec, shell, undefined));
+    result = await hcCall(exec, createArgv(spec, shell, undefined, platform));
   }
   const id = str(result["address"]);
   if (id === undefined) throw new Error("hc run did not return an address");
