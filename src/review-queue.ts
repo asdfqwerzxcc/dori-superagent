@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { writeJson } from "./json-file.ts";
+import { lanePatchIds } from "./lane-patch.ts";
 import { laneGit } from "./lane-repo.ts";
 import { laneReviewTarget } from "./lane-review-target.ts";
 import { Refusal } from "./refusal.ts";
@@ -48,6 +49,7 @@ export async function queueLaneReview(
   opts: { readonly restart?: boolean; readonly legacyKill?: boolean } = {},
 ): Promise<QueueOutcome> {
   const { lane, repo, tip, base } = await laneReviewTarget(d, key);
+  d.store.clearLaneClears(lane.key, tip);
   const diff = await laneGit(d, repo, ["--no-pager", "diff", "--no-color", "--no-ext-diff", `${base}..${tip}`]);
   if (diff.code !== 0)
     throw new Refusal(
@@ -57,6 +59,8 @@ export async function queueLaneReview(
     throw new Refusal(
       `lane ${key}: ${base.slice(0, 12)}..${tip.slice(0, 12)} has no net changes; there is nothing to review`,
     );
+  const ids = await lanePatchIds(d, repo, base, tip);
+  d.store.clearLaneClears(lane.key, tip, ids);
   writeFileSync(d.store.laneDiffPath(lane.key, tip), diff.stdout);
   const root = d.store.root;
   // A lane has one review target at a time: a request for an older tip can never receive this tip's receipt.

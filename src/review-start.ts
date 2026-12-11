@@ -4,7 +4,7 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { isPrId } from "./gate.ts";
+import { headSha, isPrId, parsePr } from "./gate.ts";
 import type { Deps } from "./harness.ts";
 import { paneCommand, paneShellFor, type PaneShell } from "./pane-shell.ts";
 import { Refusal } from "./refusal.ts";
@@ -152,6 +152,11 @@ export async function startBackgroundReview(
     );
   const job = opts.job ?? reviewRunId(pr);
   if (!JOB_RE.test(job)) throw new Refusal(`invalid review job id ${job}`);
+  try {
+    d.store.clearReceipt(pr, await headSha(d, parsePr(pr)));
+  } catch {
+    /* worker re-clears in review() */
+  }
   const record: ReviewRunJob = {
     job,
     pr,
