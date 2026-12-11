@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pair-socket · 승인 콘솔</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body data-role="host">
+    <main>
+      <header>
+        <h1>pair-socket <span class="muted">승인 콘솔</span></h1>
+        <p id="status" class="status">연결 중…</p>
+      </header>
+
+      <section id="code-panel" class="card" hidden>
+        <h2>페어링 코드</h2>
+        <p><code id="code-value">—</code></p>
+        <p class="muted">상대에게 이 URL을 그대로 보내세요:</p>
+        <p><code id="pair-url">—</code></p>
+        <p id="code-expiry" class="muted" data-expires-at="0">—</p>
+        <button id="new-code" type="button" class="ghost">새 코드 발급</button>
+      </section>
+
+      <section id="approval" class="card">
+        <h2>페어링 요청</h2>
+        <p class="muted">요청이 도착하면 여기서 승인해야 연결이 됩니다.</p>
+        <div id="requests"></div>
+      </section>
+
+      <section id="transfer" class="card" hidden></section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
