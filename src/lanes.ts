@@ -57,9 +57,9 @@ export async function startLane(
     linkedItem !== undefined && (linkedItem.status === "open" || linkedItem.status === "running")
       ? linkedId
       : undefined;
-  const machine = opts.machine?.trim() || undefined;
-  if (machine !== undefined && /[\s/]/.test(machine))
-    throw new Refusal(`--on ${machine} is not an hc machine name (no spaces or "/")`);
+  const machine = opts.machine?.trim();
+  if (opts.machine !== undefined && (machine === undefined || !/^[A-Za-z0-9._-]+$/.test(machine)))
+    throw new Refusal(`--on ${opts.machine} is not an hc machine name ([A-Za-z0-9._-] only)`);
   const hinted = machine === undefined ? repoHintFromBrief(briefFile) : undefined;
   // A remote lane's cwd is a path on that machine, never resolved or probed on this host.
   const cwd = machine === undefined ? resolve(opts.cwd ?? opts.repo ?? hinted ?? process.cwd()) : (opts.cwd ?? "~");

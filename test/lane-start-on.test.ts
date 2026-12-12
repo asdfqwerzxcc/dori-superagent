@@ -9,6 +9,7 @@ import { createArgv } from "../src/runtime/hc/sessions.ts";
 import { parseRef } from "../src/runtime/types.ts";
 import { refFromText, refText } from "../src/refs.ts";
 import { inboxFile } from "../src/inbox-files.ts";
+import { dutyTick } from "../src/duty.ts";
 import { HcRuntime } from "../src/runtime/hc/index.ts";
 import { setup } from "./harness-setup.ts";
 
@@ -89,6 +90,17 @@ describe("dori start --on (r1, r5)", () => {
     expect(lines.some((l) => l.startsWith("STALE remote-lane"))).toBe(false);
   });
 
+  test("refuses empty and out-of-charset machine names before opening anything", async () => {
+    const { w, d, brief } = setup();
+    for (const bad of ["", " ", "a:b", "a\\b", "a*b", "%2F", "a/b", "a b"]) {
+      await expect(startLane(d, "bad-on2", brief, { machine: bad })).rejects.toThrow("--on");
+      expect(d.store.lane("bad-on2")).toBeUndefined();
+    }
+    expect(w.hc.calls).toEqual([]);
+    const ok = await startLane(d, "good-on", brief, { cwd: "/w", machine: "mac-1_x.y" });
+    expect(ok.machine).toBe("mac-1_x.y");
+  });
+
   test("refuses a machine name with a slash or spaces before opening anything", async () => {
     const { w, d, brief } = setup();
     await expect(startLane(d, "bad-on", brief, { machine: "a/b" })).rejects.toThrow("--on a/b");
@@ -149,6 +161,35 @@ describe("closing a remote lane (r4)", () => {
     await done(d, "remote-lane", { drop: "no longer needed" });
     expect(w.hc.calls).toContainEqual(["kill", REMOTE_ID]);
     expect(d.store.lane("remote-lane")?.status).toBe("dropped");
+  });
+
+  test("done --drop still kills the remote terminal when the probe fails", async () => {
+    const { w, d } = await startRemote();
+    w.hc.knobs.getError = "unavailable";
+    await done(d, "remote-lane", { drop: "probe is down" });
+    expect(w.hc.calls).toContainEqual(["kill", REMOTE_ID]);
+    expect(w.hc.terminals.get(REMOTE_ID)?.state).not.toBe("live");
+    expect(d.store.lane("remote-lane")?.status).toBe("dropped");
+  });
+
+  test("duty nudges a remote lane with terminal-output instructions and no hub command", async () => {
+    const { w, d, lane } = await startRemote();
+    const t = w.hc.terminals.get(REMOTE_ID)!;
+    t.status = { state: "working", app: "omo" };
+    t.screen = "working on it";
+    w.clock = lane.createdAt;
+    await dutyTick(d);
+    w.clock = lane.createdAt + 5 * 60_000;
+    await dutyTick(d);
+    t.status = { state: "idle", app: "omo" };
+    w.hc.sent.length = 0;
+    w.clock = lane.createdAt + 10 * 60_000;
+    expect(await dutyTick(d)).toContainEqual({ lane: "remote-lane", action: "nudge-1" });
+    const nudge = w.hc.sent.at(-1)?.text ?? "";
+    expect(nudge).toContain("terminal output");
+    expect(nudge).not.toContain("DORI_HOME");
+    expect(nudge).not.toContain(`${d.doriCmd} ready`);
+    expect(nudge.toLowerCase()).not.toContain("worktree");
   });
 
   test("a failed remote kill warns but done still closes the lane", async () => {

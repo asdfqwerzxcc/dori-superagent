@@ -171,7 +171,7 @@ A lane's own `dori` calls find it by `PI_SESSION_ID` (inside a host session, ahe
 
 ## Limits
 
-- No remote sessions. hc can run terminals on other machines (`--on`), and Dori does not use it: every session is on the local core, and `dori` ignores terminals mirrored from other machines.
+- Remote lane sessions (`dori start --on <machine>`): the terminal opens on another machine through hc (`hc run --on <machine>`, POSIX `env` plus `sh`, whatever the hub's `$SHELL` is), while the lane record, inbox delivery and close stay at the hub and no hub worktree is made for the lane. The remote lane reports in its terminal output (there is no hub `dori` binary on that machine), and `dori status` probes `<machine>/tN` for liveness: a pane hc answers `gone` for is STALE, a machine that does not answer is UNREACHABLE. Terminals mirrored from other machines that no lane record names are still ignored locally.
 - No window layout on hc. The lead, duty and the loops are separate terminals; open them with `hc attach <t>`.
 - hc on Windows is untested here.
 

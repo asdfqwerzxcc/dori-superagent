@@ -214,13 +214,22 @@ export async function dropLane(d: Deps, lane: Lane, reason: string): Promise<str
   const rt = d.runtimes.for(lane.sessionRef);
   // r4: ending a remote terminal is best-effort on drop too — a failure warns and the drop still lands.
   if (lane.machine !== undefined) {
+    let gone = false;
     try {
-      const { status: st } = await rt.probe(lane.sessionRef);
-      if (st !== "gone") await rt.close(lane.sessionRef);
+      gone = (await rt.probe(lane.sessionRef)).status === "gone";
     } catch (e) {
       process.stderr.write(
-        `dori: lane ${lane.key}: could not end remote terminal ${lane.sessionRef.id} (${e instanceof Error ? e.message : String(e)}); dropping anyway\n`,
+        `dori: lane ${lane.key}: could not probe remote terminal ${lane.sessionRef.id} (${e instanceof Error ? e.message : String(e)}); ending it anyway\n`,
       );
+    }
+    if (!gone) {
+      try {
+        await rt.close(lane.sessionRef);
+      } catch (e) {
+        process.stderr.write(
+          `dori: lane ${lane.key}: could not end remote terminal ${lane.sessionRef.id} (${e instanceof Error ? e.message : String(e)}); dropping anyway\n`,
+        );
+      }
     }
   } else {
     const { status: st } = await rt.probe(lane.sessionRef);
