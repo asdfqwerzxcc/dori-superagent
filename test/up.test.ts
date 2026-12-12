@@ -195,9 +195,11 @@ describe("dori up", () => {
       "dori.role=duty-loop",
       "dori.role=hourly-loop",
     ]);
-    expect(runs[0] ?? []).toContain("OMO_TASK_DEFAULT_BACKGROUND=1");
-    expect(runs.slice(1).some((a) => a.some((x) => x.startsWith("OMO_TASK_DEFAULT_BACKGROUND=")))).toBe(false);
-    expect(runs.some((a) => a.some((x) => x.startsWith("HERDR_WORKSPACE_ID=")))).toBe(false);
+    expect(runs[0] ?? []).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(?:\$env:)?OMO_TASK_DEFAULT_BACKGROUND=(?:'1'|1)$/)]),
+    );
+    expect(runs.slice(1).some((a) => a.some((x) => x.includes("OMO_TASK_DEFAULT_BACKGROUND")))).toBe(false);
+    expect(runs.some((a) => a.some((x) => x.includes("HERDR_WORKSPACE_ID")))).toBe(false);
     expect(w.calls.some((c) => c.cmd === "herdr")).toBe(false);
     expect(w.hc.calls.filter((c) => c[0] === "send").map((c) => c.at(-1))).toEqual([
       expect.stringContaining("lead.md"),
