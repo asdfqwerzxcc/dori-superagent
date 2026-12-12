@@ -3,6 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tempDir } from "./temp.ts";
 import { parseArgs } from "node:util";
 import { killGroup } from "./kill.ts";
 import { shortName } from "./lean/ir.ts";
@@ -144,7 +145,7 @@ try {
   let janitor: ChildProcess | undefined;
   let exitCode: number;
   try {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-"));
+    tmp = tempDir("statechart-");
     const runtime = process.versions.deno
       ? [
           "run",

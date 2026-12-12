@@ -14,6 +14,7 @@ import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
+import { remoteTestTmp } from "./test-tmp.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 
 /** @public The type pruneLaneRecords returns; kept at its pre-split import path. */
@@ -160,6 +161,9 @@ export async function startLane(
       machine === undefined
         ? `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`
         : `Read your brief below and execute it. Your lane key is ${key}.\n\n${briefText.trimEnd()}\n\n${footer}${addendum}`;
+    // The remote lane runs its tests there: the same relative test-tmp path, so its leftovers sit in that machine's
+    // one root and its own `dori test-tmp prune` finds them. An unrelated local override is not forwarded.
+    const remoteTmp = machine === undefined ? undefined : remoteTestTmp();
     ref = await openSession(
       rt,
       {
@@ -167,7 +171,10 @@ export async function startLane(
         role: "lane",
         container: "tab",
         cwd: laneCwd,
-        env: machine === undefined ? { DORI_LANE: key, DORI_HOME: d.store.root } : { DORI_LANE: key },
+        env:
+          machine === undefined
+            ? { DORI_LANE: key, DORI_HOME: d.store.root }
+            : { DORI_LANE: key, ...(remoteTmp === undefined ? {} : { DORI_TEST_TMP: remoteTmp }) },
         group,
         ...(machine !== undefined ? { machine } : {}),
       },

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import {
   ChecksUnavailable,
   WatcherQueryError,
@@ -23,6 +23,21 @@ import {
   pendingCheck,
 } from "./fakes.test-helper.ts";
 import { parsePrNumber } from "./types.ts";
+
+// One scratch directory under the same managed root the repo's suites use: <DORI_HOME>/state/test-tmp, or
+// DORI_TEST_TMP (a relative value under DORI_HOME). This skill ships on its own, so the rule is repeated here.
+const testTmp = (prefix: string): string => {
+  const home = process.env["DORI_HOME"]?.trim() || join(homedir(), ".dori");
+  const given = process.env["DORI_TEST_TMP"]?.trim();
+  const root =
+    given === undefined || given === ""
+      ? join(home, "state", "test-tmp")
+      : isAbsolute(given)
+        ? given
+        : join(home, given);
+  mkdirSync(root, { recursive: true });
+  return mkdtempSync(join(root, prefix));
+};
 
 const context = {
   owner: "owner",
@@ -478,7 +493,7 @@ describe("context and stack discovery", () => {
   });
 
   it("requests and parses fork identity from gh before stack discovery", () => {
-    const directory = mkdtempSync(join(tmpdir(), "watch-pr-fork-"));
+    const directory = testTmp("watch-pr-fork-");
     try {
       writeFileSync(join(directory, "gh"), `#!/bin/sh
 case "$*" in

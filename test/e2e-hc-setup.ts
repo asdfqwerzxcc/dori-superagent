@@ -6,8 +6,8 @@ import { tempDir } from "./temp-registry.ts";
 // One isolated hc core for the whole file: its own HC_SESSION and XDG dirs, so the host's own cores are never reached.
 export const hcBin = Bun.which("hc");
 export const session = `e2e-${process.pid}`;
-// The core's sockets land under <root>/r/herdr-core/, so the root stays short: os.tmpdir() is used only while every
-// socket hc creates fits; a long TMPDIR (some CI runners) falls back to /tmp.
+// The core's sockets land under <root>/r/herdr-core/, so the run directory's name stays short (suite + start time)
+// and every socket hc creates fits a Unix path limit even under a long home.
 const root = tempDir("dhc-");
 const [state, run, config] = [join(root, "s"), join(root, "r"), join(root, "c")];
 const cli = resolve(import.meta.dir, "../src/cli.ts");

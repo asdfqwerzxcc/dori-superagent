@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LaunchError } from "../src/launch.ts";
 import { adoptLane } from "../src/launch-adopt.ts";
 import { cliCommand, footer, shellQuote } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
+import { tempDir } from "./temp-root.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 
@@ -62,7 +62,7 @@ test("adopting a lane refuses a Done line the watcher could never check", async 
 });
 
 test("the footer CLI command survives a skill path with a space or a quote", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "dori skill's dir "));
+  const dir = tempDir("dori skill's dir ");
   try {
     const cli = join(dir, "cli.ts");
     writeFileSync(cli, 'console.log("CLI_OK " + process.argv.slice(2).join(" "));\n');

@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { parse } from "../src/cli-args.ts";
@@ -10,6 +8,7 @@ import { machineChecks } from "../src/doctor-machine.ts";
 import { stackChecks } from "../src/doctor-stack.ts";
 import { defaultDeps } from "../src/harness.ts";
 import { bad, fakeDoctorEnv, ok } from "./doctor-setup.ts";
+import { tempDir } from "./temp-registry.ts";
 import { setup } from "./harness-setup.ts";
 
 const passing = (): DoctorProbes => ({
@@ -163,7 +162,7 @@ test("doctor flags are boolean and extra arguments are refused", async () => {
 });
 
 test("default deps leave DORI_HOME alone until the store is used, so doctor can report a broken home", () => {
-  const home = join(tmpdir(), `dori-doctor-lazy-${randomUUID()}`);
+  const home = join(tempDir("dori-doctor-lazy-"), "home");
   const saved = process.env["DORI_HOME"];
   process.env["DORI_HOME"] = home;
   try {
