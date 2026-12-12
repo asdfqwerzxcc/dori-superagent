@@ -4,6 +4,7 @@ import { briefRepoDeclaration, briefRepoHint, containsPath, laneRepoRefusal, rep
 import { shq } from "./delivery.ts";
 import { familyAddendum } from "./family-addendum.ts";
 import { prompt, type Deps } from "./harness.ts";
+import { laneCommand, type PaneShell } from "./pane-shell.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
 import { discardWorktree } from "./lane-worktree.ts";
 import { keptWorktree, retireLostLane, startTree } from "./lane-retire.ts";
@@ -25,6 +26,21 @@ export { ready, report } from "./lane-report.ts";
 /** @public The options dori done accepts; kept at its pre-split import path. */
 export type { DoneOptions } from "./lane-close.ts";
 export { done } from "./lane-close.ts";
+
+/**
+ * The agent's start line: a local lane keeps its POSIX form untouched, a lane on another machine is quoted for the shell
+ * that machine's terminal runs (`sh` keeps the POSIX form there too).
+ */
+function startCommand(
+  agentCmd: string,
+  kickoff: string,
+  model: string | undefined,
+  shell: PaneShell | undefined,
+): string {
+  if (shell === undefined)
+    return model === undefined ? `${agentCmd} ${shq(kickoff)}` : `${agentCmd} --model ${shq(model)} ${shq(kickoff)}`;
+  return laneCommand(agentCmd, model === undefined ? [kickoff] : ["--model", model, kickoff], shell);
+}
 
 export async function startLane(
   d: Deps,
@@ -61,10 +77,15 @@ export async function startLane(
   if (opts.machine !== undefined && (machine === undefined || !/^[A-Za-z0-9._-]+$/.test(machine)))
     throw new Refusal(`--on ${opts.machine} is not an hc machine name ([A-Za-z0-9._-] only)`);
   const hinted = machine === undefined ? repoHintFromBrief(briefFile) : undefined;
-  // A remote lane's cwd is a path on that machine, never resolved or probed on this host.
-  const cwd = machine === undefined ? resolve(opts.cwd ?? opts.repo ?? hinted ?? process.cwd()) : (opts.cwd ?? "~");
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
+  // A machine lane's cwd is a path on that machine, never resolved or probed on this host: that machine's own home, as
+  // there, because hc expands no `~` over `--on`. Its kickoff is quoted for the shell that machine's terminal runs.
+  const shell = machine === undefined ? undefined : ((await d.runtimes.runtime("hc").remoteShell?.(machine)) ?? "sh");
+  const home =
+    machine === undefined || opts.cwd !== undefined ? undefined : await d.runtimes.runtime("hc").remoteHome?.(machine);
+  const cwd =
+    machine === undefined ? resolve(opts.cwd ?? opts.repo ?? hinted ?? process.cwd()) : (opts.cwd ?? home ?? "~");
   const briefText = readFileSync(briefFile, "utf8");
   if (machine === undefined && !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
     // A body declaration that resolves to $DORI_HOME/teams/<team> names the checkout the operator has to create.
@@ -150,7 +171,7 @@ export async function startLane(
         group,
         ...(machine !== undefined ? { machine } : {}),
       },
-      model === undefined ? `${d.agentCmd} ${shq(kickoff)}` : `${d.agentCmd} --model ${shq(model)} ${shq(kickoff)}`,
+      startCommand(d.agentCmd, kickoff, model, shell),
     );
   } catch (e) {
     // No pane exists yet, so the tree this start made would only block a retry.

@@ -21,3 +21,25 @@ export function paneCommand(exe: string, argv: readonly string[], shell: PaneShe
   const words = [exe, ...argv].map((a) => quote(a, shell)).join(" ");
   return shell === "powershell" ? `& ${words}` : words;
 }
+
+/**
+ * One PowerShell word: a line of a multi-line argument is rebuilt in the pane, because typed input reaches a Windows
+ * console a line at a time and a multi-line paste arrives there in reverse order.
+ */
+const psWord = (text: string): string =>
+  text.includes("\n")
+    ? `(@(${text
+        .split("\n")
+        .map((line) => quote(line, "powershell"))
+        .join(",")}) -join [char]10)`
+    : quote(text, "powershell");
+
+/**
+ * A lane's start line in the shell its terminal runs: PowerShell takes `& 'exe'` with every word quoted, sh keeps the
+ * POSIX `exe 'arg'` form. A multi-line kickoff is one line here whatever the shell: PowerShell joins its lines back.
+ */
+export function laneCommand(exe: string, argv: readonly string[], shell: PaneShell): string {
+  return shell === "powershell"
+    ? `& ${[exe, ...argv].map(psWord).join(" ")}`
+    : `${exe} ${argv.map((a) => quote(a, "sh")).join(" ")}`;
+}

@@ -38,6 +38,10 @@ export type FakeKnobs = {
   ps?: string;
   /** Every `kill` answers this error kind. */
   killError?: string;
+  /** Programs `hc exec --on <machine>` finds there (a missing one is "cannot start <p>: program not found"); the default machine is POSIX (`uname`, `sh`). */
+  execPrograms?: string[];
+  /** What an `hc exec --on` prints on stdout, as raw text; the fake encodes it the way hc's JSON does (base64). */
+  execStdout?: (args: readonly string[]) => string | undefined;
 };
 
 const EXIT: Readonly<Record<string, number>> = {
@@ -98,6 +102,7 @@ export class FakeHc {
     this.calls.push(args);
     const [verb, id] = args;
     if (verb === "run") return this.run(args);
+    if (verb === "exec") return this.execOn(args);
     if (verb === "ls") return this.ls(args);
     const t = id === undefined ? undefined : this.terminals.get(id);
     if (verb === "get" && this.knobs.getError !== undefined) return fail(this.knobs.getError, "get refused");
@@ -145,6 +150,24 @@ export class FakeHc {
       terminal({ labels, status: null, reported: false, turn: 0, ...(name === undefined ? {} : { name }) }),
     );
     return ok({ address: id, state: "live", labels });
+  }
+
+  private execOn(args: string[]): ExecResult {
+    const program = args[args.indexOf("--") + 1];
+    if (program === undefined) return fail("usage", "exec needs a program");
+    if (!(this.knobs.execPrograms ?? ["uname", "sh"]).includes(program)) {
+      return { code: 1, stdout: "", stderr: `error: cannot start ${program}: program not found\n` };
+    }
+    const text = this.knobs.execStdout?.(args) ?? "";
+    return ok({
+      code: 0,
+      ms: 1,
+      signal: null,
+      stderr: "",
+      stdout: Buffer.from(text, "utf8").toString("base64"),
+      timed_out: false,
+      truncated: false,
+    });
   }
 
   private ls(args: string[]): ExecResult {
