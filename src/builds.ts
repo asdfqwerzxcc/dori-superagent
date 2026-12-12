@@ -103,7 +103,7 @@ function recordPass(d: Deps, version: string, a: Args): BuildPass {
   };
   mkdirSync(dir(d, pass.version), { recursive: true });
   const file = join(dir(d, pass.version), `${pass.platform}-${pass.machine}-${pass.commit}-${sha256}.json`);
-  writeFileSync(`${file}.tmp`, JSON.stringify(pass, null, 2) + "\n");
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(pass, null, 2)}\n`);
   renameSync(`${file}.tmp`, file);
   return pass;
 }

@@ -212,8 +212,29 @@ export async function dropLane(d: Deps, lane: Lane, reason: string): Promise<str
   if (failures.length > 0)
     process.stderr.write(`dori: lane ${lane.key}: could not kill reviewer tree(s): ${failures.join("; ")}\n`);
   const rt = d.runtimes.for(lane.sessionRef);
-  const { status: st } = await rt.probe(lane.sessionRef);
-  if (st !== "gone") await rt.close(lane.sessionRef);
+  // r4: ending a remote terminal is best-effort on drop too — a failure warns and the drop still lands.
+  if (lane.machine !== undefined) {
+    let gone = false;
+    try {
+      gone = (await rt.probe(lane.sessionRef)).status === "gone";
+    } catch (e) {
+      process.stderr.write(
+        `dori: lane ${lane.key}: could not probe remote terminal ${lane.sessionRef.id} (${e instanceof Error ? e.message : String(e)}); ending it anyway\n`,
+      );
+    }
+    if (!gone) {
+      try {
+        await rt.close(lane.sessionRef);
+      } catch (e) {
+        process.stderr.write(
+          `dori: lane ${lane.key}: could not end remote terminal ${lane.sessionRef.id} (${e instanceof Error ? e.message : String(e)}); dropping anyway\n`,
+        );
+      }
+    }
+  } else {
+    const { status: st } = await rt.probe(lane.sessionRef);
+    if (st !== "gone") await rt.close(lane.sessionRef);
+  }
   if (lane.worktree !== undefined) await removeWorktree(d, lane, "-D");
   // Re-read before the drop is recorded: a report may have landed while the pane and tree were removed, and its log
   // entry must survive this write.

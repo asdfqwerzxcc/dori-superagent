@@ -29,7 +29,7 @@ async function pump(stream: ReadableStream<Uint8Array>, sink?: (chunk: string) =
   const reader = stream.getReader();
   let out = "";
   try {
-    for (; ;) {
+    for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       const text = decoder.decode(value, { stream: true });

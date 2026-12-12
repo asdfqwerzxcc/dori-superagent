@@ -13,14 +13,15 @@ const HC_PREFIX = "hc--";
 const SUFFIX = ".jsonl";
 
 export function inboxFile(root: string, ref: SessionRef): string {
-  const name = ref.runtime === "herdr" ? ref.id.replaceAll(":", "_") : `${HC_PREFIX}${ref.id}`;
+  // A remote hc id (`<machine>/t7`) would otherwise name a subdirectory; `%2F` is safe on every filesystem we write to.
+  const name = ref.runtime === "herdr" ? ref.id.replaceAll(":", "_") : `${HC_PREFIX}${ref.id.replaceAll("/", "%2F")}`;
   return join(root, "inbox", `${name}${SUFFIX}`);
 }
 
 function refOfFile(name: string): SessionRef {
   const stem = name.slice(0, -SUFFIX.length);
   return stem.startsWith(HC_PREFIX)
-    ? { runtime: "hc", id: stem.slice(HC_PREFIX.length) }
+    ? { runtime: "hc", id: stem.slice(HC_PREFIX.length).replaceAll("%2F", "/") }
     : { runtime: "herdr", id: stem.replaceAll("_", ":") };
 }
 

@@ -143,7 +143,9 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
         await sendOrThrow(
           d,
           lane.key,
-          prompt("nudge.md", { key: lane.key, minutes: String(Math.floor(idleMin)), dori: d.doriCmd }),
+          lane.machine === undefined
+            ? prompt("nudge.md", { key: lane.key, minutes: String(Math.floor(idleMin)), dori: d.doriCmd })
+            : prompt("nudge-remote.md", { key: lane.key, minutes: String(Math.floor(idleMin)) }),
           "duty",
         );
         events.push({ lane: lane.key, action: `nudge-${lane.nudges}` });

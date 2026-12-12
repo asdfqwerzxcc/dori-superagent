@@ -25,6 +25,8 @@ export type Lane = {
   tabId: string;
   brief: string;
   cwd: string;
+  /** The hc machine a remote lane runs on (`dori start --on`); its sessionRef id is `<machine>/tN` and `cwd` is a path on that machine. Absent on local lanes, which keep their worktree. */
+  machine?: string;
   worktree?: string;
   /** The backlog item this lane serves, so closing the lane closes the item even when their keys differ. */
   item?: string;
