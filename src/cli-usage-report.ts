@@ -1,4 +1,14 @@
 import { one, type Args } from "./cli-args.ts";
+import {
+  count,
+  describeSignal,
+  percent,
+  rate,
+  unknown,
+  usd,
+  type CostRow,
+  type ReportPayload,
+} from "./cli-usage-format.ts";
 import { Refusal } from "./refusal.ts";
 
 export const USAGE_REPORT_SCHEMA = "usage-report/1";
@@ -20,100 +30,6 @@ const SINCE = {
   all: "cumulative",
 } as const;
 type SinceArg = keyof typeof SINCE;
-
-type CostRow = {
-  provider?: string;
-  model?: string;
-  session?: string;
-  project?: string;
-  providers?: string[];
-  tokens?: number;
-  usd?: number | null;
-  records?: number;
-  costKnownRecords?: number;
-  costUnknownRecords?: number;
-  reason?: string | null;
-};
-
-type CacheLine = {
-  provider?: string;
-  hitRate?: number | null;
-  inputTokens?: number;
-  cacheReadTokens?: number;
-  cacheWriteTokens?: number;
-  cacheableTokens?: number;
-  reason?: string | null;
-  byProvider?: CacheLine[];
-};
-
-type WindowLine = {
-  provider?: string;
-  account?: string;
-  label?: string;
-  used?: number | null;
-  cap?: number | null;
-  usedPercent?: number | null;
-  resetsAt?: string | null;
-  reason?: string | null;
-  burn?: { status?: string; elapsedPercent?: number | null; pointsAhead?: number | null; reason?: string | null };
-};
-
-type SignalLine = {
-  kind?: string;
-  severity?: string;
-  provider?: string;
-  providers?: string[];
-  session?: string;
-  window?: string;
-  bucket?: string;
-  ratio?: number;
-  pointsBelow?: number;
-  usedPercent?: number;
-  resetsAt?: string;
-};
-
-type CostWindowLine = {
-  window?: string;
-  from?: string;
-  to?: string;
-  totals?: CostRow & { sessions?: number };
-  byProvider?: CostRow[];
-  byModel?: CostRow[];
-  bySession?: CostRow[];
-};
-
-type ReportPayload = {
-  ok?: boolean;
-  schemaVersion?: string;
-  generatedAt?: string;
-  coverage?: Record<string, unknown>;
-  cost?: Record<string, CostWindowLine>;
-  cache?: Record<string, CacheLine | unknown[]> & { drops?: unknown[] };
-  windows?: WindowLine[];
-  signals?: SignalLine[];
-};
-
-const count = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "—" : value.toLocaleString("en-US");
-const usd = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "—" : `$${Math.abs(value) >= 1 ? value.toFixed(2) : value.toFixed(4)}`;
-const rate = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`;
-const percent = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "—" : `${value.toFixed(1)}%`;
-
-const describeSignal = (signal: SignalLine): string => {
-  if (signal.kind === "cost-spike") {
-    return `session ${signal.session ?? "—"} ${signal.ratio === undefined ? "—" : `${signal.ratio.toFixed(1)}x`} the median cost per 1k tokens`;
-  }
-  if (signal.kind === "cache-drop") {
-    return `bucket ${signal.bucket ?? "—"} ${signal.pointsBelow === undefined ? "—" : `${(signal.pointsBelow * 100).toFixed(1)} points`} below baseline`;
-  }
-  if (signal.kind === "window-burn") {
-    return `${signal.provider ?? "—"} ${signal.window ?? "window"} at ${percent(signal.usedPercent)} used, resets ${signal.resetsAt ?? "—"}`;
-  }
-  return "";
-};
 
 export async function runUsageReport(a: Args, options: UsageReportOptions = {}): Promise<number> {
   const log = options.log ?? console.log;
@@ -154,10 +70,11 @@ export async function runUsageReport(a: Args, options: UsageReportOptions = {}):
   const cost = payload.cost?.[windowKey];
   if (cost === undefined) throw new Refusal(`usage: the ${USAGE_REPORT_SCHEMA} payload has no cost.${windowKey}`);
 
-  const providerRows = Array.isArray(cost.byProvider) ? cost.byProvider : [];
-  const providerRow = provider === undefined ? undefined : providerRows.find((row) => row.provider === provider);
+  const providerRows = Array.isArray(cost.byProvider) ? cost.byProvider : null;
+  const providerRow =
+    provider === undefined ? undefined : (providerRows ?? []).find((row) => row.provider === provider);
   if (provider !== undefined && providerRow === undefined) {
-    const known = providerRows
+    const known = (providerRows ?? [])
       .map((row) => row.provider)
       .filter(Boolean)
       .join(", ");
@@ -167,9 +84,9 @@ export async function runUsageReport(a: Args, options: UsageReportOptions = {}):
     provider === undefined ||
     row.provider === provider ||
     (Array.isArray(row.providers) && row.providers.includes(provider));
-  const byProvider = provider === undefined ? providerRows : providerRows.filter(matchesProvider);
-  const byModel = (Array.isArray(cost.byModel) ? cost.byModel : []).filter(matchesProvider);
-  const bySession = (Array.isArray(cost.bySession) ? cost.bySession : []).filter(matchesProvider);
+  const byProvider = providerRows === null ? null : providerRows.filter(matchesProvider);
+  const byModel = Array.isArray(cost.byModel) ? cost.byModel.filter(matchesProvider) : null;
+  const bySession = Array.isArray(cost.bySession) ? cost.bySession.filter(matchesProvider) : null;
   const totals = provider === undefined ? cost.totals : providerRow;
 
   const cacheLine = payload.cache?.[windowKey];
@@ -178,16 +95,22 @@ export async function runUsageReport(a: Args, options: UsageReportOptions = {}):
     cacheValue && provider !== undefined
       ? (Array.isArray(cacheValue.byProvider) ? cacheValue.byProvider : []).find((row) => row.provider === provider)
       : cacheValue;
-  const windows = (Array.isArray(payload.windows) ? payload.windows : []).filter(
-    (row) => provider === undefined || row.provider === provider,
-  );
-  const signals = (Array.isArray(payload.signals) ? payload.signals : []).filter(
-    (row) =>
-      provider === undefined ||
-      row.provider === provider ||
-      (Array.isArray(row.providers) && row.providers.includes(provider)),
-  );
-  const drops = Array.isArray(payload.cache?.drops) ? payload.cache.drops : [];
+  const windowsPayload = Array.isArray(payload.windows) ? payload.windows : null;
+  const windows =
+    windowsPayload === null
+      ? null
+      : windowsPayload.filter((row) => provider === undefined || row.provider === provider);
+  const signalsPayload = Array.isArray(payload.signals) ? payload.signals : null;
+  const signals =
+    signalsPayload === null
+      ? null
+      : signalsPayload.filter(
+          (row) =>
+            provider === undefined ||
+            row.provider === provider ||
+            (Array.isArray(row.providers) && row.providers.includes(provider)),
+        );
+  const drops = Array.isArray(payload.cache?.drops) ? payload.cache.drops : null;
 
   const view = {
     schemaVersion: payload.schemaVersion,
@@ -216,33 +139,84 @@ export async function runUsageReport(a: Args, options: UsageReportOptions = {}):
   }
 
   const lines: string[] = [];
-  lines.push(`usage-report/1 · ${since} · generated ${view.generatedAt ?? "—"}`);
+  const records = totals?.records;
+  const noRecords = records === 0;
+  const where = provider === undefined ? "" : ` · ${provider}`;
   lines.push(
-    `cost ${usd(totals?.usd)} · ${count(totals?.tokens)} tokens · ${count(totals?.records)} records · ${count(totals?.costUnknownRecords ?? 0)} without cost`,
+    `usage-report/1 · ${since}${where} · generated ${view.generatedAt ?? unknown("generatedAt not recorded")}`,
   );
-  for (const row of byModel.slice(0, 8)) {
-    const model = row.model ?? "—";
-    const providerName = row.provider ?? "—";
+  const costText = noRecords
+    ? unknown("no records in this window")
+    : usd(totals?.usd, totals?.reason ?? "cost not recorded");
+  const tokensText = noRecords ? unknown("no records in this window") : count(totals?.tokens, "tokens not recorded");
+  const withoutCost =
+    noRecords || totals === undefined
+      ? unknown(noRecords ? "no records in this window" : "cost totals not recorded")
+      : count(totals.costUnknownRecords, "unknown-cost count not recorded");
+  lines.push(
+    `cost ${costText} · ${tokensText} tokens · ${count(records, "records not recorded")} records · ${withoutCost} without cost`,
+  );
+  if (byModel === null) lines.push(`models ${unknown("payload has no cost.byModel[]")}`);
+  for (const row of (byModel ?? []).slice(0, 8)) {
+    const model = row.model ?? unknown("model not recorded");
+    const providerName = row.provider ?? unknown("provider not recorded");
     lines.push(
-      `  ${providerName}/${model} ${usd(row.usd)} · ${count(row.tokens)} tokens · ${count(row.records)} calls`,
+      `  ${providerName}/${model} ${usd(row.usd, row.reason ?? "cost not recorded")} · ${count(row.tokens, "tokens not recorded")} tokens · ${count(row.records, "records not recorded")} calls`,
     );
   }
-  if (cache) {
+  if (cacheValue === undefined || cache === undefined) {
     lines.push(
-      `cache hit ${rate(cache.hitRate)} · input ${count(cache.inputTokens)} · read ${count(cache.cacheReadTokens)} · write ${count(cache.cacheWriteTokens)}${cache.reason ? ` · ${cache.reason}` : ""}`,
+      `cache ${unknown(provider === undefined ? "payload has no cache metrics for this window" : `no cache metrics for ${provider}`)}`,
+    );
+  } else if (cache.hitRate === null || cache.hitRate === undefined) {
+    lines.push(`cache ${unknown(cache.reason ?? "hit rate not recorded")}`);
+  } else {
+    lines.push(
+      `cache hit ${rate(cache.hitRate, "hit rate not recorded")} · input ${count(cache.inputTokens, "input tokens not recorded")} · read ${count(cache.cacheReadTokens, "cache-read tokens not recorded")} · write ${count(cache.cacheWriteTokens, "cache-write tokens not recorded")}`,
+    );
+  }
+  const dropsText =
+    drops === null
+      ? unknown("payload has no cache.drops[]")
+      : drops.length > 0
+        ? String(drops.length)
+        : cache?.hitRate === null || cache?.hitRate === undefined
+          ? unknown(cache?.reason ?? "no cache baseline to compare")
+          : "0";
+  lines.push(`cache drops ${dropsText} · hourly, last 24h, all providers`);
+  if (windows === null) {
+    lines.push(`windows ${unknown("payload has no windows[]")}`);
+  } else if (windows.length === 0) {
+    lines.push(
+      provider === undefined
+        ? `windows ${unknown(payload.sources?.windows?.reason ?? "no subscription windows recorded")}`
+        : `windows 0 (none recorded for ${provider})`,
     );
   } else {
-    lines.push(`cache — no metrics for ${provider ?? "this window"}`);
+    lines.push(`windows ${windows.length}`);
+    for (const row of windows) {
+      const percentText = percent(row.usedPercent, row.burn?.reason ?? "window percent not recorded");
+      const usedCapText =
+        row.used !== null && row.used !== undefined && row.cap !== null && row.cap !== undefined
+          ? `${row.used}/${row.cap}`
+          : unknown(row.reason ?? "used and cap not recorded by the source");
+      const resetText = row.resetsAt ?? unknown("reset not recorded");
+      const burnText = row.burn?.status ?? unknown("burn not evaluated");
+      lines.push(
+        `  ${row.provider ?? unknown("provider not recorded")}${row.account ? `/${row.account}` : ""} ${row.label ?? "window"} ${percentText} used · ${usedCapText} · resets ${resetText} · burn ${burnText}`,
+      );
+    }
   }
-  lines.push(`cache drops ${drops.length} (hourly, last 24h, all providers)`);
-  if (!windows.length) lines.push("windows none recorded");
-  for (const row of windows) {
-    lines.push(
-      `  ${row.provider ?? "—"}${row.account ? `/${row.account}` : ""} ${row.label ?? "window"} ${percent(row.usedPercent)} used · ${row.used ?? "—"}/${row.cap ?? "—"} · resets ${row.resetsAt ?? "—"} · burn ${row.burn?.status ?? "—"}${row.reason ? ` · ${row.reason}` : ""}`,
-    );
-  }
-  lines.push(`signals ${signals.length}`);
-  for (const signal of signals.slice(0, 12)) {
+  const signalsText =
+    signals === null
+      ? unknown("payload has no signals[]")
+      : signals.length > 0
+        ? String(signals.length)
+        : noRecords
+          ? unknown("no records in this window")
+          : "0";
+  lines.push(`signals ${signalsText}`);
+  for (const signal of (signals ?? []).slice(0, 12)) {
     lines.push(`  ${signal.severity ?? "warn"} ${signal.kind ?? "signal"} ${describeSignal(signal)}`.trimEnd());
   }
   for (const line of lines) log(line);
