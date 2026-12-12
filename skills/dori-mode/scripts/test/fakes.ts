@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
+import { tempDir } from "./temp-root.ts";
 import type { PaneTree } from "../../../../src/runtime/pane-liveness.ts";
 
 /** The fake herdr reports shell_pid 100 for every pane: a root that is not a shell is a live front for the probe. */
@@ -130,7 +130,7 @@ export const fakeClock = (start: number): Clock & { at: number } => {
 };
 
 export const withState = (): { dir: string; done: () => void } => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-test-"));
+  const dir = tempDir();
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 };
 

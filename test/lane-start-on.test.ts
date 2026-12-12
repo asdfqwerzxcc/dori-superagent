@@ -72,6 +72,34 @@ describe("dori start --on (r1, r5)", () => {
     expect(run.some((a) => a.startsWith("DORI_HOME="))).toBe(false);
   });
 
+  test("the remote lane carries the test temp root as the same home-relative path", async () => {
+    const saved = process.env["DORI_TEST_TMP"];
+    delete process.env["DORI_TEST_TMP"];
+    let run: readonly string[];
+    try {
+      const { w } = await startRemote();
+      run = w.hc.calls.find((a) => a[0] === "run")!;
+    } finally {
+      if (saved === undefined) delete process.env["DORI_TEST_TMP"];
+      else process.env["DORI_TEST_TMP"] = saved;
+    }
+    expect(run).toContain("DORI_TEST_TMP=.dori/state/test-tmp");
+    expect(run.some((a) => a.startsWith("DORI_TEST_TMP=") && /[:\\]/.test(a))).toBe(false);
+  });
+
+  test("an absolute local DORI_TEST_TMP is not forwarded to another machine", async () => {
+    const saved = process.env["DORI_TEST_TMP"];
+    process.env["DORI_TEST_TMP"] = "/scratch/local-only";
+    try {
+      const { w } = await startRemote();
+      const run = w.hc.calls.find((a) => a[0] === "run")!;
+      expect(run.some((a) => a.startsWith("DORI_TEST_TMP="))).toBe(false);
+    } finally {
+      if (saved === undefined) delete process.env["DORI_TEST_TMP"];
+      else process.env["DORI_TEST_TMP"] = saved;
+    }
+  });
+
   test("remote hc create pins shell to sh even when the hub SHELL is a foreign zsh", async () => {
     const { w } = await startRemote();
     const rt = new HcRuntime(w.hc.exec, { env: { SHELL: "/usr/bin/zsh" }, sleep: async () => {}, log: () => {} });

@@ -1,5 +1,4 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { LeadSwapOptions } from "../src/lead-swap.ts";
 import type { LeadSwapPlan } from "../src/lead-swap-detach.ts";
@@ -96,7 +95,7 @@ export const options = (f: Fixture): { opts: LeadSwapOptions; lines: string[] } 
       agentCmd: "omo",
       session: f.session,
       promptPath: f.prompt,
-      sessionsRoot: join(tmpdir(), "dori-lead-swap-sessions"),
+      sessionsRoot: join(tempDir("dori-lead-swap-sessions-"), "sessions"),
       dryRun: false,
       force: true,
       drainMs: 0,

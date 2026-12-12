@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { oxlintBin, oxlintEnv } from "../lint-ratchet.ts";
+import { openRun } from "../../src/test-tmp.ts";
 
 const root = join(import.meta.dir, "../..");
 
@@ -11,10 +11,10 @@ export type Finding = { readonly code: string; readonly message: string };
 type Diagnostic = { readonly code?: string; readonly message?: string; readonly filename: string };
 
 // Lints every fixture through the shipped ratchet configuration (so losing its jsPlugins entry fails too) in ONE
-// oxlint run, and returns each fixture's findings in input order. Fixtures are written to the OS temp root, outside
-// the repository, so no repo-side scan can meet them.
+// oxlint run, and returns each fixture's findings in input order. Fixtures are written outside the repository, under
+// the managed test root, so no repo-side scan can meet them.
 export const lintFixtures = (sources: readonly string[]): Finding[][] => {
-  const dir = mkdtempSync(join(tmpdir(), "dori-testing-rules-"));
+  const dir = openRun("oxlint");
   try {
     const files = sources.map((source, index) => {
       const file = join(dir, `case-${index}.test.ts`);

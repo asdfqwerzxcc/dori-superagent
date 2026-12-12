@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cliInvocation, olderThanMs, pruneTemp, STALE_MS } from "../scripts/prune-test-temp.ts";
+import { DEFAULT_AGE_MS, osTempName, pruneDir } from "../src/test-tmp.ts";
+import { runTestTmp } from "../src/cli-test-tmp.ts";
+import { parse } from "../src/cli-args.ts";
 import { setup } from "./harness-setup.ts";
 import { tempDir } from "./temp-registry.ts";
 
@@ -66,7 +68,7 @@ describe("the sweeper removes only stale dori-* and omo-stats-* entries", () => 
     const stats = aged(dir, "omo-stats-stale-000000", 25);
     const fresh = aged(dir, "dori-fresh-000000", 1);
     const other = aged(dir, "not-ours-000000", 25);
-    const sweep = pruneTemp({ dir, staleMs: STALE_MS });
+    const sweep = pruneDir({ dir, names: osTempName });
     expect([...sweep.removed].toSorted()).toEqual(["dori-stale-000000", "omo-stats-stale-000000"]);
     expect(sweep.kept).toBe(1);
     expect(existsSync(stale)).toBe(false);
@@ -81,11 +83,11 @@ describe("the sweeper removes only stale dori-* and omo-stats-* entries", () => 
     mkdirSync(dir);
     const one = aged(dir, "dori-now-000000", 0);
     const two = aged(dir, "omo-stats-now-000000", 0);
-    const dry = pruneTemp({ dir, staleMs: olderThanMs(0), dryRun: true });
+    const dry = pruneDir({ dir, olderThanMs: 0, dryRun: true, names: osTempName });
     expect([...dry.removed].toSorted()).toEqual(["dori-now-000000", "omo-stats-now-000000"]);
     expect(existsSync(one)).toBe(true);
     expect(existsSync(two)).toBe(true);
-    const real = pruneTemp({ dir, staleMs: olderThanMs(0) });
+    const real = pruneDir({ dir, olderThanMs: 0, names: osTempName });
     expect(real.removed.length).toBe(2);
     expect(existsSync(one)).toBe(false);
     expect(existsSync(two)).toBe(false);
@@ -97,17 +99,32 @@ describe("the sweeper removes only stale dori-* and omo-stats-* entries", () => 
     mkdirSync(dir);
     const stale = aged(dir, "dori-old-111111", 25);
     const fresh = aged(dir, "dori-young-111111", 1);
-    const sweep = pruneTemp({ dir });
+    const sweep = pruneDir({ dir, names: osTempName });
     expect(sweep.removed).toEqual(["dori-old-111111"]);
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
   });
 
-  test("the CLI refuses a sub-24h window on the real temp dir, and allows it with --dir", () => {
-    expect(() => cliInvocation(["--older-than", "0"])).toThrow(/refusing/);
-    expect(() => cliInvocation(["--older-than", "1"])).toThrow(/refusing/);
-    expect(cliInvocation(["--older-than", "0", "--dir", "/scratch/x"]).dir).toBe("/scratch/x");
-    expect(cliInvocation([]).hours).toBe(24);
+  test("the CLI refuses a sub-24h window on the shared root, and allows it with --dir", () => {
+    const saved = process.env["DORI_TEST_TMP"];
+    delete process.env["DORI_TEST_TMP"];
+    try {
+      expect(() => runTestTmp(parse(["test-tmp", "prune", "--older-than", "0"]), "prune")).toThrow(/refusing/);
+      expect(() => runTestTmp(parse(["test-tmp", "prune", "--older-than", "1"]), "prune")).toThrow(/refusing/);
+    } finally {
+      if (saved === undefined) delete process.env["DORI_TEST_TMP"];
+      else process.env["DORI_TEST_TMP"] = saved;
+    }
+    const scratch = tempDir("dori-cli-scratch-");
+    const os = tempDir("dori-cli-os-");
+    process.env["DORI_TEST_TMP"] = scratch;
+    try {
+      expect(runTestTmp(parse(["test-tmp", "prune", "--older-than", "0", "--dir", os]), "prune")).toBe(0);
+    } finally {
+      if (saved === undefined) delete process.env["DORI_TEST_TMP"];
+      else process.env["DORI_TEST_TMP"] = saved;
+    }
+    expect(DEFAULT_AGE_MS).toBe(24 * 60 * 60 * 1000);
   });
 });
 
