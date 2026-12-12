@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { paneCommand, paneShellFor } from "../src/pane-shell.ts";
+import { laneCommand, paneCommand, paneShellFor } from "../src/pane-shell.ts";
 import { reviewWorkerCommand } from "../src/review-start.ts";
 
 describe("paneShellFor", () => {
@@ -38,5 +38,18 @@ describe("review pane command on hc/Windows", () => {
     expect(command).toBe(
       "& 'C:\\Users\\USER\\.bun\\bin\\bun.exe' 'C:\\Users\\USER\\.dori\\src\\src\\cli.ts' 'review' 'o/r#3' '--job' 'job-1'",
     );
+  });
+});
+
+describe("laneCommand", () => {
+  test("PowerShell takes the call operator, doubles an apostrophe, and keeps a multi-line argument on one line", () => {
+    expect(laneCommand("omo", ["it's"], "powershell")).toBe("& 'omo' 'it''s'");
+    expect(laneCommand("omo", ["one\ntwo", "--model", "m/x"], "powershell")).toBe(
+      "& 'omo' (@('one','two') -join [char]10) '--model' 'm/x'",
+    );
+  });
+
+  test("sh keeps the command name bare and quote-escapes every argument", () => {
+    expect(laneCommand("omo", ["it's", "--model", "m/x"], "sh")).toBe("omo 'it'\\''s' '--model' 'm/x'");
   });
 });
