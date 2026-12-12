@@ -21,8 +21,9 @@ import { isPrId, mergeGate } from "./gate.ts";
 import { mergeLane } from "./lane-land.ts";
 import { runDoctor } from "./doctor.ts";
 import { runReviewCommand } from "./review-lane-cli.ts";
-import { runTests } from "./cli-tests.ts";
 import { runTestTmp } from "./cli-test-tmp.ts";
+import { runTests } from "./cli-tests.ts";
+import { runUsageReport } from "./cli-usage-report.ts";
 import { COMMANDS, deliveryOutcome, need, one, parse, textOf, USAGE } from "./cli-args.ts";
 import { runRole } from "./cli-role.ts";
 import { defaultDeps, type Deps } from "./harness.ts";
@@ -184,6 +185,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return runTests(d, a);
     case "test-tmp":
       return runTestTmp(a, x);
+    case "usage":
+      return runUsageReport(a);
     case "doctor": {
       if (x !== undefined) throw new Refusal(`doctor takes no arguments, got ${x}\n\n${USAGE}`);
       return runDoctor({ json: a.flags.has("json"), online: a.flags.has("online") });
