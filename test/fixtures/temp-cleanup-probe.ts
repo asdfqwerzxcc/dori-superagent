@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { setup } from "../harness-setup.ts";
+import { tempRunDir } from "../temp-registry.ts";
 
 // Run by test/temp-cleanup.test.ts in its own bun process, never by the suite (this name has no .test), so the
 // cleanup is observed from outside: the child runs under the same preload and the same setup() the suite uses.
 
 const log = (line: string): void => appendFileSync(process.env["TEMP_PROBE_LOG"]!, `${line}\n`);
+writeFileSync(`${process.env["TEMP_PROBE_LOG"]}.run`, tempRunDir());
 let first = "";
 let thrown = "";
 

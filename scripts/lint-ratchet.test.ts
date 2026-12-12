@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "../test/temp-registry.ts";
 
 import { compare, countByFile, countSuppressions, lint, ratchetedFiles, SUPPRESSION } from "./lint-ratchet.ts";
 
@@ -84,7 +84,7 @@ describe("lint ratchet", () => {
 // The ratchet's real oxlint run, in a scratch repo that reuses this repo's oxlint and plugin. A config's
 // ignorePatterns resolve inside its own directory, so the hidden file sits in scripts/ next to it.
 describe("lint ratchet ignore files", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "lint-ratchet-ignore-"));
+  const scratch = tempDir("lint-ratchet-ignore-");
   // A Windows symlink needs a privilege the test runner may not hold; a junction needs none.
   const linkType = process.platform === "win32" ? "junction" : undefined;
   const config = join(scratch, "scripts/lint-ratchet.oxlintrc.json");

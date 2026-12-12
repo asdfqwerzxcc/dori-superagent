@@ -123,6 +123,10 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               recent closed ones; --all prints the whole lane history
   dori tests [--diff <range>] [--json]        the test files a diff reaches: name convention, imports, one reverse
                                               hop; prints the ready-to-run bun test line (default origin/main...HEAD)
+  dori test-tmp prune [--older-than 1d] [--dry-run]
+                                              one root for every temp dir a test or fixture makes (<home>/state/test-tmp,
+                                              DORI_TEST_TMP overrides) plus older runs' leftovers in the OS temp dir;
+                                              --dir DIR sweeps a scratch instead of the real one
 
 --text may be omitted to read the message from stdin.
 send, report and ready exit 3 and print HELD <target> when the delivery may or may not have reached the pane:

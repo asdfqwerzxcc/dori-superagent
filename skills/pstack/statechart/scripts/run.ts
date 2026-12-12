@@ -2,8 +2,8 @@ import { Buffer } from "node:buffer";
 import { type ChildProcess, execFile, type ExecFileException, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "./temp.ts";
 import { inspect } from "node:util";
 import { boundRun, chartRun, configText } from "./backends/cfg.ts";
 import { plainText } from "./backends/plain-text.ts";
@@ -275,7 +275,7 @@ export async function check(specFile: string, configFile: string): Promise<Check
   const cfg = readConfig({ file: configFile, text: fs.readFileSync(configFile, "utf8") });
   const checks = readChecks({ configFile, config: cfg });
   const folder = path.dirname(path.resolve(specFile));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-"));
+  const dir = tempDir("statechart-");
   try {
     const tlc = await findTlc(dir);
     const config = (name: string, sections: ConfigSection[], extra: string[]) => {

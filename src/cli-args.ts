@@ -38,6 +38,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "exec",
   "doctor",
   "tests",
+  "test-tmp",
   "usage",
 ]);
 

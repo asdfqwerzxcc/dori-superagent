@@ -21,6 +21,7 @@ import { isPrId, mergeGate } from "./gate.ts";
 import { mergeLane } from "./lane-land.ts";
 import { runDoctor } from "./doctor.ts";
 import { runReviewCommand } from "./review-lane-cli.ts";
+import { runTestTmp } from "./cli-test-tmp.ts";
 import { runTests } from "./cli-tests.ts";
 import { runUsageReport } from "./cli-usage-report.ts";
 import { COMMANDS, deliveryOutcome, need, one, parse, textOf, USAGE } from "./cli-args.ts";
@@ -182,6 +183,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return 0;
     case "tests":
       return runTests(d, a);
+    case "test-tmp":
+      return runTestTmp(a, x);
     case "usage":
       return runUsageReport(a);
     case "doctor": {

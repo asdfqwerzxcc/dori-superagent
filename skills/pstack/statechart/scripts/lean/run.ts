@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../temp.ts";
 import { parseFacts } from "./frontends/facts.ts";
 import { type Facts, shortName, SUPPORTED_LEAN } from "./ir.ts";
 import {
@@ -339,7 +339,7 @@ export async function extractFactsBatch(input: {
     setupJson = bareSetup(absFile);
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-"));
+  const tmpDir = tempDir("statechart-lean-");
   try {
     const setupPath = path.join(tmpDir, "setup.json");
     const outPath = path.join(tmpDir, "facts.ndjson");
