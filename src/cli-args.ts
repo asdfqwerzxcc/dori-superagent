@@ -38,6 +38,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "exec",
   "doctor",
   "tests",
+  "usage",
 ]);
 
 /** Prints the line for a delivery that did not land now and returns the exit code: HELD 3, everything else 0. */
