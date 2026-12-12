@@ -1,4 +1,5 @@
-// Which shell a machine reached with `hc run --on` has, asked of that machine: one `hc exec` probe per candidate.
+// Which shell a machine reached with `hc run --on` has, asked of that machine: the OS first, then the shell that OS's
+// pane runs.
 import type { Exec } from "../exec.ts";
 import { hcCall } from "./exec.ts";
 
@@ -7,40 +8,61 @@ export type RemoteShell = "sh" | "powershell";
 /** The `RemoteShell` marker `createArgv` reads to build the PowerShell program instead of the POSIX `env` one. */
 export const POWERSHELL: RemoteShell = "powershell";
 
-/** Seconds either probe may take; a probe checks that a program starts, it runs no work. */
+/** Seconds either probe may take; a probe has the machine name its OS, it runs no work. */
 const PROBE_TIMEOUT = "20";
+/** How much of a probe's answer the log keeps: enough to recognize the OS, not a whole banner. */
+const EVIDENCE_MAX = 120;
 
-type Candidate = { readonly shell: RemoteShell; readonly argv: readonly string[]; readonly label: string };
+type Probe = { readonly shell: RemoteShell; readonly argv: readonly string[]; readonly label: string };
 
-const CANDIDATES: readonly Candidate[] = [
-  { shell: "sh", argv: ["sh", "-c", "true"], label: "sh -c true" },
-  {
-    shell: POWERSHELL,
-    argv: ["powershell", "-NoProfile", "-Command", "exit 0"],
-    label: "powershell -NoProfile -Command",
-  },
+/**
+ * The OS probes, asked in this order: `cmd /c ver` answers only on Windows, `uname -s` only on a POSIX machine. A
+ * program's presence decides nothing: a Windows machine with Git bash installed answers `sh` too, yet its pane runs
+ * PowerShell, and a kickoff quoted for sh never runs there. So an OS that cannot name itself is a refusal, never a
+ * guess from the binaries around.
+ */
+const PROBES: readonly Probe[] = [
+  { shell: POWERSHELL, argv: ["cmd", "/c", "ver"], label: "cmd /c ver" },
+  { shell: "sh", argv: ["uname", "-s"], label: "uname -s" },
 ];
+
+/** The shell a machine runs, and the probe that established it: the evidence a start records. */
+export type ShellDetection = { readonly shell: RemoteShell; readonly evidence: string };
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const str = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
+/** The first non-empty line a probe printed (hc answers base64), capped: a banner names the OS, and nothing more is kept. */
+function answer(result: Record<string, unknown>): string {
+  const text = Buffer.from(str(result["stdout"]) ?? "", "base64").toString("utf8");
+  const line = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l !== "");
+  return (line ?? "").slice(0, EVIDENCE_MAX);
+}
+
 /** An absolute path, POSIX (`/Users/t`) or Windows (`C:\Users\t`): anything else is no home a lane may start in. */
 const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\/)/;
 
 /**
- * The shell `hc run --on <machine>` should start, asked of the machine itself: `sh -c true` first (every POSIX
- * machine, the v1 contract), else `powershell -NoProfile -Command` (a Windows machine). Neither answering is a refusal
- * naming both probes and their errors: a silent fallback would open a terminal that dies at once with no clue why.
+ * The shell `hc run --on <machine>` should start, asked of the machine itself: `cmd /c ver` means Windows and its
+ * PowerShell pane, otherwise `uname -s` means a POSIX machine and its sh pane. Neither answering is a refusal naming
+ * both probes and their errors: a silent fallback would open a terminal that dies at once with no clue why.
  */
-export async function remoteShell(exec: Exec, machine: string): Promise<RemoteShell> {
+export async function detectRemoteShell(exec: Exec, machine: string): Promise<ShellDetection> {
   const failures: string[] = [];
-  for (const candidate of CANDIDATES) {
+  for (const probe of PROBES) {
     try {
-      await hcCall(exec, ["exec", "--on", machine, "--timeout", PROBE_TIMEOUT, "--", ...candidate.argv]);
-      return candidate.shell;
+      const result = await hcCall(exec, ["exec", "--on", machine, "--timeout", PROBE_TIMEOUT, "--", ...probe.argv]);
+      const said = answer(result);
+      return {
+        shell: probe.shell,
+        evidence: said === "" ? probe.label : `${probe.label} answered ${JSON.stringify(said)}`,
+      };
     } catch (e) {
-      failures.push(`${candidate.label} (${why(e)})`);
+      failures.push(`${probe.label} (${why(e)})`);
     }
   }
   throw new Error(`no remote shell on ${machine}: tried ${failures.join("; ")}`);

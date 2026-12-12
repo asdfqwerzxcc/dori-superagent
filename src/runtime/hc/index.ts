@@ -16,7 +16,7 @@ import type {
 } from "../types.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
-import { type RemoteShell, remoteHome, remoteShell } from "./remote-shell.ts";
+import { detectRemoteShell, type RemoteShell, remoteHome } from "./remote-shell.ts";
 import { close, create, list, selfRef, start } from "./sessions.ts";
 
 export type HcRuntimeOptions = {
@@ -76,7 +76,10 @@ export class HcRuntime implements SessionRuntime {
   private shellOn(machine: string): Promise<RemoteShell> {
     let pending = this.remoteShells.get(machine);
     if (pending === undefined) {
-      pending = remoteShell(this.exec, machine);
+      pending = detectRemoteShell(this.exec, machine).then((found) => {
+        this.log(`dori: remote shell on ${machine}: ${found.shell} (${found.evidence})`);
+        return found.shell;
+      });
       pending.catch(() => this.remoteShells.delete(machine));
       this.remoteShells.set(machine, pending);
     }

@@ -16,12 +16,12 @@ const sentKickoff = (w: ReturnType<typeof setup>["w"], id: string): string =>
   w.hc.sent.find((x) => x.id === id)?.text ?? "";
 
 const windowsMachine = (s: ReturnType<typeof setup>, home = "C:\\Users\\User\r\n"): void => {
-  s.w.hc.knobs.execPrograms = ["powershell"];
+  s.w.hc.knobs.execPrograms = ["cmd", "powershell"];
   s.w.hc.knobs.execStdout = (args) => (args.some((a) => a.includes("USERPROFILE")) ? home : "");
 };
 
 const posixMachine = (s: ReturnType<typeof setup>, home = "/Users/tester\r\n"): void => {
-  s.w.hc.knobs.execPrograms = ["sh"];
+  s.w.hc.knobs.execPrograms = ["uname", "sh"];
   s.w.hc.knobs.execStdout = (args) => (args.some((a) => a.includes("$HOME")) ? home : "");
 };
 
