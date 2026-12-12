@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../temp.ts";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { plainText } from "../backends/plain-text.ts";
@@ -33,7 +33,7 @@ test(
       fs.readdirSync(corpus).map((name) =>
         t.test(name, async () => {
           const dir = path.join(corpus, name);
-          const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-plain-"));
+          const tmp = tempDir("statechart-plain-");
           const [tool, twin, out] = ["tool", "plain", "out"].map((f) => path.join(tmp, f));
           fs.mkdirSync(tool);
           fs.mkdirSync(twin);

@@ -83,7 +83,7 @@ describe("dori start --on (r1, r5)", () => {
       if (saved === undefined) delete process.env["DORI_TEST_TMP"];
       else process.env["DORI_TEST_TMP"] = saved;
     }
-    expect(run).toContain("DORI_TEST_TMP=.dori/state/test-tmp");
+    expect(run).toContain("DORI_TEST_TMP=state/test-tmp");
     expect(run.some((a) => a.startsWith("DORI_TEST_TMP=") && /[:\\]/.test(a))).toBe(false);
   });
 

@@ -1,8 +1,8 @@
 /**
  * One managed root for every directory a test, a fixture or a capture script creates: `<DORI_HOME>/state/test-tmp`
- * unless `DORI_TEST_TMP` names another. A value that is not absolute is taken under the user's home, which is the one
- * form that names the same directory on another machine `hc run --on` opens a lane on. Nothing lands in the OS temp
- * dir, so a run that leaks cannot scatter `dori-*` entries across %TEMP% for the next cleanup to hunt.
+ * unless `DORI_TEST_TMP` names another. A value that is not absolute is taken under DORI_HOME, which is the one form
+ * that names the same directory on another machine `hc run --on` opens a lane on. Nothing lands in the OS temp dir, so
+ * a run that leaks cannot scatter `dori-*` entries across %TEMP% for the next cleanup to hunt.
  */
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -10,8 +10,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 export const TEST_TMP_ENV = "DORI_TEST_TMP";
-/** The default root as a path under the home dir: what a remote lane is given, so it resolves the same place there. */
-export const HOME_RELATIVE_ROOT = join(".dori", "state", "test-tmp");
+/** The default root as a path under DORI_HOME: what a remote lane is given, so it resolves the same place there. */
+export const DORI_HOME_RELATIVE_ROOT = join("state", "test-tmp");
 export const DEFAULT_AGE_MS = 24 * 60 * 60 * 1000;
 
 const UNIT_MS: Readonly<Record<string, number>> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -20,20 +20,21 @@ export const doriHome = (env: NodeJS.ProcessEnv = process.env, home = homedir())
   env["DORI_HOME"]?.trim() || join(home, ".dori");
 
 export const testTmpRoot = (env: NodeJS.ProcessEnv = process.env, home = homedir()): string => {
+  const dori = doriHome(env, home);
   const given = env[TEST_TMP_ENV]?.trim();
-  if (given !== undefined && given !== "") return isAbsolute(given) ? given : join(home, given);
-  return join(doriHome(env, home), "state", "test-tmp");
+  if (given !== undefined && given !== "") return isAbsolute(given) ? given : join(dori, given);
+  return join(dori, DORI_HOME_RELATIVE_ROOT);
 };
 
 /**
- * What a lane opened with `hc run --on` is given: the root as a path relative to the home dir, in the remote's own
- * separators, so both machines keep the directory in one place under their own home. An absolute local override, or a
- * home the other machine does not share, names nothing portable, and the remote resolves its own default instead.
+ * What a lane opened with `hc run --on` is given: the root as a path relative to DORI_HOME, in the remote's own
+ * separators, so both machines keep the directory in one place under their own home. An absolute local override names
+ * nothing portable, and the remote resolves its own default instead.
  */
 export const remoteTestTmp = (env: NodeJS.ProcessEnv = process.env, home = homedir()): string | undefined => {
   const given = env[TEST_TMP_ENV]?.trim();
   if (given !== undefined && given !== "") return isAbsolute(given) ? undefined : given;
-  const rel = relative(home, testTmpRoot(env, home));
+  const rel = relative(doriHome(env, home), testTmpRoot(env, home));
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return undefined;
   return rel.split(sep).join("/");
 };

@@ -1,10 +1,11 @@
 // The skill's suite keeps the main suite's one-root rule without importing across packages: every fixture directory
-// lands under <DORI_HOME>/state/test-tmp/<suite>-<runId>, DORI_TEST_TMP overrides, and the run's directory is removed
-// when the process exits. bunfig.toml preloads this module so one run directory serves every test file.
+// lands under <DORI_HOME>/state/test-tmp/<suite>-<runId>, DORI_TEST_TMP overrides (a relative value under DORI_HOME),
+// and the run's directory is removed when the process exits. bunfig.toml preloads this module so one run directory
+// serves every test file.
 import { afterAll } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 const home = homedir();
 const doriHome = process.env["DORI_HOME"]?.trim() || join(home, ".dori");
@@ -15,7 +16,7 @@ export const tempRoot =
     ? join(doriHome, "state", "test-tmp")
     : isAbsolute(given)
       ? given
-      : resolve(home, given);
+      : join(doriHome, given);
 
 mkdirSync(tempRoot, { recursive: true });
 

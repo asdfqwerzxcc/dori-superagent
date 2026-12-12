@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../temp.ts";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ for (const name of fs.readdirSync(corpus).sort()) {
   if (!fs.statSync(dir).isDirectory()) continue;
 
   test(`lean corpus replay: ${name} matches golden report, charts, and exit code`, () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-cli-"));
+    const tmp = tempDir("statechart-lean-cli-");
     try {
       const out = path.join(tmp, "out");
       const r = runCli({
@@ -69,7 +69,7 @@ for (const name of fs.readdirSync(corpus).sort()) {
 }
 
 test("POSIX launcher dispatches .lean files and writes default <short-name>-proof folder", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-launcher-"));
+  const tmp = tempDir("statechart-lean-launcher-");
   try {
     const leanPath = path.join(tmp, "Clean.lean");
     fs.writeFileSync(leanPath, "");
@@ -100,7 +100,7 @@ test("POSIX launcher dispatches .lean files and writes default <short-name>-proo
 });
 
 test("lean CLI rejects bad arguments, TLA-only flags, and unsupported lean-toolchain pins with exit 2", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-err-"));
+  const tmp = tempDir("statechart-lean-err-");
   try {
     const leanPath = path.join(tmp, "Bad.lean");
     fs.writeFileSync(leanPath, "theorem t : True := trivial\n");
@@ -140,7 +140,7 @@ test("lean CLI rejects bad arguments, TLA-only flags, and unsupported lean-toolc
 });
 
 test("lean CLI enforces --out safety for non-empty dir, existing file, broken link, and empty dir", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-out-"));
+  const tmp = tempDir("statechart-lean-out-");
   try {
     const leanPath = path.join(tmp, "Clean.lean");
     fs.writeFileSync(leanPath, "");
@@ -181,7 +181,7 @@ for (const [sig, expectedCode] of [
   ["SIGTERM", 143],
 ] as const) {
   test(`lean CLI cleans up child group and writes nothing on ${sig} (exit ${expectedCode})`, async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-sig-"));
+    const tmp = tempDir("statechart-lean-sig-");
     try {
       const leanPath = path.join(tmp, "Slow.lean");
       fs.writeFileSync(leanPath, "theorem t : True := trivial\n");
@@ -227,7 +227,7 @@ for (const [sig, expectedCode] of [
 }
 
 test("LEAN_SYSROOT rejects mismatched Lean versions before running Extract.lean", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-sysroot-"));
+  const tmp = tempDir("statechart-lean-sysroot-");
   try {
     const binDir = path.join(tmp, "fake-sysroot", "bin");
     fs.mkdirSync(binDir, { recursive: true });
@@ -254,7 +254,7 @@ test("LEAN_SYSROOT rejects mismatched Lean versions before running Extract.lean"
 });
 
 test("extractFacts AbortSignal kills spawned child process", async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-abort-"));
+  const tmp = tempDir("statechart-lean-abort-");
   const prevCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;
   const prevReplay = process.env.STATECHART_LEAN_REPLAY;
   try {
@@ -294,7 +294,7 @@ test("extractFacts AbortSignal kills spawned child process", async () => {
 });
 
 test("lean CLI supports --tactics and --view and exits 2 when a view tries to hide sorry", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-view-cli-"));
+  const tmp = tempDir("statechart-lean-view-cli-");
   try {
     const cleanLean = path.join(corpus, "Clean", "Clean.lean");
     const tacticsOut = path.join(tmp, "tactics");

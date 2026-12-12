@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../temp.ts";
 import { fileURLToPath } from "node:url";
 import { PINNED_FLAGS } from "../run.ts";
 
@@ -88,7 +88,7 @@ export type Verdict = {
 };
 
 export function agrees(module: string, files: { [name: string]: string[] }, cfg: string): Verdict {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-plain-"));
+  const dir = tempDir("statechart-plain-");
   try {
     for (const [name, lines] of Object.entries(files))
       fs.writeFileSync(path.join(dir, `${name}.tla`), `${lines.join("\n")}\n`);

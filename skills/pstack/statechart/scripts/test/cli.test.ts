@@ -4,6 +4,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../temp.ts";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -31,7 +32,7 @@ function run(
     env?: NodeJS.ProcessEnv;
   } = {},
 ) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-cli-"));
+  const tmp = tempDir("statechart-cli-");
   const out = path.join(tmp, "out");
   const log = path.join(tmp, "configs.log");
   const name = path.basename(dir);
@@ -72,7 +73,7 @@ function run(
 }
 
 function copyCase(name: string, edit: (dir: string) => void = () => {}) {
-  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-case-")), name);
+  const dir = path.join(tempDir("statechart-case-"), name);
   fs.cpSync(path.join(corpus, name), dir, { recursive: true });
   edit(dir);
   return dir;
@@ -134,7 +135,7 @@ for (const name of fs.readdirSync(corpus)) {
 const launcher = path.join(here, "../statechart");
 
 const launcherTools = () => {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-bin-"));
+  const bin = tempDir("statechart-bin-");
   for (const tool of ["dirname", "readlink", "sed"]) {
     const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" });
     fs.symlinkSync(found.stdout.trim(), path.join(bin, tool));
@@ -143,7 +144,7 @@ const launcherTools = () => {
 };
 
 const linkedLauncher = () => {
-  const links = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-links-"));
+  const links = tempDir("statechart-links-");
   const [first, second] = [path.join(links, "a"), path.join(links, "b")];
   fs.mkdirSync(first);
   fs.mkdirSync(second);
@@ -252,7 +253,7 @@ function startCommand(
   parent: string,
   {
     java = path.join(here, "java.ts"),
-    tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-tmpdir-")),
+    tmpdir = tempDir("statechart-tmpdir-"),
   }: { java?: string; tmpdir?: string } = {},
 ) {
   const name = path.basename(dir);
@@ -283,9 +284,9 @@ async function signalWhile<T extends { dir: string; reached: (parent: string) =>
   signal: NodeJS.Signals,
   setup: (fakes: string) => T & { java?: string },
 ) {
-  const fakes = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-fakes-"));
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-parent-"));
-  const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-tmpdir-"));
+  const fakes = tempDir("statechart-fakes-");
+  const parent = tempDir("statechart-parent-");
+  const tmpdir = tempDir("statechart-tmpdir-");
   const phase = setup(fakes);
   const child = startCommand(phase.dir, parent, { java: phase.java, tmpdir });
   let stderr = "";
@@ -330,7 +331,7 @@ async function assertEmpty(dir: string) {
 }
 
 function gridCase(n: number) {
-  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-case-")), "Grid");
+  const dir = path.join(tempDir("statechart-case-"), "Grid");
   fs.cpSync(path.join(here, "grid"), dir, { recursive: true });
   for (const run of ["ChartRun.out", "verdict-1.out"])
     fs.copyFileSync(path.join(corpus, "Login", run), path.join(dir, run));
@@ -367,9 +368,9 @@ test(
   "a SIGKILL of the command stops TLC, removes the temporary folder, and writes nothing",
   { timeout: 30_000 },
   async () => {
-    const fakes = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-fakes-"));
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-parent-"));
-    const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-tmpdir-"));
+    const fakes = tempDir("statechart-fakes-");
+    const parent = tempDir("statechart-parent-");
+    const tmpdir = tempDir("statechart-tmpdir-");
     const { java, pidFile } = sleepyJava(fakes);
     const child = startCommand(path.join(corpus, "DieHard"), parent, { java, tmpdir });
     const exited = once(child, "exit");
@@ -386,9 +387,9 @@ test(
   "a SIGKILL of the command while the view draws the chart leaves no folder behind",
   { timeout: 30_000 },
   async () => {
-    const fakes = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-fakes-"));
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-parent-"));
-    const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-tmpdir-"));
+    const fakes = tempDir("statechart-fakes-");
+    const parent = tempDir("statechart-parent-");
+    const tmpdir = tempDir("statechart-tmpdir-");
     const drawing = path.join(fakes, "drawing");
     const release = path.join(fakes, "release");
     const dir = copyCase("Login", (d) =>
@@ -420,8 +421,8 @@ test(
   "a check killed by a signal stops the command with exit 2, and it writes nothing",
   { timeout: 30_000 },
   async () => {
-    const fakes = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-fakes-"));
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-parent-"));
+    const fakes = tempDir("statechart-fakes-");
+    const parent = tempDir("statechart-parent-");
     const { java, pidFile } = sleepyJava(fakes);
     const child = startCommand(path.join(corpus, "DieHard"), parent, { java });
     let stderr = "";
@@ -498,7 +499,7 @@ for (const signal of ["SIGINT", "SIGTERM"] satisfies NodeJS.Signals[]) {
 
 for (const signal of ["SIGINT", "SIGTERM"] satisfies NodeJS.Signals[]) {
   test(`${signal} while the command reads TLC's last output stops the check and writes nothing`, () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-late-"));
+    const tmp = tempDir("statechart-late-");
     const java = path.join(tmp, "java.mjs");
     const tmpdir = path.join(tmp, "tmpdir");
     fs.mkdirSync(tmpdir);
@@ -707,7 +708,7 @@ test("a drawing run that TLC cannot finish stops the command with exit 2", () =>
 });
 
 test("a java that cannot start stops the command with exit 2 on a runtime that emits no close for it", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-no-java-"));
+  const tmp = tempDir("statechart-no-java-");
   const noClose = path.join(tmp, "no-close.mjs");
   fs.writeFileSync(
     noClose,
@@ -743,7 +744,7 @@ test("a step hidden by the view is not drawn, and the report counts it", () => {
   const dir = path.join(corpus, "MediaPlayer");
   const hidden = new Set(read(path.join(dir, "graph.dot")).match(/^.* -> .*label="ACallComesIn"/gm))
     .size;
-  const view = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-view-")), "view.mjs");
+  const view = path.join(tempDir("statechart-view-"), "view.mjs");
   fs.writeFileSync(
     view,
     `export * from ${JSON.stringify(path.join(dir, "view.mjs"))};\n` +
@@ -762,7 +763,7 @@ test("a step hidden by the view is not drawn, and the report counts it", () => {
 
 test("a view that hides a step of a bug path stops the command with exit 2", () => {
   const dir = path.join(corpus, "MediaPlayer");
-  const view = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-view-")), "view.mjs");
+  const view = path.join(tempDir("statechart-view-"), "view.mjs");
   fs.writeFileSync(
     view,
     `export * from ${JSON.stringify(path.join(dir, "view.mjs"))};\n` +
@@ -785,7 +786,7 @@ for (const [what, body, words] of [
   ],
 ] satisfies [string, string, RegExp][]) {
   test(`a view whose ${what} stops the command with exit 2`, () => {
-    const view = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-view-")), "view.mjs");
+    const view = path.join(tempDir("statechart-view-"), "view.mjs");
     fs.writeFileSync(view, body);
     const r = run(path.join(corpus, "Login"), { view });
     assert.equal(r.status, 2);
@@ -794,7 +795,7 @@ for (const [what, body, words] of [
 }
 
 const writeView = (body: string) => {
-  const view = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-view-")), "view.mjs");
+  const view = path.join(tempDir("statechart-view-"), "view.mjs");
   fs.writeFileSync(view, body);
   return view;
 };
@@ -867,7 +868,7 @@ test("a view module that throws a plain object with a message prints the message
 });
 
 test("a view that ends the check while TLC runs stops TLC, and the command exits 2 and writes nothing", async () => {
-  const { java, pidFile } = sleepyJava(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-fakes-")));
+  const { java, pidFile } = sleepyJava(tempDir("statechart-fakes-"));
   const r = run(path.join(corpus, "Login"), {
     java,
     view: writeView(
@@ -1130,7 +1131,7 @@ const contents = (p: string) => {
   for (const f of fs.readdirSync(p)) files[f] = read(path.join(p, f));
   return files;
 };
-const newPath = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-out-")), "out");
+const newPath = () => path.join(tempDir("statechart-out-"), "out");
 
 for (const [what, make, words] of [
   [

@@ -5,7 +5,7 @@ import { parse } from "../src/cli-args.ts";
 import { runTestTmp } from "../src/cli-test-tmp.ts";
 import {
   DEFAULT_AGE_MS,
-  HOME_RELATIVE_ROOT,
+  DORI_HOME_RELATIVE_ROOT,
   openRun,
   osTempName,
   parseAge,
@@ -67,9 +67,12 @@ describe("one root for every test directory", () => {
     expect(testTmpRoot({ DORI_HOME: "/srv/dori" }, home)).toBe(join("/srv/dori", "state", "test-tmp"));
   });
 
-  test("DORI_TEST_TMP is absolute or taken under the home dir", () => {
+  test("DORI_TEST_TMP is absolute or taken under DORI_HOME", () => {
     expect(testTmpRoot(env({ DORI_TEST_TMP: "/scratch/t" }), home)).toBe("/scratch/t");
-    expect(testTmpRoot(env({ DORI_TEST_TMP: "scratch/t" }), home)).toBe(join(home, "scratch", "t"));
+    expect(testTmpRoot(env({ DORI_TEST_TMP: "scratch/t" }), home)).toBe(join(home, ".dori", "scratch", "t"));
+    expect(testTmpRoot({ DORI_HOME: "/srv/dori", DORI_TEST_TMP: "scratch/t" }, home)).toBe(
+      join("/srv/dori", "scratch", "t"),
+    );
   });
 
   test("every directory this test opens is under that root and never the OS temp dir", () => {
@@ -98,11 +101,12 @@ describe("a run owns one <suite>-<runId> directory", () => {
   });
 });
 
-describe("remote lanes get the same relative path", () => {
-  test("the default root is forwarded as a home-relative path, in remote separators", () => {
+describe("remote lanes get the same relative DORI_HOME path", () => {
+  test("the default root is forwarded as a DORI_HOME-relative path, in remote separators", () => {
     const relative = remoteTestTmp(env({}), home);
-    expect(relative).toBe(HOME_RELATIVE_ROOT.split("\\").join("/"));
-    expect(relative).toBe(".dori/state/test-tmp");
+    expect(relative).toBe(DORI_HOME_RELATIVE_ROOT.split("\\").join("/"));
+    expect(relative).toBe("state/test-tmp");
+    expect(remoteTestTmp({ DORI_HOME: "/srv/dori" }, home)).toBe("state/test-tmp");
   });
 
   test("a relative DORI_TEST_TMP is forwarded as it stands and an absolute one is not", () => {
@@ -110,8 +114,8 @@ describe("remote lanes get the same relative path", () => {
     expect(remoteTestTmp(env({ DORI_TEST_TMP: join(home, "scratch", "t") }), home)).toBeUndefined();
   });
 
-  test("a DORI_HOME outside the home dir names nothing portable", () => {
-    expect(remoteTestTmp({ DORI_HOME: "/srv/dori" }, home)).toBeUndefined();
+  test("an absolute DORI_TEST_TMP names nothing portable", () => {
+    expect(remoteTestTmp(env({ DORI_TEST_TMP: join(home, ".dori", "scratch") }), home)).toBeUndefined();
   });
 });
 

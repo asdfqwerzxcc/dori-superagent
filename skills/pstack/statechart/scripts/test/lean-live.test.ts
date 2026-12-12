@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../temp.ts";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileLean } from "../lean/pipeline.ts";
@@ -26,7 +26,7 @@ for (const name of fs.readdirSync(corpus).sort()) {
   if (!fs.statSync(dir).isDirectory()) continue;
 
   test(`live Lean v4.34.1 corpus parity: ${name}`, { skip: skipLive }, () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `statechart-live-${name}-`));
+    const tmp = tempDir(`statechart-live-${name}-`);
     try {
       const leanFile = path.join(tmp, `${name}.lean`);
       fs.copyFileSync(path.join(dir, `${name}.lean`), leanFile);
@@ -61,7 +61,7 @@ test(
   "live extraction isolates facts from #eval and #print stdout in the Lean file",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-stdout-"));
+    const tmp = tempDir("statechart-stdout-");
     try {
       const file = path.join(tmp, "Noisy.lean");
       fs.writeFileSync(
@@ -89,7 +89,7 @@ test(
   "live extraction ignores errors in unrelated sibling declarations in the same file",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-sibling-err-"));
+    const tmp = tempDir("statechart-sibling-err-");
     try {
       const file = path.join(tmp, "SiblingErr.lean");
       fs.writeFileSync(
@@ -119,7 +119,7 @@ test(
   "unsound proof.mmd cases exit 1, never report Clean, and mark at least one proof block",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-unsound-"));
+    const tmp = tempDir("statechart-unsound-");
     try {
       const file = path.join(tmp, "Unsound.lean");
       fs.writeFileSync(
@@ -246,7 +246,7 @@ test(
   "verdict consistency, mutual/aux-name blame, CRLF slicing, and unsafe/non-theorem rejection",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-consistency-"));
+    const tmp = tempDir("statechart-consistency-");
     try {
       const genFile = path.join(tmp, "GenSorry.lean");
       fs.writeFileSync(
@@ -339,7 +339,7 @@ test(
   "term-mode have/let inner by-proofs are marked partial and independent mutual siblings do not pollute diagnostics",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-partial-mutual-"));
+    const tmp = tempDir("statechart-partial-mutual-");
     try {
       const partialFile = path.join(tmp, "Partial.lean");
       fs.writeFileSync(
@@ -482,7 +482,7 @@ test(
   "no invented edges or cycles on mutual sorries, multi-arg where helpers, or cross-file line collisions",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-mutual-edges-"));
+    const tmp = tempDir("statechart-mutual-edges-");
     try {
       const r1File = path.join(tmp, "MutualEdges.lean");
       const pBlocks = Array.from({ length: 10 }, (_, i) =>
@@ -670,7 +670,7 @@ test(
   "mutual termination never shows Proven, local hyp shadowing, decreasing_by, or-patterns, default fields, and doubt-specific badges/legends",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-badges-"));
+    const tmp = tempDir("statechart-badges-");
     try {
       const fPath = path.join(tmp, "Badges.lean");
       fs.writeFileSync(
@@ -821,7 +821,7 @@ test(
   "cross-file same-line gaps, where-helper targets, per-doubt coverage, mid-box hyps, tainted ancestors, term errors, clean mutuals, nested/dotted structs, and mixed legends",
   { skip: skipLive },
   async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-coverage-"));
+    const tmp = tempDir("statechart-coverage-");
     try {
       const pkgDir = path.join(tmp, "CrossFilePkg");
       fs.mkdirSync(path.join(pkgDir, "CrossFilePkg"), { recursive: true });
