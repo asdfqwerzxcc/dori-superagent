@@ -1,0 +1,61 @@
+Remote smoke: a lane opened with `dori start --on desktop-4uklfuj`
+Lane branch lane/hc-remote-kickoff-2 at d8e3d30, observed 2026-12-12 from the hub.
+Everything below is a command and its output as it ran; nothing here was written by hand.
+
+Machine: desktop-4uklfuj is Windows. The OS-first detection asked `cmd /c ver` first and got an answer.
+
+1) `bun src/cli.ts start hc-smoke-3 --brief C:/Users/USER/.dori/briefs/hc-remote-kickoff-smoke-3.md --on desktop-4uklfuj`
+  dori: remote shell on desktop-4uklfuj: powershell (cmd /c ver answered "Microsoft Windows [Version 10.0.26300.9974]")
+  STARTED hc-smoke-3 pane=desktop-4uklfuj/t1d brief=C:\Users\USER\.dori\briefs\hc-smoke-3.md
+  The first line is the r2 evidence: `cmd /c ver answered ...`, so the OS is Windows and the pane runs PowerShell.
+  `sh` is never consulted, and is not probed at all (the unit suite pins this: a Windows machine that also answers `uname -s` and has `sh` is still PowerShell).
+
+2) `hc --json get desktop-4uklfuj/t1d` (excerpt)
+  state      live
+  cwd        C:\Users\User
+  argv       ["powershell","-NoProfile","-NoExit","-Command","$env:DORI_LANE='hc-smoke-3'"]
+  foreground C:\Users\User\.bun\bin\omo.exe
+             "Read your brief below and execute it. Your lane key is hc-smoke-3.\n\nPlacement: none\nGoal: prove ..." (one argv element)
+
+3) `hc read desktop-4uklfuj/t1d --lines 40` (the pane: the typed PowerShell kickoff line, the omo TUI, and the answer)
+  PS C:\Users\User> & 'omo' (@('Read your brief below and execute it. Your lane key is hc-smoke-3.','','Placement: none','Goal: prove that a lane open … [one typed line]
+  omo (omo-ai 5.1.107)
+  Optimized system prompt applied: gpt-6-astra
+  ...
+   SMOKE OK
+   TPS 24.5 tok/s. Cache hit 15.6%, 5.1s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ~ • CH15.6% • $0.002 (sub) • 24K/922K (2.6%) (auto)                                                                                          (chatgpt-subscription) gpt-6-luna • effort high (shift+tab)
+  (😺 OmO Native by Q Kim) mem:user-b32b4293 7m ago (+1) done
+  [hc] incomplete: older output may be missing
+
+4) `bun src/cli.ts done hc-smoke-3 --drop --reason 'smoke finished: omo answered SMOKE OK on desktop-4uklfuj with OS-first detection'`
+  DONE hc-smoke-3 (dropped: smoke finished: omo answered SMOKE OK on desktop-4uklfuj with OS-first detection)
+  `hc --json get desktop-4uklfuj/t1d`
+  {"error":{"hint":"see `hc ls --all`","kind":"not_found","message":"no terminal \"t1d\""}}
+
+Pre-fix comparison, same machine (probe terminal desktop-4uklfuj/t10, POSIX shq form as 69ed6ce sent it):
+  PS C:\Users\User> 'C:\WINDOWS\System32\cmd.exe' '/c' 'echo POSIX-form-probe'
+  위치 줄:1 문자:31 ... 식 또는 문에서 예기치 않은 ''/c'' 토큰입니다.   (unexpected token: a quoted path is a string expression)
+and the POSIX apostrophe escape leaves the pane in continuation:
+  PS C:\Users\User> echo 'Read your brief at C:\x, it'\''s fine'
+  >>
+PowerShell form runs:
+  PS C:\Users\User> & 'echo' 'Read your brief at C:\x, it''s fine'
+  Read your brief at C:\x, it's fine
+
+Multi-line delivery on a Windows pane (hc send, lines typed in reverse; the reason the kickoff is one line):
+  send "echo AAA\necho BBB\necho CCC" ->
+  PS C:\Users\User> echo CCC
+  >> echo BBB
+  >> echo AAA
+  CCC
+  BBB
+  AAA
+  send "& 'echo' (@('line one','','it''s $HOME and `ticks`','last') -join [char]10)" ->
+  line one
+  (blank)
+  it's $HOME and `ticks`
+  last
