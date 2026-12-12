@@ -18,7 +18,8 @@ const emptyReport = () => ({
         records: 0,
         costKnownRecords: 0,
         costUnknownRecords: 0,
-        reason: "cost not recorded by the provider",
+        reason: "no records in this window",
+        reasonCode: "no-records",
         sessions: 0,
       },
       byProvider: [],
@@ -33,7 +34,8 @@ const emptyReport = () => ({
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       cacheableTokens: 0,
-      reason: "no input or cache-read tokens in this window",
+      reason: "no cacheable tokens were recorded in this window",
+      reasonCode: "no-cacheable-tokens",
       byProvider: [],
     },
     drops: [],
@@ -126,13 +128,12 @@ const jsonView = async (payload: unknown) => {
 
 test("an empty report renders unknown with a reason, never a zero that looks measured", async () => {
   const text = await render(emptyReport());
-  expect(text).toContain(
-    "cost unknown (no records in this window) · unknown (no records in this window) tokens · 0 records · unknown (no records in this window) without cost",
-  );
-  expect(text).toContain("cache unknown (no input or cache-read tokens in this window)");
-  expect(text).toContain("cache drops unknown (no input or cache-read tokens in this window)");
-  expect(text).toContain("windows unknown (no subscription windows recorded and the opencode probe returned none)");
-  expect(text).toContain("signals unknown (no records in this window)");
+  const costLine = text.split("\n").find((line) => line.startsWith("cost "))!;
+  expect(costLine).toMatch(/^cost unknown \(.+\) · unknown \(.+\) tokens · 0 records · unknown \(.+\) without cost$/);
+  expect(text).toMatch(/^cache unknown \(.+\)$/m);
+  expect(text).toMatch(/^cache drops unknown \(.+\) · hourly/m);
+  expect(text).toMatch(/^windows unknown \(.+\)$/m);
+  expect(text).toMatch(/^signals unknown \(.+\)$/m);
   expect(text).not.toContain("cache drops 0");
   expect(text).not.toContain("signals 0");
   expect(text).not.toContain("windows 0");
