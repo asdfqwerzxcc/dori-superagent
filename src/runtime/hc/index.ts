@@ -16,6 +16,7 @@ import type {
 } from "../types.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
+import { type RemoteShell, remoteShell } from "./remote-shell.ts";
 import { close, create, list, selfRef, start } from "./sessions.ts";
 
 export type HcRuntimeOptions = {
@@ -33,6 +34,8 @@ export class HcRuntime implements SessionRuntime {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (line: string) => void;
   private readonly platform: NodeJS.Platform;
+  /** The shell of each machine asked so far; a start of several lanes there asks the machine once. */
+  private readonly remoteShells = new Map<string, Promise<RemoteShell>>();
 
   constructor(
     private readonly exec: Exec = spawnExec,
@@ -53,9 +56,20 @@ export class HcRuntime implements SessionRuntime {
     return label;
   }
 
-  create(spec: CreateSpec): Promise<SessionRef> {
-    const shell = spec.machine === undefined ? this.env["SHELL"] || "sh" : "sh";
-    return create(this.exec, spec, shell, this.platform);
+  async create(spec: CreateSpec): Promise<SessionRef> {
+    if (spec.machine === undefined) return create(this.exec, spec, this.env["SHELL"] || "sh", this.platform);
+    return create(this.exec, spec, await this.shellOn(spec.machine), this.platform);
+  }
+
+  /** The shell on `machine`, probed once per runtime; a failed probe is no fact about the machine, so the next start asks again. */
+  private shellOn(machine: string): Promise<RemoteShell> {
+    let pending = this.remoteShells.get(machine);
+    if (pending === undefined) {
+      pending = remoteShell(this.exec, machine);
+      pending.catch(() => this.remoteShells.delete(machine));
+      this.remoteShells.set(machine, pending);
+    }
+    return pending;
   }
 
   start(ref: SessionRef, command: string): Promise<void> {

@@ -38,6 +38,8 @@ export type FakeKnobs = {
   ps?: string;
   /** Every `kill` answers this error kind. */
   killError?: string;
+  /** Programs `hc exec --on <machine>` finds on that machine (a missing one is "cannot start <p>: program not found"). */
+  execPrograms?: string[];
 };
 
 const EXIT: Readonly<Record<string, number>> = {
@@ -98,6 +100,7 @@ export class FakeHc {
     this.calls.push(args);
     const [verb, id] = args;
     if (verb === "run") return this.run(args);
+    if (verb === "exec") return this.execOn(args);
     if (verb === "ls") return this.ls(args);
     const t = id === undefined ? undefined : this.terminals.get(id);
     if (verb === "get" && this.knobs.getError !== undefined) return fail(this.knobs.getError, "get refused");
@@ -145,6 +148,15 @@ export class FakeHc {
       terminal({ labels, status: null, reported: false, turn: 0, ...(name === undefined ? {} : { name }) }),
     );
     return ok({ address: id, state: "live", labels });
+  }
+
+  private execOn(args: string[]): ExecResult {
+    const program = args[args.indexOf("--") + 1];
+    if (program === undefined) return fail("usage", "exec needs a program");
+    if (!(this.knobs.execPrograms ?? ["sh"]).includes(program)) {
+      return { code: 1, stdout: "", stderr: `error: cannot start ${program}: program not found\n` };
+    }
+    return ok({});
   }
 
   private ls(args: string[]): ExecResult {

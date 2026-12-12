@@ -2,6 +2,7 @@ import type { Exec } from "../exec.ts";
 import type { CreateSpec, SessionInfo, SessionRef } from "../types.ts";
 import { hcCall, isKind } from "./exec.ts";
 import { statusWord } from "./probe.ts";
+import { POWERSHELL } from "./remote-shell.ts";
 
 const NAME_MAX = 32;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -80,13 +81,14 @@ export function createArgv(
     "--bg",
     "--no-parent",
     "--no-notify",
-    "--cwd",
-    spec.cwd,
+    // hc expands no `~` on another machine; omitting --cwd is that machine's home.
+    ...(spec.machine !== undefined && spec.cwd === "~" ? [] : ["--cwd", spec.cwd]),
     ...labels.flatMap((l) => ["--label", l]),
     ...(name === undefined ? [] : ["--name", name]),
     "--",
-    // A remote machine runs a Unix shell (the v1 `--on` contract), whatever platform the hub is on.
-    ...programArgv(spec.env, shell, spec.machine === undefined ? platform : "linux"),
+    // A remote shell decides the program: `sh` keeps the POSIX `env` argv (the v1 `--on` contract); a PowerShell
+    // machine (Windows) gets the same program a local Windows lane does, whatever platform the hub is on.
+    ...programArgv(spec.env, shell, spec.machine === undefined ? platform : shell === POWERSHELL ? "win32" : "linux"),
   ];
 }
 
