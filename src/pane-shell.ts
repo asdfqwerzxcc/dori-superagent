@@ -1,14 +1,14 @@
-// One command line for a pane's own shell. herdr panes are PowerShell on Windows and sh elsewhere; hc terminals run sh.
+// One command line for a pane's own shell. herdr and hc panes are PowerShell on Windows and sh elsewhere.
 // PowerShell reads a leading quoted path as a string literal, so a quoted executable needs its call operator.
 
 import type { RuntimeKind } from "./runtime/types.ts";
 
-/** The shell a pane's run/send types into: PowerShell on Windows herdr panes, sh everywhere else. */
+/** The shell a pane's run/send types into: PowerShell on Windows herdr/hc panes, sh everywhere else. */
 export type PaneShell = "powershell" | "sh";
 
 /** The shell of a pane the runtime opens on this host. */
 export const paneShellFor = (kind: RuntimeKind, platform: NodeJS.Platform = process.platform): PaneShell =>
-  kind === "herdr" && platform === "win32" ? "powershell" : "sh";
+  (kind === "herdr" || kind === "hc") && platform === "win32" ? "powershell" : "sh";
 
 const quote = (text: string, shell: PaneShell): string =>
   shell === "powershell" ? `'${text.replaceAll("'", "''")}'` : `'${text.replaceAll("'", "'\\''")}'`;
