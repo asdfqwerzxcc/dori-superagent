@@ -83,6 +83,10 @@ export interface SessionRuntime {
   self(): SessionRef | undefined;
   /** herdr: `workspace create --label <label> --cwd <cwd> --no-focus` -> the workspace id (its root pane is left as is, as today). hc: returns `label` unchanged, no call. */
   createGroup(label: string, cwd: string): Promise<string>;
+  /** hc only: the shell a machine reached with `--on` runs there, asked of that machine (a lane's kickoff is quoted for it). */
+  remoteShell?(machine: string): Promise<"powershell" | "sh">;
+  /** hc only: the absolute home directory of a machine reached with `--on`, asked there (a lane there starts in it). */
+  remoteHome?(machine: string): Promise<string>;
   /** A session with the user's shell in it and nothing started. */
   create(spec: CreateSpec): Promise<SessionRef>;
   /** herdr: `pane run <id> <command>`. hc: `send <id> <command>` into the shell (no --if: a shell reports no status). */

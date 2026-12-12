@@ -16,7 +16,7 @@ import type {
 } from "../types.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
-import { type RemoteShell, remoteShell } from "./remote-shell.ts";
+import { type RemoteShell, remoteHome, remoteShell } from "./remote-shell.ts";
 import { close, create, list, selfRef, start } from "./sessions.ts";
 
 export type HcRuntimeOptions = {
@@ -36,6 +36,8 @@ export class HcRuntime implements SessionRuntime {
   private readonly platform: NodeJS.Platform;
   /** The shell of each machine asked so far; a start of several lanes there asks the machine once. */
   private readonly remoteShells = new Map<string, Promise<RemoteShell>>();
+  /** The home of each machine asked so far, with the shell it was asked in. */
+  private readonly remoteHomes = new Map<string, Promise<string>>();
 
   constructor(
     private readonly exec: Exec = spawnExec,
@@ -62,12 +64,32 @@ export class HcRuntime implements SessionRuntime {
   }
 
   /** The shell on `machine`, probed once per runtime; a failed probe is no fact about the machine, so the next start asks again. */
+  async remoteShell(machine: string): Promise<RemoteShell> {
+    return this.shellOn(machine);
+  }
+
+  /** The home of `machine`, asked once per runtime in the shell that machine runs. */
+  async remoteHome(machine: string): Promise<string> {
+    return this.homeOn(machine, await this.shellOn(machine));
+  }
+
   private shellOn(machine: string): Promise<RemoteShell> {
     let pending = this.remoteShells.get(machine);
     if (pending === undefined) {
       pending = remoteShell(this.exec, machine);
       pending.catch(() => this.remoteShells.delete(machine));
       this.remoteShells.set(machine, pending);
+    }
+    return pending;
+  }
+
+  /** The home on `machine`, asked once per runtime in the shell that machine runs. */
+  private homeOn(machine: string, shell: RemoteShell): Promise<string> {
+    let pending = this.remoteHomes.get(machine);
+    if (pending === undefined) {
+      pending = remoteHome(this.exec, machine, shell);
+      pending.catch(() => this.remoteHomes.delete(machine));
+      this.remoteHomes.set(machine, pending);
     }
     return pending;
   }

@@ -40,6 +40,8 @@ export type FakeKnobs = {
   killError?: string;
   /** Programs `hc exec --on <machine>` finds on that machine (a missing one is "cannot start <p>: program not found"). */
   execPrograms?: string[];
+  /** What an `hc exec --on` prints on stdout, as raw text; the fake encodes it the way hc's JSON does (base64). */
+  execStdout?: (args: readonly string[]) => string | undefined;
 };
 
 const EXIT: Readonly<Record<string, number>> = {
@@ -156,7 +158,16 @@ export class FakeHc {
     if (!(this.knobs.execPrograms ?? ["sh"]).includes(program)) {
       return { code: 1, stdout: "", stderr: `error: cannot start ${program}: program not found\n` };
     }
-    return ok({});
+    const text = this.knobs.execStdout?.(args) ?? "";
+    return ok({
+      code: 0,
+      ms: 1,
+      signal: null,
+      stderr: "",
+      stdout: Buffer.from(text, "utf8").toString("base64"),
+      timed_out: false,
+      truncated: false,
+    });
   }
 
   private ls(args: string[]): ExecResult {
