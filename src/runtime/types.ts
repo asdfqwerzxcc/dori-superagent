@@ -57,6 +57,8 @@ export type CreateSpec = {
   readonly role: SessionRole;
   readonly container: "workspace-root" | "tab" | "split-below";
   readonly group?: string;
+  /** hc only: open the terminal on another hc machine (`hc run --on <machine>`); its address comes back as `<machine>/tN`. */
+  readonly machine?: string;
   readonly near?: SessionRef;
   /** The agent's model, for runtimes in AGENT_SESSION_KINDS; a terminal runtime gets it in the start command instead. */
   readonly model?: string;
@@ -101,23 +103,25 @@ export interface SessionRuntime {
 /** Id shape of a bare ref: only a herdr pane `w<ws>:p<pane>` may appear without its prefix. */
 const BARE_HERDR = /^w[0-9A-Za-z]+:p[0-9A-Za-z]+$/;
 /**
- * Id shape after each prefix: a herdr pane, or a local hc terminal address. hc numbers terminals in base 36 (`t7`,
- * `t1b`, `t2h`). Another machine's `<machine>/<address>` is not a ref: the id names the session's inbox file.
+ * Id shape after each prefix: a herdr pane, or an hc terminal address. hc numbers terminals in base 36 (`t7`,
+ * `t1b`, `t2h`); another machine's terminal is `<machine>/<address>`, and a lane opened `--on` that machine stores
+ * that full address as its hc id (its inbox file encodes the slash, see inbox-files).
  */
-const HC_ADDRESS = /^t[0-9a-z]+$/;
+const HC_ADDRESS = /^(?:[^/]+\/)?t[0-9a-z]+$/;
 /** An omo-host session is named by its durable session id (a UUID), never by the host's per-epoch `rpc-N` handle. */
 const DURABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_SHAPES: Readonly<Record<RuntimeKind, RegExp>> = { herdr: BARE_HERDR, hc: HC_ADDRESS, "omo-host": DURABLE_ID };
 const KINDS = Object.keys(ID_SHAPES) as RuntimeKind[];
 
-/** "herdr:w1:p3", "hc:t7", "omo-host:<uuid>", bare "w1:p3" (herdr). A bare "t7" is NOT a ref (it is a legal lane key); undefined otherwise. */
+/** "herdr:w1:p3", "hc:t7", "hc:<machine>/t7", "omo-host:<uuid>", bare "w1:p3" (herdr), bare "<machine>/t7" (a remote hc terminal). A bare "t7" is NOT a ref (it is a legal lane key); undefined otherwise. */
 export const parseRef: (text: string) => SessionRef | undefined = (text) => {
   for (const runtime of KINDS) {
     if (!text.startsWith(`${runtime}:`)) continue;
     const id = text.slice(runtime.length + 1);
     return ID_SHAPES[runtime].test(id) ? { runtime, id } : undefined;
   }
-  return BARE_HERDR.test(text) ? { runtime: "herdr", id: text } : undefined;
+  if (BARE_HERDR.test(text)) return { runtime: "herdr", id: text };
+  return HC_ADDRESS.test(text) && text.includes("/") ? { runtime: "hc", id: text } : undefined;
 };
 export const formatRef: (ref: SessionRef) => string = (ref) => `${ref.runtime}:${ref.id}`;
 /**

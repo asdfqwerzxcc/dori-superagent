@@ -63,6 +63,7 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       const workspace = one(a, "workspace");
       const model = one(a, "model");
       const category = one(a, "category");
+      const machine = one(a, "on");
       const brief = need(one(a, "brief"), "--brief");
       requirePlacement(brief);
       const lane = await startLane(d, need(x, "lane key"), brief, {
@@ -70,6 +71,7 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
         ...(workspace !== undefined ? { group: workspace } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(category !== undefined ? { category } : {}),
+        ...(machine !== undefined ? { machine } : {}),
       });
       console.log(`STARTED ${lane.key} pane=${refText(lane.sessionRef)} brief=${lane.brief}`);
       return 0;

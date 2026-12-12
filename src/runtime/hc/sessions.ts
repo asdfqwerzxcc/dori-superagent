@@ -76,6 +76,7 @@ export function createArgv(
   ];
   return [
     "run",
+    ...(spec.machine === undefined ? [] : ["--on", spec.machine]),
     "--bg",
     "--no-parent",
     "--no-notify",
@@ -84,7 +85,8 @@ export function createArgv(
     ...labels.flatMap((l) => ["--label", l]),
     ...(name === undefined ? [] : ["--name", name]),
     "--",
-    ...programArgv(spec.env, shell, platform),
+    // A remote machine runs a Unix shell (the v1 `--on` contract), whatever platform the hub is on.
+    ...programArgv(spec.env, shell, spec.machine === undefined ? platform : "linux"),
   ];
 }
 
@@ -100,7 +102,9 @@ export async function create(
   platform: NodeJS.Platform = process.platform,
 ): Promise<SessionRef> {
   const slug = slugName(spec.name);
-  const name = slug !== undefined && !(await liveNames(exec)).has(slug) ? slug : undefined;
+  // On another machine the local `ls` cannot see its names; hc answers name_taken there and the retry below drops the name.
+  const name =
+    spec.machine !== undefined ? slug : slug !== undefined && !(await liveNames(exec)).has(slug) ? slug : undefined;
   let result: Record<string, unknown>;
   try {
     result = await hcCall(exec, createArgv(spec, shell, name, platform));
@@ -108,8 +112,9 @@ export async function create(
     if (name === undefined || !isKind(e, "name_taken")) throw e;
     result = await hcCall(exec, createArgv(spec, shell, undefined, platform));
   }
-  const id = str(result["address"]);
-  if (id === undefined) throw new Error("hc run did not return an address");
+  const raw = str(result["address"]);
+  if (raw === undefined) throw new Error("hc run did not return an address");
+  const id = spec.machine !== undefined && !raw.startsWith(`${spec.machine}/`) ? `${spec.machine}/${raw}` : raw;
   return { runtime: "hc", id, group: spec.group ?? "dori" };
 }
 

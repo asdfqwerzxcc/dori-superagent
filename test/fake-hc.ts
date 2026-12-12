@@ -36,6 +36,8 @@ export type FakeKnobs = {
   readError?: string;
   /** What `ps` prints (the OS process table); unset, `ps` fails. */
   ps?: string;
+  /** Every `kill` answers this error kind. */
+  killError?: string;
 };
 
 const EXIT: Readonly<Record<string, number>> = {
@@ -113,6 +115,7 @@ export class FakeHc {
           ? fail("finished", `${id} has finished`)
           : ok({ status: t.status?.state ?? null, turn: t.turn });
       case "kill":
+        if (this.knobs.killError !== undefined) return fail(this.knobs.killError, "kill refused");
         t.state = "finished";
         return ok({ address: id, ...t });
       case "rm":
@@ -134,7 +137,9 @@ export class FakeHc {
     });
     const nameAt = args.indexOf("--name");
     const name = nameAt >= 0 ? args[nameAt + 1] : undefined;
-    const id = `t${this.next++}`;
+    const onAt = args.indexOf("--on");
+    const bare = `t${this.next++}`;
+    const id = onAt >= 0 && args[onAt + 1] !== undefined ? `${args[onAt + 1]}/${bare}` : bare;
     this.terminals.set(
       id,
       terminal({ labels, status: null, reported: false, turn: 0, ...(name === undefined ? {} : { name }) }),

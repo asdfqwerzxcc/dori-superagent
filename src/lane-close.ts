@@ -98,24 +98,40 @@ export async function done(d: Deps, key: string, opts: DoneOptions = {}): Promis
   // Check cleanliness BEFORE any git mutation: main must never advance while the tree cannot be removed.
   await assertCleanWorktree(d, lane);
   const rt = d.runtimes.for(lane.sessionRef);
-  const { status: st } = await rt.probe(lane.sessionRef);
+  // r4: a remote lane's terminal is ended best-effort — an unreachable machine warns but never blocks the close,
+  // and a busy remote pane holds no hub worktree commits for done to protect.
+  const remote = lane.machine !== undefined;
+  let st: string;
+  let paneWarn: string | undefined;
+  try {
+    st = (await rt.probe(lane.sessionRef)).status;
+  } catch (e) {
+    if (!remote) throw e;
+    st = "gone";
+    paneWarn = `remote probe failed (${e instanceof Error ? e.message : String(e)}); closing anyway`;
+  }
   // A landed lane may still run a follow-up turn; closing it must not wait for that work. An unlanded lane keeps the
   // old rule: a busy pane is writing the very commits done would tear down.
   let paneNote: string | undefined;
-  if (st === "working" || st === "blocked" || st === "error") {
+  if (!remote && (st === "working" || st === "blocked" || st === "error")) {
     const landed = alreadyLanded ?? (await landedState(d, lane, true));
     if (landed === undefined) throw new Refusal(`lane ${key} pane is ${st}; let it finish first`);
     paneNote = `pane was ${st} on a landed lane: ${landed.via}`;
   }
   // Windows refuses `worktree remove` while the pane holds the directory, so close it first.
-  if (st !== "gone") await rt.close(lane.sessionRef);
+  try {
+    if (st !== "gone" || remote) await rt.close(lane.sessionRef);
+  } catch (e) {
+    if (!remote) throw e;
+    paneWarn = `could not end remote terminal ${lane.sessionRef.id} (${e instanceof Error ? e.message : String(e)})`;
+  }
   // Read the gate's own tip: it is the commit the receipt decision proved, even when a rebase moved HEAD past it.
   const tip = lane.baseSha === undefined ? undefined : (gate.tip ?? (await laneHead(d, lane)) ?? lane.tipSha);
   const receipt = gate.receipt ?? (tip === undefined ? undefined : await laneReceiptFor(d, lane, tip));
   // An exact-tip receipt (no gate.via) covers what landWorktree publishes: the worktree is created on lane/<key>, so
   // its branch is that tip. A fallback was guarded above; a detached HEAD is outside the lane contract.
   const landing = lane.worktree === undefined ? undefined : await landWorktree(d, lane);
-  const notes = [gate.note, gate.via, paneNote].filter((n): n is string => n !== undefined);
+  const notes = [gate.note, gate.via, paneNote, paneWarn].filter((n): n is string => n !== undefined);
   const note = notes.length === 0 ? undefined : notes.join("; ");
   const closed = note === undefined ? "closed by lead" : `closed by lead (${note})`;
   // Re-read before the close is recorded: a report or a READY may have landed while the lane was being landed, and its

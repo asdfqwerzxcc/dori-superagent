@@ -25,6 +25,11 @@ export class Runtimes {
     return this.of(ref.runtime);
   }
 
+  /** The runtime of one kind, built on first use: `dori start --on` opens on hc whatever the selected runtime is. */
+  runtime(kind: RuntimeKind): SessionRuntime {
+    return this.of(kind);
+  }
+
   /** The kinds built so far, in first-use order, to enumerate sessions across every runtime in use. */
   kinds(): readonly RuntimeKind[] {
     return [...this.built.keys()];

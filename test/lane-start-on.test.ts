@@ -1,0 +1,130 @@
+// `dori start --on <machine>` (r1-r5): the terminal opens on another hc machine while the record, delivery and
+// close stay at the hub. Local lanes (no --on) are pinned by the existing suites.
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { done, ready, startLane } from "../src/lanes.ts";
+import { send } from "../src/inbox.ts";
+import { laneStatusLines } from "../src/status-scan.ts";
+import { createArgv } from "../src/runtime/hc/sessions.ts";
+import { parseRef } from "../src/runtime/types.ts";
+import { refFromText, refText } from "../src/refs.ts";
+import { inboxFile } from "../src/inbox-files.ts";
+import { setup } from "./harness-setup.ts";
+
+const MACHINE = "macbox";
+const REMOTE_ID = `${MACHINE}/t1`;
+
+const startRemote = async (key = "remote-lane") => {
+  const s = setup();
+  const lane = await startLane(s.d, key, s.brief, { cwd: "/Users/tester/work", machine: MACHINE });
+  return { ...s, lane };
+};
+
+describe("dori start --on (r1, r5)", () => {
+  test("opens the terminal on the named machine with the remote cwd, records machine, and makes no worktree", async () => {
+    const { w, d, lane } = await startRemote();
+    expect(lane.machine).toBe(MACHINE);
+    expect(lane.sessionRef.runtime).toBe("hc");
+    expect(lane.sessionRef.id).toBe(REMOTE_ID);
+    expect(lane.cwd).toBe("/Users/tester/work");
+    expect(lane.worktree).toBeUndefined();
+    expect(lane.repo).toBeUndefined();
+    expect(lane.baseSha).toBeUndefined();
+    const run = w.hc.calls.find((a) => a[0] === "run")!;
+    expect(run).toBeDefined();
+    expect(run.slice(0, 3)).toEqual(["run", "--on", MACHINE]);
+    expect(run).toContain("--cwd");
+    expect(run[run.indexOf("--cwd") + 1]).toBe("/Users/tester/work");
+    expect(w.calls.filter((c) => c.cmd === "git" && c.argv.join(" ").includes("worktree add"))).toEqual([]);
+    expect(d.store.lane("remote-lane")?.machine).toBe(MACHINE);
+    // The brief copy stays at the hub; the remote kickoff carries the brief text itself.
+    const kickoff = w.hc.sent.find((s) => s.id === REMOTE_ID);
+    expect(kickoff?.text).toContain("Fix the flaky login test.");
+    expect(kickoff?.text).toContain("Your lane key is remote-lane.");
+  });
+
+  test("forces hc even when the hub default runtime is herdr, with a POSIX program argv on a Windows hub", async () => {
+    const { w } = await startRemote();
+    expect(w.hc.calls.some((a) => a[0] === "run")).toBe(true);
+    const argv = createArgv(
+      { name: "x", role: "lane", container: "tab", cwd: "/w", env: { A: "1" }, machine: MACHINE },
+      "sh",
+      undefined,
+      "win32",
+    );
+    expect(argv.slice(0, 3)).toEqual(["run", "--on", MACHINE]);
+    expect(argv).toContain("env");
+    expect(argv).not.toContain("powershell");
+  });
+
+  test("refuses a machine name with a slash or spaces before opening anything", async () => {
+    const { w, d, brief } = setup();
+    await expect(startLane(d, "bad-on", brief, { machine: "a/b" })).rejects.toThrow("--on a/b");
+    expect(w.hc.calls).toEqual([]);
+    expect(d.store.lane("bad-on")).toBeUndefined();
+  });
+});
+
+describe("remote lane record and delivery (r2, r3)", () => {
+  test("status shows the <machine>/tN address and does not call the remote lane stale", async () => {
+    const { d, lane } = await startRemote();
+    const lines = await laneStatusLines(d, [lane]);
+    const text = lines.join("\n");
+    expect(text).toContain(REMOTE_ID);
+    expect(text).not.toContain("STALE");
+    expect(refText(lane.sessionRef)).toBe(REMOTE_ID);
+  });
+
+  test("send to the lane key delivers through hc to the remote terminal id", async () => {
+    const { w, d } = await startRemote();
+    const t = w.hc.terminals.get(REMOTE_ID)!;
+    t.status = { state: "idle", app: "omo" };
+    w.hc.sent.length = 0;
+    expect(await send(d, "remote-lane", "hello remote", "lead")).toBe("DELIVERED");
+    expect(w.hc.sent).toContainEqual({ id: REMOTE_ID, text: "hello remote" });
+  });
+
+  test("report and ready still record against the remote lane", async () => {
+    const { d } = await startRemote();
+    const { report } = await import("../src/lanes.ts");
+    await report(d, "remote-lane", "milestone reached");
+    expect(d.store.lane("remote-lane")?.log.at(-1)?.text).toBe("milestone reached");
+    await ready(d, "remote-lane", "done here", ["file:///evidence"]);
+    expect(d.store.lane("remote-lane")?.status).toBe("ready");
+  });
+
+  test("a remote hc ref round-trips through parseRef and its inbox file stays one file", async () => {
+    expect(parseRef(`hc:${REMOTE_ID}`)).toEqual({ runtime: "hc", id: REMOTE_ID });
+    expect(parseRef(REMOTE_ID)).toEqual({ runtime: "hc", id: REMOTE_ID });
+    expect(refFromText(REMOTE_ID)).toEqual({ runtime: "hc", id: REMOTE_ID });
+    const { d } = await startRemote();
+    const ref = d.store.lane("remote-lane")!.sessionRef;
+    expect(inboxFile(d.store.root, ref)).toBe(join(d.store.root, "inbox", "hc--macbox%2Ft1.jsonl"));
+  });
+});
+
+describe("closing a remote lane (r4)", () => {
+  test("done ends the remote terminal via hc kill and closes the lane", async () => {
+    const { w, d } = await startRemote();
+    await ready(d, "remote-lane", "finished", ["file:///evidence"]);
+    await done(d, "remote-lane");
+    expect(w.hc.calls).toContainEqual(["kill", REMOTE_ID]);
+    expect(d.store.lane("remote-lane")?.status).toBe("done");
+  });
+
+  test("done --drop ends the remote terminal and drops the lane", async () => {
+    const { w, d } = await startRemote();
+    await done(d, "remote-lane", { drop: "no longer needed" });
+    expect(w.hc.calls).toContainEqual(["kill", REMOTE_ID]);
+    expect(d.store.lane("remote-lane")?.status).toBe("dropped");
+  });
+
+  test("a failed remote kill warns but done still closes the lane", async () => {
+    const { w, d } = await startRemote();
+    await ready(d, "remote-lane", "finished", ["file:///evidence"]);
+    w.hc.knobs.killError = "unavailable";
+    const note = await done(d, "remote-lane");
+    expect(note).toContain(`could not end remote terminal ${REMOTE_ID}`);
+    expect(d.store.lane("remote-lane")?.status).toBe("done");
+  });
+});

@@ -7,10 +7,8 @@ import { prompt, type Deps } from "./harness.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
 import { discardWorktree } from "./lane-worktree.ts";
 import { keptWorktree, retireLostLane, startTree } from "./lane-retire.ts";
-import { settled, tellLead, type SendResult } from "./inbox.ts";
-import { unreadRefusal } from "./lane-ready-unread.ts";
+import { tellLead } from "./inbox.ts";
 import { Refusal } from "./refusal.ts";
-import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
@@ -21,6 +19,9 @@ import { CEILING_VARS } from "./worker-limits.ts";
 export type { PruneResult } from "./lane-prune.ts";
 export { pruneLaneRecords } from "./lane-prune.ts";
 
+/** @public report and ready; kept at their pre-split import path. */
+export { ready, report } from "./lane-report.ts";
+
 /** @public The options dori done accepts; kept at its pre-split import path. */
 export type { DoneOptions } from "./lane-close.ts";
 export { done } from "./lane-close.ts";
@@ -29,7 +30,16 @@ export async function startLane(
   d: Deps,
   key: string,
   briefFile: string,
-  opts: { cwd?: string; repo?: string; group?: string; item?: string; model?: string; category?: string } = {},
+  opts: {
+    cwd?: string;
+    repo?: string;
+    group?: string;
+    item?: string;
+    model?: string;
+    category?: string;
+    /** hc machine to open the terminal on (`--on`); `--cwd` is then a path on that machine and no worktree is made. */
+    machine?: string;
+  } = {},
 ): Promise<Lane> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(key);
@@ -47,12 +57,16 @@ export async function startLane(
     linkedItem !== undefined && (linkedItem.status === "open" || linkedItem.status === "running")
       ? linkedId
       : undefined;
-  const hinted = repoHintFromBrief(briefFile);
-  const cwd = resolve(opts.cwd ?? opts.repo ?? hinted ?? process.cwd());
+  const machine = opts.machine?.trim() || undefined;
+  if (machine !== undefined && /[\s/]/.test(machine))
+    throw new Refusal(`--on ${machine} is not an hc machine name (no spaces or "/")`);
+  const hinted = machine === undefined ? repoHintFromBrief(briefFile) : undefined;
+  // A remote lane's cwd is a path on that machine, never resolved or probed on this host.
+  const cwd = machine === undefined ? resolve(opts.cwd ?? opts.repo ?? hinted ?? process.cwd()) : (opts.cwd ?? "~");
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   const briefText = readFileSync(briefFile, "utf8");
-  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+  if (machine === undefined && !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
     // A body declaration that resolves to $DORI_HOME/teams/<team> names the checkout the operator has to create.
     const team = briefRepoDeclaration(briefText)?.hint;
     const teamPath = team === undefined ? undefined : resolve(d.store.root, team.repo);
@@ -63,20 +77,24 @@ export async function startLane(
       );
     throw new Refusal(`no directory ${cwd}`);
   }
-  const repo = await resolveLaneRepo(d, cwd);
+  // r5: a remote lane has no hub worktree or repo record; gate, review and merge stay PR-based at the hub.
+  const repo = machine === undefined ? await resolveLaneRepo(d, cwd) : undefined;
   // A design or omo-stats brief must not be lifted into another checkout: a hint locates one but never excuses a wrong one.
   const declared = opts.repo ?? hinted;
   const team = briefRepoHint(briefText);
   const origin = team !== undefined && repo !== undefined ? await repoOrigin(d, repo) : undefined;
-  const refusal = laneRepoRefusal({
-    brief: briefText,
-    cwd,
-    ...(repo !== undefined ? { repo } : {}),
-    ...(origin !== undefined ? { origin } : {}),
-    ...(declared !== undefined ? { declared } : {}),
-  });
+  const refusal =
+    machine === undefined
+      ? laneRepoRefusal({
+          brief: briefText,
+          cwd,
+          ...(repo !== undefined ? { repo } : {}),
+          ...(origin !== undefined ? { origin } : {}),
+          ...(declared !== undefined ? { declared } : {}),
+        })
+      : undefined;
   if (refusal !== undefined) throw new Refusal(refusal);
-  const baseSha = repo === undefined ? undefined : await repoHead(d, repo);
+  const baseSha = machine === undefined && repo !== undefined ? await repoHead(d, repo) : undefined;
   // A repo we found but cannot read a HEAD from (an empty repository) must not turn into a lane that silently works in
   // the shared checkout: that is exactly the fallback isolation exists to prevent.
   if (repo !== undefined && baseSha === undefined)
@@ -85,10 +103,13 @@ export async function startLane(
         `was written to ${repo} (an empty repository needs one commit first)`,
     );
   // Read-only proof of a kept tree first: a refusal here has not closed the lost pane or archived anything yet.
-  const kept = retried === undefined ? undefined : await keptWorktree(d, retried, repo);
+  const kept = machine !== undefined || retried === undefined ? undefined : await keptWorktree(d, retried, repo);
   // Retired before any new tree is made: a retry that refuses here has created and destroyed nothing.
   const history = retried === undefined ? undefined : await retireLostLane(d, retried);
-  const tree = await startTree(d, key, repo, baseSha, kept);
+  const tree =
+    machine === undefined
+      ? await startTree(d, key, repo, baseSha, kept)
+      : { worktree: undefined, baseSha: undefined, tipSha: undefined, created: false };
   const worktree = tree.worktree;
   const laneCwd = worktree ?? cwd;
   const briefPath = d.store.briefPath(key);
@@ -104,13 +125,17 @@ export async function startLane(
 
     // The group is the caller's own when it runs in a session of the selected runtime (a lane opened from the lead's
     // workspace stays there); otherwise herdr gets a new "dori" workspace and hc this home's group label.
-    const rt = d.runtimes.default;
-    const self = d.runtimes.selfAny(process.env);
+    const rt = machine === undefined ? d.runtimes.default : d.runtimes.runtime("hc");
+    const self = machine === undefined ? d.runtimes.selfAny(process.env) : undefined;
     const group =
       opts.group ??
       (self?.runtime === rt.kind ? self.group : undefined) ??
       (rt.kind === "herdr" ? await rt.createGroup("dori", laneCwd) : groupId(d.store.root));
-    const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
+    // The hub brief copy is not readable on another machine and v1 writes nothing there, so the brief rides in the kickoff.
+    const kickoff =
+      machine === undefined
+        ? `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`
+        : `Read your brief below and execute it. Your lane key is ${key}.\n\n${briefText.trimEnd()}\n\n${footer}${addendum}`;
     ref = await openSession(
       rt,
       {
@@ -120,6 +145,7 @@ export async function startLane(
         cwd: laneCwd,
         env: { DORI_LANE: key, DORI_HOME: d.store.root },
         group,
+        ...(machine !== undefined ? { machine } : {}),
       },
       model === undefined ? `${d.agentCmd} ${shq(kickoff)}` : `${d.agentCmd} --model ${shq(model)} ${shq(kickoff)}`,
     );
@@ -137,6 +163,7 @@ export async function startLane(
     tabId: ref.container ?? "",
     brief: briefPath,
     cwd,
+    ...(machine !== undefined ? { machine } : {}),
     ...(item !== undefined ? { item } : {}),
     ...(worktree !== undefined ? { worktree } : {}),
     ...(repo !== undefined && tree.baseSha !== undefined
@@ -155,6 +182,7 @@ export async function startLane(
         kind: "start",
         text:
           (tuned === undefined ? briefFile : `${briefFile} (family addendum: ${tuned.family})`) +
+          (machine === undefined ? "" : ` (on ${machine})`) +
           (history === undefined ? "" : ` (retried lost lane; history ${history})`),
       },
     ],
@@ -164,67 +192,4 @@ export async function startLane(
   const open = d.store.lanes().filter((l) => l.status === "working" || l.status === "waiting").length;
   d.usage.record({ name: "dori.lane_started", open_lanes: Math.min(open, 1000) });
   return lane;
-}
-
-function openLane(d: Deps, key: string): Lane {
-  const lane = d.store.lane(key);
-  if (!lane) throw new Refusal(`no lane ${key}`);
-  if (lane.status === "done" || lane.status === "lost" || lane.status === "dropped")
-    throw new Refusal(`lane ${key} is ${lane.status}`);
-  return lane;
-}
-
-export async function report(
-  d: Deps,
-  key: string,
-  text: string,
-  status?: "working" | "waiting",
-): Promise<SendResult | undefined> {
-  const lane = openLane(d, key);
-  const now = d.now();
-  lane.log.push({ at: now, kind: "report", text });
-  lane.lastActivityAt = now;
-  lane.nudges = 0;
-  // A recorded READY is the lane's final word: a report that arrives afterwards is an addendum and never lowers the
-  // status, so a message queued before the READY was sent cannot block `dori done`.
-  const reopened = lane.status !== "ready";
-  if (reopened) {
-    if (status) lane.status = status;
-    else if (lane.demotedAt !== undefined) lane.status = "working";
-  }
-  delete lane.demotedAt;
-  d.store.saveLane(lane);
-  void runHook(d, "onReport", { key, text, evidence: "" });
-  return settled(tellLead(d, `[REPORT ${key}${reopened && status === "waiting" ? " WAITING" : ""}] ${text}`, key));
-}
-
-export async function ready(
-  d: Deps,
-  key: string,
-  text: string,
-  evidence: readonly string[],
-): Promise<SendResult | undefined> {
-  if (evidence.length === 0) throw new Refusal("READY needs at least one --evidence link (a PR, a receipt, a file)");
-  // --evidence "$PR_URL" with PR_URL unset would mark the lane ready on an empty link.
-  if (evidence.some((e) => !e.trim())) throw new Refusal("READY --evidence is empty: give a PR, a receipt or a file");
-  // --evidence "$PR_URL" with PR_URL unset would mark the lane ready on an empty link.
-  if (evidence.some((e) => !e.trim())) throw new Refusal("READY --evidence is empty: give a PR, a receipt or a file");
-  if (!text.trim()) throw new Refusal("READY needs the final answer text");
-  const lane = openLane(d, key);
-  const unread = unreadRefusal(d, key);
-  if (unread) throw new Refusal(unread);
-  const now = d.now();
-  lane.status = "ready";
-  lane.final = { text, evidence: [...evidence], at: now };
-  lane.lastActivityAt = now;
-  lane.log.push({ at: now, kind: "ready", text });
-  d.store.saveLane(lane);
-  const sent = await settled(tellLead(d, `[READY ${key}] ${text}\nevidence: ${evidence.join(" ")}`, key));
-  void runHook(d, "onReady", { key, text, evidence: evidence.join(" ") });
-  d.usage.record({
-    name: "dori.lane_ready",
-    evidence_count: Math.min(evidence.length, 100),
-    lane_minutes: Math.min(Math.floor((now - lane.createdAt) / 60_000), 10_080),
-  });
-  return sent;
 }
