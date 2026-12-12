@@ -105,13 +105,15 @@ export async function laneStatusLines(
     const pane = panes.panes.get(lane.sessionRef.id);
     if (pane === undefined && lane.machine !== undefined) {
       // Remote terminals are not in the hub's local snapshot; one probe of `<machine>/tN` is their liveness read.
+      let probeFailed = false;
       let live = false;
       try {
         live = (await d.runtimes.for(lane.sessionRef).probe(lane.sessionRef)).status !== "gone";
       } catch {
-        live = false;
+        probeFailed = true;
       }
-      if (!live) lines.push(`STALE ${lane.key}=${refText(lane.sessionRef)}: pane not found`);
+      if (probeFailed) lines.push(`UNREACHABLE ${lane.key}=${refText(lane.sessionRef)}: machine did not answer`);
+      else if (!live) lines.push(`STALE ${lane.key}=${refText(lane.sessionRef)}: pane not found`);
       continue;
     }
     if (pane === undefined) {

@@ -54,7 +54,8 @@ export class HcRuntime implements SessionRuntime {
   }
 
   create(spec: CreateSpec): Promise<SessionRef> {
-    return create(this.exec, spec, this.env["SHELL"] || "sh", this.platform);
+    const shell = spec.machine === undefined ? this.env["SHELL"] || "sh" : "sh";
+    return create(this.exec, spec, shell, this.platform);
   }
 
   start(ref: SessionRef, command: string): Promise<void> {

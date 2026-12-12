@@ -118,7 +118,10 @@ export async function startLane(
   let tuned: ReturnType<typeof familyAddendum>;
   let ref: SessionRef;
   try {
-    const footer = prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS });
+    const footer =
+      machine === undefined
+        ? prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS })
+        : prompt("lane-footer-remote.md", { key, ...CEILING_VARS });
     tuned = familyAddendum(model, category);
     const addendum = tuned === undefined ? "" : `\n${tuned.text}\n`;
     await Bun.write(briefPath, `${briefText.trimEnd()}\n\n${footer}${addendum}`);
@@ -143,7 +146,7 @@ export async function startLane(
         role: "lane",
         container: "tab",
         cwd: laneCwd,
-        env: { DORI_LANE: key, DORI_HOME: d.store.root },
+        env: machine === undefined ? { DORI_LANE: key, DORI_HOME: d.store.root } : { DORI_LANE: key },
         group,
         ...(machine !== undefined ? { machine } : {}),
       },

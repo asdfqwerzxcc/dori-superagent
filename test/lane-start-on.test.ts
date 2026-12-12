@@ -9,6 +9,7 @@ import { createArgv } from "../src/runtime/hc/sessions.ts";
 import { parseRef } from "../src/runtime/types.ts";
 import { refFromText, refText } from "../src/refs.ts";
 import { inboxFile } from "../src/inbox-files.ts";
+import { HcRuntime } from "../src/runtime/hc/index.ts";
 import { setup } from "./harness-setup.ts";
 
 const MACHINE = "macbox";
@@ -55,6 +56,37 @@ describe("dori start --on (r1, r5)", () => {
     expect(argv.slice(0, 3)).toEqual(["run", "--on", MACHINE]);
     expect(argv).toContain("env");
     expect(argv).not.toContain("powershell");
+  });
+
+  test("remote kickoff carries no hub path, checkout guidance, or hub home export, and says to report in terminal output", async () => {
+    const { w, d } = await startRemote();
+    const kickoff = w.hc.sent.find((s) => s.id === REMOTE_ID)?.text ?? "";
+    expect(kickoff).toContain("terminal output");
+    expect(kickoff.toLowerCase()).not.toContain("worktree");
+    expect(kickoff).not.toContain("DORI_HOME");
+    expect(kickoff).not.toContain(d.store.root);
+    expect(kickoff).not.toContain(`${d.doriCmd} report`);
+    expect(kickoff).not.toContain(`${d.doriCmd} ready`);
+    const run = w.hc.calls.find((a) => a[0] === "run")!;
+    expect(run.some((a) => a.startsWith("DORI_HOME="))).toBe(false);
+  });
+
+  test("remote hc create pins shell to sh even when the hub SHELL is a foreign zsh", async () => {
+    const { w } = await startRemote();
+    const rt = new HcRuntime(w.hc.exec, { env: { SHELL: "/usr/bin/zsh" }, sleep: async () => {}, log: () => {} });
+    w.hc.calls.length = 0;
+    await rt.create({ name: "x", role: "lane", container: "tab", cwd: "/w", env: { A: "1" }, machine: MACHINE });
+    const run = w.hc.calls.find((a) => a[0] === "run")!;
+    expect(run.at(-1)).toBe("sh");
+    expect(run).not.toContain("/usr/bin/zsh");
+  });
+
+  test("status marks a lane on an unreachable machine UNREACHABLE, not STALE, when the probe throws", async () => {
+    const { w, d, lane } = await startRemote();
+    w.hc.knobs.getError = "unavailable";
+    const lines = await laneStatusLines(d, [lane]);
+    expect(lines.some((l) => l.startsWith(`UNREACHABLE remote-lane=${REMOTE_ID}`))).toBe(true);
+    expect(lines.some((l) => l.startsWith("STALE remote-lane"))).toBe(false);
   });
 
   test("refuses a machine name with a slash or spaces before opening anything", async () => {
