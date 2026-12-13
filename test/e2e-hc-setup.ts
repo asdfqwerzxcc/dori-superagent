@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { shq } from "../src/delivery.ts";
+import { endLoops, endSessionProcesses, stopServer } from "./hc-e2e-cleanup.ts";
 import { tempDir } from "./temp-registry.ts";
 
 // One isolated hc core for the whole file: its own HC_SESSION and XDG dirs, so the host's own cores are never reached.
@@ -39,9 +40,13 @@ export const doriEnv = (home: string) => ({
   DORI_AGENT_CMD: `sh -c '. "$0"' ${shq(fixture)}`,
 });
 
+// Every home a test opened, so teardown can end the detached loops `dori up` left behind in it.
+const homes: string[] = [];
+
 export const newHome = (name: string): string => {
   const home = join(root, name);
   mkdirSync(home, { recursive: true });
+  homes.push(home);
   return home;
 };
 
@@ -107,15 +112,26 @@ const alive = (pid: number): boolean => {
 };
 
 /**
- * Stops the core and proves it is gone: its pid exited and its socket was removed. `hc server status` cannot prove
- * that, since it starts a core when none answers.
+ * Stops the core and proves it is gone: its pid exited, its socket was removed and no process of this session is left.
+ * `hc server stop` alone parks terminals and leaves the holder alive, so the home's loops end first and the holder
+ * trees last; `leftover` is the regression check that no e2e process survived the teardown.
  */
-export async function stopCore(): Promise<{ pid: number | undefined; alive: boolean; socket: boolean }> {
-  await run2(["hc", "--json", "server", "stop"], hcEnv);
+export async function stopCore(): Promise<{
+  pid: number | undefined;
+  alive: boolean;
+  socket: boolean;
+  ended: number;
+  leftover: number;
+}> {
   const pid = corePid;
   const sock = join(run, "herdr-core", `${session}.sock`);
-  if (pid !== undefined) await until("the core to exit", async () => (alive(pid) ? undefined : true), 10_000);
-  const result = { pid, alive: pid !== undefined && alive(pid), socket: existsSync(sock) };
-  rmSync(root, { recursive: true, force: true });
-  return result;
+  await endLoops(homes);
+  await stopServer(hcEnv);
+  if (pid !== undefined) {
+    await until("the core to exit", async () => (alive(pid) ? undefined : true), 10_000).catch(() => undefined);
+  }
+  const socket = existsSync(sock);
+  const { ended, leftover } = await endSessionProcesses(session, hcEnv);
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  return { pid, alive: pid !== undefined && alive(pid), socket, ended, leftover };
 }
