@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { pidAlive, processStartTimeMs } from "../src/process-liveness.ts";
-import { killSupervisorTree } from "../src/supervisor-run.ts";
+import { killSupervisorTree, recordedChildren } from "../src/supervisor-run.ts";
 
 type Proc = {
   readonly pid: number;
@@ -80,15 +80,24 @@ const waitGone = async (pid: number, ms: number): Promise<void> => {
   while (Date.now() < deadline && pidAlive(pid)) await Bun.sleep(100);
 };
 
-const liveCore = async (env: Record<string, string | undefined>): Promise<number | undefined> => {
-  const r = await run(["hc", "--json", "server", "status"], env);
-  if (r.code !== 0) return undefined;
-  try {
-    const pid = Number((JSON.parse(r.out) as Record<string, unknown>)["pid"]);
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-  } catch {
-    return undefined;
-  }
+/** The core this suite started: its pid and the OS start time read at that moment. */
+export type CoreRecord = { readonly pid: number; readonly startedAt: number | null };
+
+/**
+ * True only when the OS reports the very start time recorded for this suite's core. A reused pid and an unreadable
+ * start time are both refused, since neither proves the process is the one the suite started.
+ */
+export const coreOwned = (core: CoreRecord, readStart: (pid: number) => number | null = processStartTimeMs): boolean =>
+  core.startedAt !== null && readStart(core.pid) === core.startedAt;
+
+/** Kills the recorded core only when its identity is proven; returns false and kills nothing otherwise. */
+export const killRecordedCore = (
+  core: CoreRecord | undefined,
+  deps: { readonly readStart?: (pid: number) => number | null; readonly kill?: (pid: number) => void } = {},
+): boolean => {
+  if (core === undefined || !coreOwned(core, deps.readStart)) return false;
+  (deps.kill ?? killTree)(core.pid);
+  return true;
 };
 
 /** Ends the detached supervisors `dori up` left in a test home; they call back into hc and restart a stopped core. */
@@ -100,6 +109,19 @@ export async function endLoops(homes: readonly string[]): Promise<void> {
   }
 }
 
+/** Recorded children still alive after the kill whose identity could not be proven: reported, never killed blindly. */
+export function unprovenLoops(homes: readonly string[]): number {
+  let unproven = 0;
+  for (const home of homes) {
+    for (const child of recordedChildren(home)) {
+      const seen = processStartTimeMs(child.pid);
+      const stranger = seen !== null && Math.abs(seen - child.at) > 2_000;
+      if (child.pid !== process.pid && pidAlive(child.pid) && !stranger) unproven += 1;
+    }
+  }
+  return unproven;
+}
+
 /** Asks the isolated core to stop; it parks terminals, so its holders are what endSessionProcesses must end. */
 export async function stopServer(env: Record<string, string | undefined>): Promise<void> {
   await run(["hc", "--json", "server", "stop"], env);
@@ -108,11 +130,12 @@ export async function stopServer(env: Record<string, string | undefined>): Promi
 /**
  * Ends every process whose command line names this run's session: a holder and its parked terminals, and the core that
  * owns the holder. A loop inside a parked terminal would otherwise reconnect and start a fresh core. Every kill is
- * confirmed by pid and OS start time, so a reused pid is never touched.
+ * confirmed by pid and OS start time, so a reused pid is never touched. The recorded core is killed only when its
+ * identity matches; otherwise it is left alive and counted in `leftover`.
  */
 export async function endSessionProcesses(
   session: string,
-  env: Record<string, string | undefined>,
+  core?: CoreRecord,
 ): Promise<{ ended: number; leftover: number }> {
   let ended = 0;
   for (let round = 0; round < 10; round++) {
@@ -135,14 +158,15 @@ export async function endSessionProcesses(
     }
     await Bun.sleep(250);
   }
-  const core = await liveCore(env);
-  if (core !== undefined && pidAlive(core) && processStartTimeMs(core) !== null) {
-    killTree(core);
+  const killedCore = killRecordedCore(core);
+  if (killedCore && core !== undefined) {
     ended += 1;
-    await waitGone(core, 2_000);
+    await waitGone(core.pid, 2_000);
   }
+  const seenCore = core === undefined ? null : processStartTimeMs(core.pid);
+  const strangerCore = core !== undefined && seenCore !== null && seenCore !== core.startedAt;
+  const unprovenCore = core !== undefined && !killedCore && !strangerCore && pidAlive(core.pid) ? 1 : 0;
   const leftover =
-    (await allProcesses()).filter((p) => p.cmd.includes(session) && p.pid !== process.pid).length +
-    (core !== undefined && pidAlive(core) ? 1 : 0);
+    (await allProcesses()).filter((p) => p.cmd.includes(session) && p.pid !== process.pid).length + unprovenCore;
   return { ended, leftover };
 }

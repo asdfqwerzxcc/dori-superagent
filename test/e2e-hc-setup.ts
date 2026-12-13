@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { shq } from "../src/delivery.ts";
-import { endLoops, endSessionProcesses, stopServer } from "./hc-e2e-cleanup.ts";
+import { processStartTimeMs } from "../src/process-liveness.ts";
+import { endLoops, endSessionProcesses, stopServer, unprovenLoops } from "./hc-e2e-cleanup.ts";
 import { tempDir } from "./temp-registry.ts";
 
 // One isolated hc core for the whole file: its own HC_SESSION and XDG dirs, so the host's own cores are never reached.
@@ -91,6 +92,7 @@ export const waitStatus = (address: string, word: string) =>
   until(`${address} ${word}`, async () => (statusOf(await terminal(address)) === word ? true : undefined));
 
 let corePid: number | undefined;
+let coreStartedAt: number | null = null;
 
 export async function startCore(): Promise<void> {
   for (const dir of [state, run, join(config, "herdr-core")]) mkdirSync(dir, { recursive: true });
@@ -100,6 +102,7 @@ export async function startCore(): Promise<void> {
   const r = await run2(["hc", "--json", "server", "start"], doriEnv(newHome("core")));
   if (r.code !== 0) throw new Error(`hc server start -> ${r.code}: ${r.err}`);
   corePid = Number((await hc("server", "status"))["pid"]);
+  coreStartedAt = Number.isInteger(corePid) && corePid > 0 ? processStartTimeMs(corePid) : null;
 }
 
 const alive = (pid: number): boolean => {
@@ -114,7 +117,8 @@ const alive = (pid: number): boolean => {
 /**
  * Stops the core and proves it is gone: its pid exited, its socket was removed and no process of this session is left.
  * `hc server stop` alone parks terminals and leaves the holder alive, so the home's loops end first and the holder
- * trees last; `leftover` is the regression check that no e2e process survived the teardown.
+ * trees last. `leftover` is the regression check; a core or loop whose identity cannot be proven is left alive and
+ * counted there rather than killed by pid alone.
  */
 export async function stopCore(): Promise<{
   pid: number | undefined;
@@ -131,7 +135,11 @@ export async function stopCore(): Promise<{
     await until("the core to exit", async () => (alive(pid) ? undefined : true), 10_000).catch(() => undefined);
   }
   const socket = existsSync(sock);
-  const { ended, leftover } = await endSessionProcesses(session, hcEnv);
+  const { ended, leftover } = await endSessionProcesses(
+    session,
+    pid === undefined ? undefined : { pid, startedAt: coreStartedAt },
+  );
+  const unproven = unprovenLoops(homes);
   rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  return { pid, alive: pid !== undefined && alive(pid), socket, ended, leftover };
+  return { pid, alive: pid !== undefined && alive(pid), socket, ended, leftover: leftover + unproven };
 }
