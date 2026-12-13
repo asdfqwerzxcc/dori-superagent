@@ -9,6 +9,7 @@ import {
   ensureSupervisors,
   killSupervisorTree,
   recordedAlive,
+  recordedIdentity,
   strictRecordedAlive,
   recordedChildren,
 } from "../src/supervisor-run.ts";
@@ -169,11 +170,74 @@ test("a stale recorded supervisor is taken over and its pid terminated", async (
   expect(pidAlive(child.pid)).toBe(false);
 });
 
-test("an unreadable start time is doubt, not a reused pid", () => {
+test("an unreadable start time is doubt, not a reused pid (the lock)", () => {
   const child = { pid: process.ppid, at: Date.now() };
   expect(recordedAlive(child, { started: () => null })).toBe(true);
   expect(recordedAlive(child, { started: () => child.at + 60_000 })).toBe(false);
   expect(strictRecordedAlive(child, { alive: () => true, started: () => child.at })).toBe(true);
   expect(strictRecordedAlive(child, { alive: () => false, started: () => child.at })).toBe(false);
+  expect(strictRecordedAlive(child, { alive: () => true, started: () => null })).toBe(true);
   expect(strictRecordedAlive(child, { alive: () => true, started: () => child.at + 5_000 })).toBe(false);
+});
+
+test("the kill path needs a readable start time, unlike the lock", () => {
+  const child = { pid: 4343, at: NOW };
+  const alive = () => true;
+  expect(recordedIdentity(child, { alive, started: () => child.at })).toBe("mine");
+  expect(recordedIdentity(child, { alive, started: () => null })).toBe("unknown");
+  expect(recordedIdentity(child, { alive, started: () => child.at + 60_000 })).toBe("other");
+  expect(recordedIdentity(child, { alive: () => false, started: () => child.at })).toBe("other");
+});
+
+const sleeper = () =>
+  Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)"], {
+    stdio: ["ignore", "ignore", "ignore"],
+    windowsHide: true,
+  });
+
+test("a reused pid is never killed by the default kill path", async () => {
+  const home = homeWithState();
+  const child = sleeper();
+  try {
+    const real = processStartTimeMs(child.pid);
+    if (real === null) throw new Error("the child has no readable OS start");
+    writeSupervisorRecord(home, { name: "supervisor", pid: child.pid, startedAt: real + 60_000, units: [], at: NOW });
+    const killed: number[] = [];
+    const result = await killSupervisorTree(home, {
+      kill: (pid) => {
+        killed.push(pid);
+        return true;
+      },
+    });
+    expect(result).toEqual([]);
+    expect(killed).toEqual([]);
+    expect(pidAlive(child.pid)).toBe(true);
+  } finally {
+    terminateProcess(child.pid);
+    await child.exited;
+  }
+});
+
+test("an unreadable start time leaves a live pid alone", async () => {
+  const home = homeWithState();
+  const child = sleeper();
+  try {
+    const real = processStartTimeMs(child.pid);
+    if (real === null) throw new Error("the child has no readable OS start");
+    writeSupervisorRecord(home, { name: "supervisor", pid: child.pid, startedAt: real, units: [], at: NOW });
+    const killed: number[] = [];
+    const result = await killSupervisorTree(home, {
+      started: () => null,
+      kill: (pid) => {
+        killed.push(pid);
+        return true;
+      },
+    });
+    expect(result).toEqual([]);
+    expect(killed).toEqual([]);
+    expect(pidAlive(child.pid)).toBe(true);
+  } finally {
+    terminateProcess(child.pid);
+    await child.exited;
+  }
 });

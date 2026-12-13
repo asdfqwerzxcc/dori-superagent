@@ -38,6 +38,7 @@ afterAll(async () => {
   expect(stopped.pid).toBeNumber();
   expect(stopped.alive).toBe(false);
   expect(stopped.socket).toBe(false);
+  expect(stopped.leftover, "e2e processes left after teardown").toBe(0);
 });
 
 test.skipIf(!hcBin)(
