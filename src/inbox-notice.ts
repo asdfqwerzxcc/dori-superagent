@@ -21,10 +21,16 @@ export function heldNoticeText(ref: SessionRef, batch: readonly QueuedMessage[],
   );
 }
 
-/** Sends one owed notice and clears its durable marker; a failure keeps it owed, so the next flush retries it. */
+/**
+ * Sends one owed notice and clears its durable marker once the lead took it. Only DELIVERED and QUEUED mean it went out;
+ * undefined (no lead registered, or only a stale one) is not a delivery, so the notice stays owed and is retried. The
+ * crash window between the send and the clear is at-least-once by choice: a marker left behind repeats the same text,
+ * which adds no information, while at-most-once could drop the only notice and leave a message stuck forever.
+ */
 export async function sendNotice(d: Deps, ref: SessionRef, text: string, tell: Tell): Promise<void> {
   try {
-    await tell(text, NOTICE_FROM);
+    const answer = await tell(text, NOTICE_FROM);
+    if (answer === undefined) return;
     clearNotice(d, ref, text);
   } catch (err) {
     process.stderr.write(
@@ -39,7 +45,8 @@ export async function noticesOwed(d: Deps, ref: SessionRef, held: readonly Queue
   for (const text of texts) await sendNotice(d, ref, text, tell);
 }
 
-/** Tells the lead, supplied by inbox.ts: `tellLead` cannot be imported here without an import cycle. */
+/** Tells the lead, supplied by inbox.ts: `tellLead` cannot be imported here without an import cycle. `undefined`
+ * (no lead registered, or a stale one) is a definite "not delivered": the notice stays owed, never silently cleared. */
 export type Tell = (text: string, from: string) => Promise<"DELIVERED" | "QUEUED" | undefined>;
 
 /** Typed text whose agent left or changed (#108): it may sit in a lost input, so it is held like an ambiguous batch. */

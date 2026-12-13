@@ -97,7 +97,8 @@ export type DeliveryAttempt = {
   baseline?: ConfirmBaseline;
   /** Hand-offs of this body to the runtime so far: 1 = its first attempt, 2 = the one retry the budget allows. */
   tries?: number;
-  /** The notice this held batch still owes the lead; cleared once it went out, so a crash cannot swallow it. */
+  /** The notice this held batch still owes the lead; cleared once it went out. A flush that dies between the send
+   * and the clear repeats the same text on the next flush (at-least-once), never drops it. */
   notice?: { readonly text: string };
 };
 

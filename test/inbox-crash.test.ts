@@ -73,6 +73,43 @@ describe("an in-flight record a dead flush left", () => {
     expect(lead.received).toEqual([text]);
   });
 
+  test("a notice stays owed while no lead is registered, never cleared", async () => {
+    const w = new World();
+    const d = w.deps();
+    const pane = w.addPane("w1:p1", "idle");
+    pane.screen = omoPane([], undefined);
+    const text = "[DELIVERY-AMBIGUOUS w1:p1] 1 message(s) held, not resent";
+    d.store.enqueue(href("w1:p1"), {
+      at: w.clock,
+      from: "cli",
+      text: "INBOUND held body",
+      attempt: { at: w.clock, state: "ambiguous", detail: "the Enter was accepted", notice: { text } },
+    });
+    expect(await flushInbox(d, href("w1:p1"))).toBe("held");
+    expect(d.store.queued(href("w1:p1"))[0]!.attempt?.notice?.text).toBe(text);
+    await flushInbox(d, href("w1:p1"));
+    expect(d.store.queued(href("w1:p1"))[0]!.attempt?.notice?.text).toBe(text);
+  });
+
+  test("a crash between the notice send and its clear repeats the identical text (at-least-once)", async () => {
+    const w = new World();
+    const d = w.deps();
+    const pane = w.addPane("w1:p1", "idle");
+    pane.screen = omoPane([], undefined);
+    const lead = w.addPane("w1:p2", "idle");
+    lead.screen = omoPane([], undefined);
+    d.store.setRole("lead", href("w1:p2"));
+    const text = "[DELIVERY-AMBIGUOUS w1:p1] 1 message(s) held, not resent";
+    const crashed = { at: w.clock, state: "ambiguous" as const, detail: "the Enter was accepted", notice: { text } };
+    d.store.saveInbox(href("w1:p1"), [{ at: w.clock, from: "cli", text: "INBOUND held body", attempt: crashed }]);
+    expect(await flushInbox(d, href("w1:p1"))).toBe("held");
+    expect(lead.received).toEqual([text]);
+    // The send went out but the flush died before clearing the marker: the next one repeats the same words.
+    d.store.saveInbox(href("w1:p1"), [{ at: w.clock, from: "cli", text: "INBOUND held body", attempt: crashed }]);
+    expect(await flushInbox(d, href("w1:p1"))).toBe("held");
+    expect(lead.received).toEqual([text, text]);
+  });
+
   test("counts against the retry budget when its copy is not visible", async () => {
     const { w, d, lead } = setup();
     lead.screen = omoPane([], undefined);
