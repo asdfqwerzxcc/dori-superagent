@@ -4,25 +4,63 @@
 
 import {
 	appendFileSync,
-	closeSync,
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
-	openSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
-import { linkNodeModules } from "./review-sandbox-link.ts";
-
-export { reviewerEnvironment } from "./review-sandbox-env.ts";
-export { removeReviewSandbox } from "./review-sandbox-link.ts";
+import { recordOrphan } from "./review-sandbox-orphans.ts";
+export { sweepReviewSandboxOrphans } from "./review-sandbox-orphan-sweep.ts";
 
 /** The built-in reviewer's tool set: it reads, greps and runs read-only verification, but cannot reach GitHub. */
 export const REVIEWER_TOOLS = "read,grep,find,ls,bash";
+
+/** A name that can carry a GitHub credential or configure gh; any token by any name is dropped too. */
+const gitHubVar = (name: string): boolean => /^gh_|^github|token/i.test(name);
+
+const cleanEntry = (entry: string): string => resolve(entry.trim().replace(/^"|"$/g, ""));
+
+/** PATH entries that hold a gh binary: the `where gh` step, by scanning so it needs no shell of its own. */
+function ghDirs(pathValue: string, exists: (path: string) => boolean): Set<string> {
+	const names = process.platform === "win32" ? ["gh.exe", "gh.cmd", "gh.bat", "gh"] : ["gh"];
+	const dirs = new Set<string>();
+	for (const entry of pathValue.split(delimiter)) {
+		if (entry.trim() === "") continue;
+		const dir = cleanEntry(entry);
+		if (names.some((name) => exists(join(dir, name)))) dirs.add(dir);
+	}
+	return dirs;
+}
+
+/**
+ * The reviewer's environment: the host's, minus every GitHub token and every PATH entry holding gh, with an empty gh
+ * config directory inside the sandbox. Terminal prompts and ssh are disabled, so a stray `git push <url>` cannot borrow
+ * a stored host login either. `hooks.reviewCommand` never uses this: an operator's own command keeps the host env.
+ */
+export function reviewerEnvironment(dir: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [name, value] of Object.entries(env)) if (value !== undefined && !gitHubVar(name)) out[name] = value;
+	for (const key of Object.keys(out).filter((name) => /^path$/i.test(name))) {
+		const blocked = ghDirs(out[key]!, existsSync);
+		out[key] = out[key]!.split(delimiter)
+			.filter((entry) => entry.trim() !== "" && !blocked.has(cleanEntry(entry)))
+			.join(delimiter);
+	}
+	const config = join(dir, "gh-config");
+	mkdirSync(config, { recursive: true });
+	out["GH_CONFIG_DIR"] = config;
+	out["XDG_CONFIG_HOME"] = config;
+	out["GIT_TERMINAL_PROMPT"] = "0";
+	out["GIT_SSH_COMMAND"] = "git-ssh-disabled";
+	return out;
+}
 
 /** What one review's directory holds: the PR text, the exact diff under review, and the head checked out detached. */
 export type ReviewSandboxInput = {
@@ -50,11 +88,11 @@ export type ReviewSandboxCleanupOptions = {
 	readonly retryDelayMs?: number;
 	readonly wait?: (ms: number) => void;
 	readonly now?: () => number;
+	readonly orphanLockAttempts?: number;
+	readonly orphanLockDelayMs?: number;
+	readonly afterOrphanLockRename?: (path: string) => void;
 };
 
-type OrphanSandbox = { readonly path: string; readonly job: string; readonly at: number; readonly error: string };
-const ORPHAN_FILE = (root: string): string => join(root, "state", "reviews", "orphan-sandboxes.txt");
-const ORPHAN_LOCK = (root: string): string => `${ORPHAN_FILE(root)}.lock`;
 const DEFAULT_ATTEMPTS = 5;
 const DEFAULT_RETRY_DELAY_MS = 250;
 
@@ -88,70 +126,6 @@ const removeDirectory = (
 	return { removed: false, error: lastError };
 };
 
-const readOrphans = (root: string): OrphanSandbox[] => {
-	try {
-		return readFileSync(ORPHAN_FILE(root), "utf8")
-			.split(/\r?\n/)
-			.filter(Boolean)
-			.flatMap((line) => {
-				try {
-					const value: unknown = JSON.parse(line);
-					if (value === null || typeof value !== "object") return [];
-					const record = value as Partial<OrphanSandbox>;
-					return typeof record.path === "string" &&
-						typeof record.job === "string" &&
-						typeof record.at === "number" &&
-						typeof record.error === "string"
-						? [{ path: record.path, job: record.job, at: record.at, error: record.error }]
-						: [];
-				} catch {
-					return [];
-				}
-			});
-	} catch {
-		return [];
-	}
-};
-
-const writeOrphans = (root: string, records: readonly OrphanSandbox[]): void => {
-	const path = ORPHAN_FILE(root);
-	if (records.length === 0) {
-		rmSync(path, { force: true });
-		return;
-	}
-	mkdirSync(join(root, "state", "reviews"), { recursive: true });
-	writeFileSync(path, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`, { mode: 0o600 });
-};
-
-function withOrphanLock<T>(root: string, action: () => T): T {
-	const lock = ORPHAN_LOCK(root);
-	mkdirSync(join(root, "state", "reviews"), { recursive: true });
-	for (let attempt = 0; attempt < 40; attempt++) {
-		try {
-			const fd = openSync(lock, "wx");
-			try {
-				return action();
-			} finally {
-				closeSync(fd);
-				rmSync(lock, { force: true });
-			}
-		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 39) throw e;
-			waitSync(25);
-		}
-	}
-	throw new Error("orphan sandbox lock was not acquired");
-}
-
-const recordOrphan = (root: string, record: OrphanSandbox): string | undefined => {
-	try {
-		withOrphanLock(root, () => writeOrphans(root, [...readOrphans(root), record]));
-		return undefined;
-	} catch (e) {
-		return `; could not record orphan: ${errorText(e)}`;
-	}
-};
-
 export function cleanupReviewSandbox(
 	root: string,
 	dir: string,
@@ -166,7 +140,7 @@ export function cleanupReviewSandbox(
 			return cleanupReviewSandboxWithoutLink(root, dir, job, opts);
 		}
 		const error = errorText(e);
-		const orphanError = recordOrphan(root, { path: dir, job, at: (opts.now ?? Date.now)(), error });
+		const orphanError = recordOrphan(root, { path: dir, job, at: (opts.now ?? Date.now)(), error }, opts);
 		return { removed: false, path: dir, error: `${error}${orphanError ?? ""}` };
 	}
 	return cleanupReviewSandboxWithoutLink(root, dir, job, opts);
@@ -181,27 +155,41 @@ function cleanupReviewSandboxWithoutLink(
 	const result = removeDirectory(dir, opts);
 	if (result.removed) return { removed: true, path: dir };
 	const error = result.error ?? "sandbox removal failed";
-	const orphanError = recordOrphan(root, { path: dir, job, at: (opts.now ?? Date.now)(), error });
+	const orphanError = recordOrphan(root, { path: dir, job, at: (opts.now ?? Date.now)(), error }, opts);
 	return { removed: false, path: dir, error: `${error}${orphanError ?? ""}` };
 }
 
-export function sweepReviewSandboxOrphans(
-	root: string,
-	opts: ReviewSandboxCleanupOptions = {},
-): { readonly attempted: number; readonly removed: number; readonly remaining: number } {
-	return withOrphanLock(root, () => {
-		const records = readOrphans(root);
-		const remaining: OrphanSandbox[] = [];
-		let removed = 0;
-		for (const record of records) {
-			const result = removeDirectory(record.path, opts);
-			if (result.removed) removed++;
-			else remaining.push({ ...record, error: result.error ?? record.error, at: (opts.now ?? Date.now)() });
-		}
-		writeOrphans(root, remaining);
-		return { attempted: records.length, removed, remaining: remaining.length };
-	});
+const packageName = (dir: string): string | undefined => {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+		const name = parsed !== null && typeof parsed === "object" ? (parsed as { name?: unknown }).name : undefined;
+		return typeof name === "string" ? name : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+/** Link, never copy, the project's dependencies: a junction on win32 needs no privilege, a symlink elsewhere. */
+function linkNodeModules(checkout: string, projectDir: string | undefined): "linked" | "absent" {
+	if (projectDir === undefined) return "absent";
+	const source = join(projectDir, "node_modules");
+	if (!existsSync(source)) return "absent";
+	const ours = packageName(projectDir);
+	const theirs = packageName(checkout);
+	// A different project's dependencies would only mislead the reviewer; a PR that renames the package gets bun install.
+	if (ours !== undefined && theirs !== undefined && ours !== theirs) return "absent";
+	try {
+		symlinkSync(source, join(checkout, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+		return "linked";
+	} catch {
+		return "absent";
+	}
 }
+
+/** Removes the sandbox; the linked node_modules is unlinked first so the project's own directory is never entered. */
+export const removeReviewSandbox = (dir: string): void => {
+	rmSync(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
+};
 
 /**
  * A throwaway directory for one review. It holds `pr.md` (the PR text), `pr.diff`, a `gh-config/` directory that starts
@@ -229,6 +217,7 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
 		const auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
 		await run("git", [...auth, "-C", checkout, "fetch", "-q", "--depth", "1", `https://${host}/${repo}.git`, sha]);
 		await run("git", ["-C", checkout, "checkout", "-q", "--detach", sha]);
+		// The throwaway may exist only as the fake's record; the link needs its directory.
 		mkdirSync(checkout, { recursive: true });
 		// An empty helper resets the host's, and the disabled ssh asker fails a push that names a remote URL.
 		try {

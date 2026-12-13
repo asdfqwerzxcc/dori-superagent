@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
-import { startBackgroundReview } from "../src/review-start.ts";
-import { runReviewJob } from "../src/review-worker.ts";
 import { cleanupReviewSandbox, type ReviewSandboxCleanup } from "../src/review-sandbox.ts";
+import { runReviewJob } from "../src/review-worker.ts";
+import { startBackgroundReview } from "../src/review-start.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
@@ -19,7 +19,7 @@ function gh(w: World): void {
 	};
 }
 
-describe("background sandbox cleanup", () => {
+describe("background gate review sandbox cleanup", () => {
 	test("review --sweep-sandboxes removes recorded orphan directories", async () => {
 		const { d } = setup();
 		cleanupReviewSandbox(d.store.root, join(d.store.root, "missing-sandbox"), "job-1", {

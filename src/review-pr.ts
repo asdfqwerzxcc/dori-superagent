@@ -24,14 +24,21 @@ import {
 	cleanupReviewSandbox,
 	sweepReviewSandboxOrphans,
 } from "./review-sandbox.ts";
-import { saveReviewOutput, saveReviewReceipt } from "./review-pr-receipt.ts";
+import { summarizeReview } from "./review-text.ts";
 import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
-import { argvLength, HOOK_ARGV_LIMIT, waitForReviewerExit, type ReviewOptions } from "./review-pr-support.ts";
 import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
+import { saveReviewOutput, saveReviewReceiptText } from "./review-pr-receipt.ts";
+import {
+	argvLength,
+	HOOK_ARGV_LIMIT,
+	waitForReviewerExit,
+	type ReviewOptions,
+	type ReviewOutput,
+} from "./review-pr-support.ts";
 
 export { ReviewTimeoutError };
-export type { ReviewOptions, ReviewOutput } from "./review-pr-support.ts";
+export type { ReviewOptions, ReviewOutput };
 
 /** Runs a fresh, non-interactive reviewer session pinned to the PR head and records its verdict as a receipt. */
 export async function review(
@@ -162,8 +169,7 @@ export async function review(
 		const timeoutError = (name: string, out: ReviewTimeout): Error => {
 			const current = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
 			const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
-			const diagnostic =
-				partial === "" ? undefined : saveReviewOutput(d.store.root, pr.id, sha, partial, "timeout", true);
+			const diagnostic = partial === "" ? undefined : saveReviewOutput(d, pr.id, sha, partial, "timeout", true);
 			recordStoppedReview(d, pr.id, sha, hook ? "hook" : (model ?? "default"), name, out, diagnostic);
 			const saved = diagnostic === undefined ? "" : `; partial output saved to ${diagnostic}`;
 			const orphan =
@@ -195,7 +201,7 @@ export async function review(
 		const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;
 		const scan = scanVerdicts(answered.stdout);
 		if (answered.code !== 0 || scan.kind !== "verdict") {
-			const diagnostic = saveReviewOutput(d.store.root, pr.id, sha, out, "noverdict");
+			const diagnostic = saveReviewOutput(d, pr.id, sha, out, "noverdict");
 			const reason =
 				answered.code !== 0
 					? `reviewer exited ${answered.code}${answered.stderr.trim() ? `: ${answered.stderr.trim()}` : ""}`
@@ -206,14 +212,15 @@ export async function review(
 		}
 		const verdict = scan.verdict;
 		const full = answered.stdout;
-		saveReviewReceipt(
-			d,
-			pr.id,
+		saveReviewReceiptText(d, pr.id, sha, full);
+		d.store.saveReceipt({
+			pr: pr.id,
 			sha,
-			full,
-			hook ? "hook" : retry ? `${fallback} (fallback)` : (model ?? "default"),
 			verdict,
-		);
+			model: hook ? "hook" : retry ? `${fallback} (fallback)` : (model ?? "default"),
+			at: d.now(),
+			summary: summarizeReview(full),
+		});
 		d.usage.record({ name: "dori.review_completed", verdict });
 		return { verdict, sha };
 	} finally {
