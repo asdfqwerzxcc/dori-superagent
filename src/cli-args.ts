@@ -78,6 +78,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "legacy-kill",
   "background",
   "list",
+  "sweep-sandboxes",
   // Internal lead-restart worker flag: boolean, with --marker/--go/--go-timeout-ms as its value flags.
   "swap-worker",
 ]);

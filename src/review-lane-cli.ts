@@ -13,6 +13,7 @@ import { Refusal } from "./refusal.ts";
 import { reviewRunLines } from "./review-drain.ts";
 import { finishJob, jobPath, killRecordedRun, legacyKillEnabled, readJob } from "./review-job.ts";
 import { review } from "./review-pr.ts";
+import { sweepReviewSandboxOrphans } from "./review-sandbox.ts";
 import { queueLaneReview, reviewJobId } from "./review-queue.ts";
 import { readRunJob, runPath } from "./review-run.ts";
 import { startBackgroundReview } from "./review-start.ts";
@@ -37,6 +38,14 @@ export async function runReviewLane(
 export async function runReviewCommand(d: Deps, a: Args, x: string | undefined): Promise<number> {
   const lane = one(a, "lane");
   const legacyKill = a.flags.has("legacy-kill");
+  if (a.flags.has("sweep-sandboxes")) {
+    if (x !== undefined || lane !== undefined) throw new Refusal("--sweep-sandboxes takes no PR or lane");
+    const result = sweepReviewSandboxOrphans(d.store.root);
+    console.log(
+      `REVIEW_SANDBOX_SWEEP attempted=${result.attempted} removed=${result.removed} remaining=${result.remaining}`,
+    );
+    return result.remaining === 0 ? 0 : 1;
+  }
   const jobId = one(a, "job");
   if (jobId !== undefined) {
     if (a.flags.has("background")) throw new Refusal("give --job or --background, not both");

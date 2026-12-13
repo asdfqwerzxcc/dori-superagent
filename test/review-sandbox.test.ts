@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { review } from "../src/review-pr.ts";
+import { cleanupReviewSandbox, sweepReviewSandboxOrphans, type ReviewSandboxCleanup } from "../src/review-sandbox.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 
@@ -24,6 +25,77 @@ function github(w: World, headOid = head): void {
 const sandboxDirs = (d: { store: { root: string } }): string[] => readdirSync(join(d.store.root, "review-sandbox"));
 
 describe("dori review sandbox", () => {
+  test("cleanup retries transient locks and records permanent failures as orphans", () => {
+    const { d } = setup();
+    const dir = join(d.store.root, "review-sandbox", "locked");
+    let attempts = 0;
+    const result = cleanupReviewSandbox(d.store.root, dir, "job-1", {
+      maxAttempts: 3,
+      retryDelayMs: 0,
+      wait: () => {},
+      remove: () => {
+        attempts++;
+        if (attempts < 3) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      },
+    });
+    expect(result.removed).toBe(true);
+    expect(attempts).toBe(3);
+
+    const failed = cleanupReviewSandbox(d.store.root, dir, "job-2", {
+      maxAttempts: 2,
+      retryDelayMs: 0,
+      wait: () => {},
+      remove: () => {
+        throw Object.assign(new Error("locked"), { code: "EBUSY" });
+      },
+    });
+    expect(failed.removed).toBe(false);
+    expect(readFileSync(join(d.store.root, "state", "reviews", "orphan-sandboxes.txt"), "utf8")).toContain("job-2");
+
+    const swept = sweepReviewSandboxOrphans(d.store.root, {
+      remove: () => {
+        throw Object.assign(new Error("still locked"), { code: "EBUSY" });
+      },
+      maxAttempts: 1,
+      retryDelayMs: 0,
+      wait: () => {},
+    });
+    expect(swept.remaining).toBe(1);
+  });
+
+  test("a cleanup failure does not erase a completed verdict", async () => {
+    const { w, d } = setup();
+    github(w);
+    w.reviewer = () => ({ code: 0, stdout: "VERDICT: CLEAR" });
+    const cleanup: ReviewSandboxCleanup = {
+      removed: false,
+      path: "locked-sandbox",
+      error: "EBUSY",
+    };
+    const result = await review(d, "o/r#9", undefined, {
+      cleanupSandbox: () => cleanup,
+    });
+    expect(result.verdict).toBe("CLEAR");
+    expect(d.store.receipt("o/r#9", head)?.verdict).toBe("CLEAR");
+  });
+
+  test("the next review sweeps an orphan sandbox before creating its own", async () => {
+    const { w, d } = setup();
+    github(w);
+    const orphan = join(d.store.root, "review-sandbox", "orphan");
+    mkdirSync(orphan, { recursive: true });
+    cleanupReviewSandbox(d.store.root, orphan, "job-1", {
+      maxAttempts: 1,
+      remove: () => {
+        throw Object.assign(new Error("locked"), { code: "EBUSY" });
+      },
+    });
+    w.reviewer = () => ({ code: 0, stdout: "VERDICT: CLEAR" });
+    await review(d, "o/r#9");
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(join(d.store.root, "state", "reviews", "orphan-sandboxes.txt"))).toBe(true);
+  });
+
   test("the built-in reviewer runs read-only in its own throwaway checkout of the exact head, removed afterwards", async () => {
     const { w, d } = setup();
     github(w);

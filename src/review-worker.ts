@@ -9,6 +9,7 @@ import { HOSTNAME, processStartTime } from "./process-identity.ts";
 import { Refusal } from "./refusal.ts";
 import { reviewIdleFromEnv, reviewTimeoutFromEnv } from "./review-exec.ts";
 import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
+import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
   firstLine,
@@ -31,6 +32,7 @@ export type RunReviewOptions = {
   readonly progressMs?: number | undefined;
   readonly timeoutMs?: number | undefined;
   readonly idleMs?: number | undefined;
+  readonly cleanupSandbox?: (root: string, dir: string, job: string) => ReviewSandboxCleanup;
 };
 
 /**
@@ -133,6 +135,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
       timeoutMs: limitMs,
       idleMs,
       ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
+      ...(opts.cleanupSandbox === undefined ? {} : { cleanupSandbox: opts.cleanupSandbox }),
     });
     persist({
       state: "done",

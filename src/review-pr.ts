@@ -1,8 +1,6 @@
 // The built-in PR reviewer: one fresh non-interactive reviewer pinned to the PR head, its verdict written as a
 // receipt. Kept out of the merge gate so the gate stays a rule module and this stays the process that feeds it.
 
-import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gh, headSha, parsePr } from "./gate.ts";
 import { prompt, type Deps } from "./harness.ts";
@@ -19,36 +17,28 @@ import { laneReview } from "./review-source.ts";
 import { recordStoppedReview, ReviewTimeoutError } from "./review-stopped.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import {
-  removeReviewSandbox,
   REVIEWER_TOOLS,
   reviewerEnvironment,
   reviewSandbox,
   type ReviewSandbox,
+  cleanupReviewSandbox,
+  sweepReviewSandboxOrphans,
 } from "./review-sandbox.ts";
-import { capReviewText, reviewTextPath, summarizeReview } from "./review-text.ts";
+import { summarizeReview } from "./review-text.ts";
 import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
-
-/** Windows caps one CreateProcess command line near 32,767 chars; leave room for the executable and its flags. */
-const HOOK_ARGV_LIMIT = 30_000;
+import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
+import { saveReviewOutput, saveReviewReceiptText } from "./review-pr-receipt.ts";
+import {
+  argvLength,
+  HOOK_ARGV_LIMIT,
+  waitForReviewerExit,
+  type ReviewOptions,
+  type ReviewOutput,
+} from "./review-pr-support.ts";
 
 export { ReviewTimeoutError };
-
-const argvLength = (argv: readonly string[]): number => argv.reduce((total, part) => total + part.length + 1, 0);
-
-/** One chunk of a reviewer's output as it arrives; the background worker records it as progress. */
-export type ReviewOutput = { readonly stream: "stdout" | "stderr"; readonly chunk: string };
-export type ReviewOptions = {
-  readonly onOutput?: (out: ReviewOutput) => void;
-  readonly onHead?: (sha: string) => void;
-  /** A line while the reviewer is still running; defaults to stderr so a foreground review is never silent. */
-  readonly onProgress?: (line: string) => void;
-  /** Overrides the ceiling's wall clock and the 30-minute silence guard for one run (tests, a longer hook). */
-  readonly timeoutMs?: number;
-  readonly idleMs?: number;
-  readonly progressMs?: number;
-  readonly onSpawn?: (pid: number | undefined) => void;
-};
+export type { ReviewOptions, ReviewOutput };
 
 /** Runs a fresh, non-interactive reviewer session pinned to the PR head and records its verdict as a receipt. */
 export async function review(
@@ -62,6 +52,12 @@ export async function review(
   const release = d.store.lockReceipt(pr.id, sha, d.now());
   if (!release) throw new Refusal(`a review or merge is already in progress at head ${sha.slice(0, 12)}`);
   let sandbox: ReviewSandbox | undefined;
+  let reviewerPid: number | undefined;
+  try {
+    sweepReviewSandboxOrphans(d.store.root);
+  } catch (e) {
+    process.stderr.write(`dori: review sandbox orphan sweep failed: ${e instanceof Error ? e.message : String(e)}\n`);
+  }
   try {
     // Clear first: an in-flight, interrupted or failed attempt at this head must never stay merge-eligible.
     d.store.clearReceipt(pr.id, sha);
@@ -129,7 +125,10 @@ export async function review(
       ...(reviewerEnv === undefined ? {} : { env: reviewerEnv }),
       ...(callbacks ?? {}),
       ...(stdin === undefined ? {} : { stdin }),
-      ...(opts.onSpawn === undefined ? {} : { onSpawn: (p) => opts.onSpawn?.(p.pid) }),
+      onSpawn: (p) => {
+        reviewerPid = p.pid;
+        opts.onSpawn?.(p.pid);
+      },
     });
     let cmd: string;
     let argv: readonly string[];
@@ -167,17 +166,10 @@ export async function review(
     const keep = (name: string, text: string): void => {
       if (text.trim() !== "") captured.push(`--- ${name} ---\n${text}`);
     };
-    const saveOutput = (text: string, suffix: string, full = false): string => {
-      const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.${suffix}.txt`;
-      const path = join(d.store.root, "receipts", name);
-      const body = full ? capReviewText(text) : text.split(/\r?\n/).slice(-200).join("\n");
-      writeFileSync(path, body, { flag: "wx", mode: 0o600 });
-      return path;
-    };
     const timeoutError = (name: string, out: ReviewTimeout): Error => {
       const current = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
       const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
-      const diagnostic = partial === "" ? undefined : saveOutput(partial, "timeout", true);
+      const diagnostic = partial === "" ? undefined : saveReviewOutput(d, pr.id, sha, partial, "timeout", true);
       recordStoppedReview(d, pr.id, sha, hook ? "hook" : (model ?? "default"), name, out, diagnostic);
       const saved = diagnostic === undefined ? "" : `; partial output saved to ${diagnostic}`;
       const orphan =
@@ -209,7 +201,7 @@ export async function review(
     const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;
     const scan = scanVerdicts(answered.stdout);
     if (answered.code !== 0 || scan.kind !== "verdict") {
-      const diagnostic = saveOutput(out, "noverdict");
+      const diagnostic = saveReviewOutput(d, pr.id, sha, out, "noverdict");
       const reason =
         answered.code !== 0
           ? `reviewer exited ${answered.code}${answered.stderr.trim() ? `: ${answered.stderr.trim()}` : ""}`
@@ -220,14 +212,7 @@ export async function review(
     }
     const verdict = scan.verdict;
     const full = answered.stdout;
-    const reviewPath = reviewTextPath(d.store.root, pr.id, sha);
-    try {
-      mkdirSync(join(d.store.root, "receipts"), { recursive: true });
-      writeFileSync(reviewPath, capReviewText(full), { mode: 0o600 });
-    } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
-      process.stderr.write(`dori: could not save the full reviewer output to ${reviewPath} (${why})\n`);
-    }
+    saveReviewReceiptText(d, pr.id, sha, full);
     d.store.saveReceipt({
       pr: pr.id,
       sha,
@@ -239,7 +224,25 @@ export async function review(
     d.usage.record({ name: "dori.review_completed", verdict });
     return { verdict, sha };
   } finally {
-    if (sandbox !== undefined) removeReviewSandbox(sandbox.dir);
+    await waitForReviewerExit(d, reviewerPid);
+    if (sandbox !== undefined) {
+      let cleanup: ReviewSandboxCleanup;
+      try {
+        cleanup =
+          opts.cleanupSandbox?.(d.store.root, sandbox.dir, pr.id) ??
+          cleanupReviewSandbox(d.store.root, sandbox.dir, pr.id);
+      } catch (e) {
+        cleanup = {
+          removed: false,
+          path: sandbox.dir,
+          error: e instanceof Error ? e.message : String(e),
+        };
+      }
+      if (!cleanup.removed) {
+        const line = `dori: review sandbox cleanup deferred for ${pr.id}: ${cleanup.path} (${cleanup.error ?? "unknown error"})`;
+        (opts.onProgress ?? ((message: string) => process.stderr.write(`${message}\n`)))(line);
+      }
+    }
     release();
   }
 }
