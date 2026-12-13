@@ -2,37 +2,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { dutyTick } from "../src/duty.ts";
-import { startLane } from "../src/lanes.ts";
-import { clearRemoteFileCache } from "../src/remote-fs.ts";
 import { parseRemoteReport, remoteReportPath } from "../src/remote-report.ts";
-import { setup } from "./harness-setup.ts";
-
-const MACHINE = "macbox";
-const HOME = "/Users/lane";
-const REMOTE_ID = `${MACHINE}/t1`;
-const ANSWER = "The answer.\nr1 served\nr2 unmet: no key";
-const READY = `status: ready\nevidence: commit abc123\nevidence: docs/x.md\n\n${ANSWER}`;
-
-/** What `hc exec --on macbox` prints: the home probe, the report file, and nothing for the checkout stamp. */
-function reader(file: string | undefined) {
-  return (args: readonly string[]): string | undefined => {
-    const joined = args.join(" ");
-    if (joined.includes('printf %s "$HOME"')) return HOME;
-    if (joined.includes(`${HOME}/dori-reports/`))
-      return file === undefined ? undefined : Buffer.from(file).toString("base64");
-    return "";
-  };
-}
-
-async function remoteLane(key = "remote-lane") {
-  const s = setup();
-  const lane = await startLane(s.d, key, s.brief, { cwd: `${HOME}/work`, machine: MACHINE });
-  const terminal = s.w.hc.terminals.get(REMOTE_ID)!;
-  terminal.status = { state: "working", app: "omo" };
-  terminal.screen = "## Progress\n reading the fixture";
-  clearRemoteFileCache();
-  return { ...s, lane };
-}
+import { ANSWER, READY, REMOTE_ID, reader, remoteLane } from "./remote-report-setup.ts";
 
 describe("a remote lane's report file", () => {
   test("the path is under the lane's own home and the key names the file", () => {
@@ -124,6 +95,58 @@ describe("duty pulls a remote lane's report", () => {
     await dutyTick(d);
     expect(lead.received.filter((m) => m.startsWith("[REMOTE remote-lane]"))).toHaveLength(1);
     expect(d.store.lane("remote-lane")!.status).toBe("working");
+  });
+
+  test("a ready lane's changed report file is delivered again as an update, in one line", async () => {
+    const { w, d, lead } = await remoteLane();
+    w.hc.knobs.execStdout = reader(READY);
+    await dutyTick(d);
+    const REVISED = `status: ready\nevidence: commit def456\n\n${ANSWER}\n\nrevised after the gate blocked`;
+    w.hc.knobs.execStdout = reader(REVISED);
+    const events = await dutyTick(d);
+    expect(events).toContainEqual({ lane: "remote-lane", action: "remote-ready" });
+    const record = d.store.lane("remote-lane")!;
+    expect(record.status).toBe("ready");
+    expect(record.final?.evidence).toEqual(["commit def456"]);
+    expect(record.final?.text).toContain("revised after the gate blocked");
+    expect(record.remoteReport).toBeDefined();
+    expect(record.log.some((e) => e.kind === "ready" && e.text.startsWith("(update)"))).toBe(true);
+    const updates = lead.received.filter((m) => m.startsWith("[READY remote-lane] (update)"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toContain("revised after the gate blocked");
+  });
+
+  test("a lane that reported waiting, then READY, then edited its file is picked up again", async () => {
+    const { w, d, lead } = await remoteLane();
+    w.hc.knobs.execStdout = reader("status: waiting\n\nWAITING: CI is red");
+    await dutyTick(d);
+    expect(d.store.lane("remote-lane")!.status).toBe("waiting");
+    w.hc.knobs.execStdout = reader(READY);
+    await dutyTick(d);
+    expect(d.store.lane("remote-lane")!.status).toBe("ready");
+    w.hc.knobs.execStdout = reader(`${READY}\n\nsecond thought`);
+    expect(await dutyTick(d)).toContainEqual({ lane: "remote-lane", action: "remote-ready" });
+    expect(d.store.lane("remote-lane")!.final?.text).toContain("second thought");
+    expect(lead.received.filter((m) => m.startsWith("[READY remote-lane] (update)"))).toHaveLength(1);
+  });
+
+  test("a lost or done lane's report file is never pulled", async () => {
+    for (const status of ["lost", "done"] as const) {
+      const key = `remote-${status}`;
+      const { w, d, lead } = await remoteLane(key);
+      w.hc.knobs.execStdout = reader(READY);
+      await dutyTick(d);
+      const closed = d.store.lane(key)!;
+      closed.status = status;
+      d.store.saveLane(closed);
+      const lines = lead.received.length;
+      w.hc.knobs.execStdout = reader(`${READY}\n\nlate edit`);
+      const events = await dutyTick(d);
+      expect(events.some((e) => e.lane === key && e.action.startsWith("remote-"))).toBe(false);
+      expect(d.store.lane(key)!.status).toBe(status);
+      expect(d.store.lane(key)!.final?.text).toBe(ANSWER);
+      expect(lead.received.slice(lines).filter((m) => m.includes("late edit"))).toHaveLength(0);
+    }
   });
 
   test("an unreachable machine is no report: the lane is untouched and the pass goes on", async () => {

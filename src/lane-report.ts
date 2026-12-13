@@ -53,12 +53,18 @@ export async function ready(
   const unread = unreadRefusal(d, key);
   if (unread) throw new Refusal(unread);
   const now = d.now();
+  // A report recorded while the lane is already READY is an update, not a refusal: a remote lane that fixed its answer
+  // after the gate blocked rewrites its file. The status stays ready, the final answer is replaced, and the log and
+  // the lead line say why and when.
+  const update = lane.status === "ready";
   lane.status = "ready";
   lane.final = { text, evidence: [...evidence], at: now };
   lane.lastActivityAt = now;
-  lane.log.push({ at: now, kind: "ready", text });
+  lane.log.push({ at: now, kind: "ready", text: update ? `(update) ${text}` : text });
   d.store.saveLane(lane);
-  const sent = await settled(tellLead(d, `[READY ${key}] ${text}\nevidence: ${evidence.join(" ")}`, key));
+  const sent = await settled(
+    tellLead(d, `[READY ${key}]${update ? " (update)" : ""} ${text}\nevidence: ${evidence.join(" ")}`, key),
+  );
   void runHook(d, "onReady", { key, text, evidence: evidence.join(" ") });
   d.usage.record({
     name: "dori.lane_ready",
