@@ -59,6 +59,7 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               after 60s; memory, never a clock, limits the count
   dori review --job <id>                      the background reviewer's worker (started in its own session)
   dori review --list                          active and recent jobs; finished rows/logs are pruned (20 kept, 7 days)
+  dori review --sweep-sandboxes                retry orphaned locked review sandboxes
   dori review <owner/repo#N> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E
                                              record a review done elsewhere as the PR receipt (no child process)
   dori review <lane-key> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E [--summary S]
