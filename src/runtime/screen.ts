@@ -40,44 +40,42 @@ function composerLines(screen: string): { readonly lines: readonly string[]; rea
   return { lines, input: lines.findLastIndex((line) => line.startsWith("❯")) };
 }
 
-/** How far above the input row its top border can be: a draft wraps inside the box, never into the transcript. */
-const COMPOSER_REACH = 40;
-
 /** A row of the composer box: a run of dashes, the top border (sometimes carrying a status) or the bottom one. */
 const boxRow = (line: string): boolean => /─{10,}/.test(line);
 
 /**
- * The live composer box: its top border, the draft rows above the input and the input row, to the bottom of the screen.
- * `top` is where the box starts; a screen with no `❯` row has no composer and no box.
+ * The live composer box. `absent`: no `❯` row, so the screen has no composer at all. `unreadable`: the input row's top
+ * border is not on screen, so the rows above the input row cannot be told apart from the draft inside the box.
  */
-function composerBox(screen: string): { readonly lines: readonly string[]; readonly top: number } | undefined {
+type ComposerBox =
+  | { readonly state: "box"; readonly lines: readonly string[]; readonly top: number }
+  | { readonly state: "absent"; readonly lines: readonly string[] }
+  | { readonly state: "unreadable"; readonly lines: readonly string[] };
+
+function composerBox(screen: string): ComposerBox {
   const { lines, input } = composerLines(screen);
-  if (input < 0) return undefined;
-  let top = input;
-  for (let i = input - 1; i >= 0 && input - i <= COMPOSER_REACH; i--) {
-    if (boxRow(lines[i] ?? "")) {
-      top = i;
-      break;
-    }
-  }
-  return { lines, top };
+  if (input < 0) return { state: "absent", lines };
+  const top = lines.slice(0, input).findLastIndex(boxRow);
+  return top < 0 ? { state: "unreadable", lines } : { state: "box", lines, top };
 }
 
 /**
  * The rows of a pane that are not part of omo's composer: its box, the draft inside it, and the footer below it.
  * Delivery confirmation reads only these. Text that sits in the draft proves nothing was submitted, so the composer can
- * never confirm an inject the TUI swallowed (the swallowed-inbound failure of 2026-12-06).
+ * never confirm an inject the TUI swallowed (the swallowed-inbound failure of 2026-12-06). Empty when the box's top
+ * border is off screen: the rows above the input row cannot be told from the draft there, and a draft row is never
+ * evidence, so such a pane proves nothing rather than counting its whole upper screen as transcript.
  */
 export function outsideComposer(screen: string): readonly string[] {
   const box = composerBox(screen);
-  const lines = screen.split("\n").map((line) => line.trimEnd());
-  return box === undefined ? lines : lines.slice(0, box.top);
+  if (box.state === "unreadable") return [];
+  return box.state === "absent" ? box.lines : box.lines.slice(0, box.top);
 }
 
 /** The draft inside the composer box, borders and footer left out: text an earlier inject typed and did not submit. */
 export function composerDraft(screen: string): string {
   const box = composerBox(screen);
-  if (box === undefined) return "";
+  if (box.state !== "box") return "";
   return box.lines
     .slice(box.top)
     .filter((line) => !boxRow(line))

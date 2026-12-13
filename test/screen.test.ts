@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { flushInbox, send } from "../src/inbox.ts";
+import { outsideComposer } from "../src/runtime/screen.ts";
+import { Runtimes } from "../src/runtime/registry.ts";
+import type { SessionRuntime } from "../src/runtime/types.ts";
 import { World, href } from "./fake.ts";
 
 // Real omo screens captured with `herdr pane read --source recent`, sanitized (titles, costs, ids, paths replaced).
@@ -159,5 +162,62 @@ describe("delivery to a lane pane", () => {
     ]);
     expect(await flushInbox(d, href("w1:p2"))).toBe("held");
     expect(pane.received).toEqual([]);
+  });
+});
+
+const BORDER = "─".repeat(60);
+
+/**
+ * A pane's composer box with `draft` rows above its input row, the rows `composerDraft` reads as the draft. `top` omits
+ * the box's border, as a pane scrolled past it shows. The pane's transcript stays above the box.
+ */
+const boxed = (draft: readonly string[], top = true): string =>
+  [" an earlier turn", ...(top ? [BORDER] : []), ...draft, "❯", BORDER, "~/w • CH99%"].join("\n");
+
+/** A runtime with no transcript that shows `before`, then `after` once an inject was typed into its composer. */
+function drafting(before: string, after: string) {
+  let screen = before;
+  const rt: SessionRuntime = {
+    kind: "herdr",
+    self: () => undefined,
+    createGroup: async (label) => label,
+    create: async () => {
+      throw new Error("create is not used");
+    },
+    start: async () => {},
+    list: async () => [],
+    probe: async () => ({ status: "idle", shellInFront: false }),
+    read: async () => screen,
+    deliver: async () => {
+      screen = after;
+      return { kind: "delivered" };
+    },
+    submitTyped: async () => "submitted",
+    typeIntoShell: async () => false,
+    keys: async () => {},
+    close: async () => {},
+  };
+  const w = new World();
+  const d = { ...w.deps(), runtimes: new Runtimes("herdr", () => rt) };
+  const ref = href("w1:p9");
+  d.store.enqueue(ref, { at: w.clock, from: "cli", text: "INBOUND needle ten" });
+  return { d, ref };
+}
+
+describe("a composer the pane cannot show is never evidence", () => {
+  test("a draft longer than the old 40-row reach does not confirm the body", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
+    const { d, ref } = drafting(boxed(rows), boxed([...rows, " INBOUND needle ten"]));
+    expect(await flushInbox(d, ref)).toBe("queued");
+    expect(d.store.queued(ref).map((m) => m.text)).toEqual(["INBOUND needle ten"]);
+  });
+
+  test("an input row whose box top is not on screen confirms nothing", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
+    const after = boxed([...rows, " INBOUND needle ten"], false);
+    expect(after).toContain("INBOUND needle ten");
+    expect(outsideComposer(after)).toEqual([]);
+    const { d, ref } = drafting(boxed(rows, false), after);
+    expect(await flushInbox(d, ref)).toBe("queued");
   });
 });
