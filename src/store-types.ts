@@ -50,6 +50,9 @@ export type Lane = {
   watch?: LaneWatch;
   /** The remote report file's digest the duty loop already recorded, so one file is recorded once. */
   remoteReport?: { digest: string; at: number };
+  /** Since when the duty loop could read neither the pane nor a file stamp, and whether the lead has been told. */
+  blindSince?: number;
+  blindAlerted?: boolean;
   log: {
     at: number;
     kind:

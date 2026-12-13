@@ -40,6 +40,15 @@ describe("the verdict is read from the pane's bottom", () => {
     expect(scanVerdicts(report, VERDICT_TAIL_LINES).kind).toBe("none");
   });
 
+  test("an earlier verdict with a later line above it still stands when nothing follows it", () => {
+    expect(scanVerdicts("VERDICT: BLOCK\n\nVERDICT: CLEAR")).toEqual({ kind: "verdict", verdict: "CLEAR" });
+  });
+
+  test("a verdict with anything still under it is treated as no answer at all", () => {
+    expect(scanVerdicts("no findings\nVERDICT: CLEAR\nUnverified: the retry path").kind).toBe("none");
+    expect(scanVerdicts("no findings\nVERDICT: CLEAR\n  VERDICT: BLOCK").kind).toBe("none");
+  });
+
   test("a review that cites a verdict but never prints one writes no receipt", async () => {
     const { w, d } = setup();
     gh(w);

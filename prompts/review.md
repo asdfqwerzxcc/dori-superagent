@@ -25,4 +25,5 @@ Then print exactly one final line, at the start of the line, with <CLEAR|BLOCK> 
 VERDICT: <CLEAR|BLOCK>
 Use CLEAR when there is no HIGH or MEDIUM finding, BLOCK otherwise.
 An entire final line may be wrapped in markdown emphasis only when nothing follows the value; a short reason may follow an unemphasised verdict.
+Nothing may come after the verdict: the last non-empty line of your answer is the only line read, and a verdict with anything under it is treated as no verdict at all.
 Do not modify any files and do not touch GitHub; everything you need is above or in your working directory.

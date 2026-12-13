@@ -109,14 +109,15 @@ least one). LOW notes on a CLEAR review make the `CLEAR/NOTES` outcome; the merg
 never blocks and a HIGH or MEDIUM finding never clears. `prompts/review.md` and `prompts/review-lane.md` are the source
 of truth.
 
-The collector reads only the bottom of a reviewer's output: the last 80 lines, where an answer puts its final line. A
-reviewer that quotes its prompt or repeats an earlier verdict higher up is not read as answering with it, and both
-prompts end in `VERDICT: <CLEAR|BLOCK>` — a placeholder, never a finished verdict line — so an echo of the instructions
-cannot be mistaken for one. When a reviewer finishes a turn with no usable verdict (none, or two that disagree), the
-background worker restarts it once in a fresh process and reads the bottom of that run too; a second silence records the
-job as `failed` with `no verdict after 2 attempts` and writes no receipt, and `attempts: 2` stays on the job row. A
-reviewer that exits non-zero or is stopped at its deadline is not restarted: those are provider and guard failures, and
-they already have their own error.
+The collector reads only the answer's last non-empty line, inside the last 80 lines of output: a reviewer that quotes
+its prompt or repeats an earlier verdict higher up is not read as answering with it, and a verdict with anything still
+under it is no answer at all (the reviewer is restarted once, then recorded failed). Both prompts end in
+`VERDICT: <CLEAR|BLOCK>` — a placeholder, never a finished verdict line — so an echo of the instructions cannot be
+mistaken for one, and the prompt says nothing may follow the verdict. When a reviewer finishes a turn with no usable
+verdict, the background worker restarts it once in a fresh process and reads the bottom of that run too; a second
+silence records the job as `failed` with `no verdict after 2 attempts` and writes no receipt, and `attempts: 2` stays on
+the job row. A reviewer that exits non-zero or is stopped at its deadline is not restarted: those are provider and guard
+failures, and they already have their own error.
 
 `state/reviews/jobs/<job>.json` holds the job (`starting`, `running`, `done`, `failed`), the worker pid and start time,
 the last output line, the bytes captured, the total deadline (`deadlineMs`, `deadlineAt`), the 30-minute idle guard, the

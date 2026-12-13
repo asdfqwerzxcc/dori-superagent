@@ -136,6 +136,8 @@ git log --oneline refs/remotes/box2/fix-login
   없다: 파일 보고가 결과의 경로다.
 - 원격 레인의 파일 증거(체크아웃의 파일 수·최신 mtime)는 그 머신에서 `hc exec`로 읽고 45초 캐시한다. 머신에 닿지
   못하거나 팬 화면을 읽지 못하면 그것은 증거 없음이며, 정지 판정의 근거가 되지 않는다.
+- 팬도 파일 스탬프도 읽지 못하는 레인이 working-stale 창(5분)을 넘기면 duty가 리드에게 `[BLIND <key>]`를 한 번
+  보낸다: 읽을 수 없는 것이 유령을 영원히 가리지는 않는다.
 - 원격 머신에 별도 `DORI_HOME`이 있으면 그쪽 `dori` 상태(레인·영수증)는 로컬과 다르다. 결과의 단일 출처는 git이다.
 - 윈도우 대상에는 `PowerShell`이 있어야 한다(윈도우 기본 포함). 원격 명령은 `powershell -NoProfile -EncodedCommand <base64>` 한 줄로 보내
   인용부호·`&&`·`%VAR%`가 셸에 전혀 해석되지 않는다. 그래서 sshd 기본 셸이 `cmd`든 `PowerShell`이든 동일하게 동작한다.

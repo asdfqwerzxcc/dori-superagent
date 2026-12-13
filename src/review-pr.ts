@@ -205,9 +205,7 @@ export async function review(
       const reason =
         answered.code !== 0
           ? `reviewer exited ${answered.code}${answered.stderr.trim() ? `: ${answered.stderr.trim()}` : ""}`
-          : scan.kind === "ambiguous"
-            ? `reviewer printed conflicting verdicts (${scan.values.join(" and ")})`
-            : "reviewer printed no VERDICT line";
+          : "reviewer printed no VERDICT line as its last non-empty line";
       const message = `${reason}; no receipt written; reviewer output saved to ${diagnostic}`;
       throw answered.code === 0 ? new ReviewNoVerdictError(message) : new Error(message);
     }

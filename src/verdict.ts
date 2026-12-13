@@ -1,9 +1,9 @@
 type Verdict = "CLEAR" | "BLOCK";
-type VerdictScan = { kind: "none" } | { kind: "verdict"; verdict: Verdict } | { kind: "ambiguous"; values: Verdict[] };
+type VerdictScan = { kind: "none" } | { kind: "verdict"; verdict: Verdict };
 
 /**
  * How much of the end of a reviewer's output may decide: the pane's bottom, not its history. A reviewer that quotes its
- * prompt or an earlier verdict near the top cannot be read as answering with it, and the final line is what counts.
+ * prompt or an earlier verdict higher up cannot be read as answering with it.
  */
 export const VERDICT_TAIL_LINES = 80;
 
@@ -16,18 +16,26 @@ const EMPHASISED_VERDICT = /^VERDICT\s*:\s*(CLEAR|BLOCK)$/;
 /** A bullet, list, or blockquote marker never introduces a verdict, even when its mark could pass as emphasis. */
 const MARKER = /^\s*(?:[-+]|\*|\d+[.)]|>)\s/;
 
+/** One line as an answer: column zero, outside a fence, and one of the two accepted shapes. */
+function verdictOf(raw: string): Verdict | undefined {
+  if (MARKER.test(raw) || /^\s/.test(raw)) return undefined;
+  const plain = PLAIN_VERDICT.exec(raw);
+  if (plain !== null) return plain[1] as Verdict;
+  const emphasis = EMPHASISED_VERDICT.exec(raw.replace(/[`*_]/g, "").trim());
+  return emphasis !== null && /[`*_]/.test(raw) ? (emphasis[1] as Verdict) : undefined;
+}
+
 /**
- * Two compatible shapes: the original column-zero `VERDICT: CLEAR|BLOCK` line (trailing rationale included), and a
- * whole line that is only that verdict wrapped in markdown emphasis or backticks. Indented lines, bullets, blockquotes
- * and fenced examples never count. Plain lines keep legacy last-match; plain and emphasised lines that disagree are
- * ambiguous and write no receipt. `tailLines` limits the scan to the last non-empty lines, the pane's bottom.
+ * The verdict is the answer's last non-empty line, inside the last `tailLines` lines. Everything above is scrollback:
+ * an echoed prompt, a quoted earlier verdict or a reviewer's own reasoning can never decide, and a reviewer that puts
+ * anything after its verdict has not answered — that is a verdict-less turn, which the caller restarts once and then
+ * records as failed rather than guessing.
  */
-export function scanVerdicts(stdout: string, tailLines = Number.POSITIVE_INFINITY): VerdictScan {
-  const plain: Verdict[] = [];
-  const emphasised: Verdict[] = [];
+export function scanVerdicts(stdout: string, tailLines = VERDICT_TAIL_LINES): VerdictScan {
+  const all = stdout.split(/\r?\n/);
+  const window = Number.isFinite(tailLines) && tailLines > 0 ? all.slice(-Math.max(1, tailLines)) : all;
   let fence: string | undefined;
-  const lines = stdout.split(/\r?\n/);
-  const window = Number.isFinite(tailLines) && tailLines > 0 ? lines.slice(-Math.max(1, tailLines)) : lines;
+  let answer: string | undefined;
   for (const raw of window) {
     const mark = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1];
     if (mark) {
@@ -36,21 +44,9 @@ export function scanVerdicts(stdout: string, tailLines = Number.POSITIVE_INFINIT
       else if (mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
       continue;
     }
-    if (fence !== undefined || MARKER.test(raw) || /^\s/.test(raw)) continue;
-    const p = PLAIN_VERDICT.exec(raw);
-    if (p) {
-      plain.push(p[1] as Verdict);
-      continue;
-    }
-    const e = EMPHASISED_VERDICT.exec(raw.replace(/[`*_]/g, "").trim());
-    if (e && /[`*_]/.test(raw)) emphasised.push(e[1] as Verdict);
+    if (raw.trim() === "") continue;
+    answer = fence === undefined ? raw : undefined;
   }
-  if (plain.length === 0 && emphasised.length === 0) return { kind: "none" };
-  if (emphasised.length === 0) return { kind: "verdict", verdict: plain.at(-1)! };
-  if (plain.length === 0) {
-    const values = [...new Set(emphasised)];
-    return values.length === 1 ? { kind: "verdict", verdict: values[0]! } : { kind: "ambiguous", values };
-  }
-  const values = [...new Set([...plain, ...emphasised])];
-  return values.length === 1 ? { kind: "verdict", verdict: values[0]! } : { kind: "ambiguous", values };
+  const verdict = answer === undefined ? undefined : verdictOf(answer);
+  return verdict === undefined ? { kind: "none" } : { kind: "verdict", verdict };
 }
