@@ -59,10 +59,10 @@ describe("dori up: supervised units", () => {
       return 0;
     });
     expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "split")).toHaveLength(0);
-    expect(JSON.parse(readFileSync(join(root, "roles.json"), "utf8"))).toEqual({ lead: "w1:p2", duty: "w1:p3" });
+    expect(JSON.parse(readFileSync(join(root, "roles.json"), "utf8"))).toEqual({ lead: "w1:p2" });
     // Only the supervisor beats in this fixture: the missing watchdog is exactly what the ensure call must start.
     expect(w.superviseCalls).toEqual([{ startMissing: true, hasLog: true }]);
-    expect(out).toStartWith("UP loops are supervised; skipping the loop panes (lead+duty only)\n");
+    expect(out).toStartWith("UP loops are supervised; not opening a second duty (duty=restarting)\n");
     expect(out).toContain("ensure-up=off");
     expect(out).toContain("units=panes");
   });
@@ -162,7 +162,7 @@ describe("dori up: healing a dead watchdog", () => {
     expect(out).toStartWith("UP lead alive; ensuring units only (lead=w1:p1) units=panes");
   });
 
-  test("lead dead with a live supervisor: the new lead and duty still open and the dead watchdog starts", async () => {
+  test("lead dead with a live supervisor: a new lead opens, no second duty, and the dead watchdog starts", async () => {
     const w = new World();
     const d = w.deps();
     const root = d.store.root;
@@ -186,8 +186,38 @@ describe("dori up: healing a dead watchdog", () => {
       await up(real, "/w");
       return 0;
     });
-    expect(d.store.roles()).toEqual({ lead: href("w1:p2"), duty: href("w1:p3") });
+    expect(d.store.roles()).toEqual({ lead: href("w1:p2") });
     expect(spawned.map((entry) => entry.replaceAll("\\", "/").split("/").at(-1))).toEqual(["watchdog.ts"]);
-    expect(out).toContain("UP runtime=herdr lead=w1:p2 duty=w1:p3 loops=supervised");
+    expect(out).toContain("UP runtime=herdr lead=w1:p2 duty=supervised(restarting) loops=supervised");
+  });
+
+  test("a live supervisor with a running duty unit: dori up opens the lead only and reports that pid", async () => {
+    const w = new World();
+    const d = w.deps();
+    const root = d.store.root;
+    mkdirSync(stateDir(root), { recursive: true });
+    const at = Date.now();
+    const startedAt = processStartTimeMs(process.ppid) ?? at;
+    beat(root, "supervisor-heartbeat");
+    beat(root, "gateway-watchdog-heartbeat");
+    writeSupervisorRecord(root, {
+      name: "supervisor",
+      pid: process.ppid,
+      startedAt,
+      units: [{ name: "duty", pid: process.ppid, at, startedAt }],
+      at,
+    });
+    const { out } = await captureIo(async () => {
+      await up(d, "/w");
+      return 0;
+    });
+    const runs = w.calls
+      .filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "run")
+      .map((c) => String(c.argv.at(-1)));
+    expect(runs.some((command) => command.includes("duty.md"))).toBe(false);
+    expect(runs.some((command) => command.includes("duty --interval"))).toBe(false);
+    expect(d.store.roles()).toEqual({ lead: href("w1:p2") });
+    expect(out).toContain("not opening a second duty (duty=pid=");
+    expect(out).toContain(`duty=supervised(pid=${process.ppid})`);
   });
 });

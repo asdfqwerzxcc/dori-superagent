@@ -178,7 +178,12 @@ describe("duty loop", () => {
     } finally {
       console.log = log;
     }
-    expect(lines).toEqual(["DUTY STOPPED", "DUTY stopped: maintenance", "stopped: maintenance"]);
+    expect(lines).toEqual([
+      "DUTY STOPPED",
+      "DUTY stopped: maintenance",
+      "DUTY stopped: maintenance instances=0",
+      "DUTY lock none",
+    ]);
     expect(lead.received).toEqual([]);
     expect(d.store.lane("quiet")!.nudges).toBe(0);
     expect(d.store.stop()).toBeUndefined();

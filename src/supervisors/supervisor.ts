@@ -7,27 +7,21 @@ import { PLUGINS } from "../plugins/registry.ts";
 import { startLegacyCleanup } from "../plugins/legacy.ts";
 import { pluginRunEntry } from "../plugins/plugin.ts";
 import { isPluginEnabled, removePluginRecord, writePluginRecord } from "../plugins/state.ts";
+import { waitDutyFree } from "../duty-instance.ts";
 import { claimSupervisor, killTree } from "../supervisor-run.ts";
 import { processStartTimeMs } from "../process-liveness.ts";
 import { pidAlive, stateDir, writeSupervisorRecord, type UnitRecord } from "../supervisors.ts";
-import { CORE_UNITS, type CoreName } from "./core-units.ts";
+import { CORE_UNITS, unitSpecs, type Unit } from "./core-units.ts";
 import { unitPaneLayer } from "./unit-mode.ts";
 import type { PaneUnit, PlacedUnit } from "./panes.ts";
 import { runPluginUnit } from "./plugins.ts";
 import { spawnPluginChild } from "./plugin-spawn.ts";
 import { paneCommand, runUnitInPane } from "./units.ts";
-import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS, loopArgs, readLoopCaps, type LoopCaps } from "../loop-caps.ts";
+import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS, readLoopCaps, type LoopCaps } from "../loop-caps.ts";
 const RESTART_MS = 5_000;
 const BEAT_MS = 30_000;
 
 const ORDER: readonly string[] = [...CORE_UNITS, ...PLUGINS.map((p) => p.name)];
-
-type Unit = {
-  readonly name: CoreName;
-  readonly entry: (home: string, cli: string) => string;
-  readonly args: readonly string[];
-  readonly log: "gateway" | "loops";
-};
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -101,11 +95,7 @@ export async function runSupervisor(): Promise<never> {
     program: process.execPath,
   });
 
-  const specs: readonly Unit[] = [
-    { name: "discord-gateway", entry: (h) => join(h, "bin", "discord-gateway.ts"), args: [], log: "gateway" },
-    { name: "duty", entry: () => cli, args: ["duty", "--interval", "60"], log: "loops" },
-    { name: "loop", entry: () => cli, args: loopArgs(loopCaps, ["loop"]), log: "loops" },
-  ];
+  const specs: readonly Unit[] = unitSpecs(cli, loopCaps);
 
   const runHeadless = async (spec: Unit): Promise<never> => {
     for (;;) {
@@ -242,7 +232,17 @@ export async function runSupervisor(): Promise<never> {
   };
 
   log(`SUPERVISED ready units=${ORDER.join(",")} cli=${cli} ppid=${process.ppid}`);
-  for (const spec of specs) startCore(spec);
+  for (const spec of specs) {
+    if (spec.name !== "duty") {
+      startCore(spec);
+      continue;
+    }
+    // A duty an older supervisor or a pane left behind keeps its lock: wait for it, never spawn a second loop beside it.
+    void waitDutyFree(home, { log, sleep }).then(
+      () => startCore(spec),
+      (e: unknown) => log(`SUPERVISED duty_wait_failed reason=${e instanceof Error ? e.message : String(e)}`),
+    );
+  }
   await new Promise<never>(() => {});
   throw new Error("unreachable");
 }

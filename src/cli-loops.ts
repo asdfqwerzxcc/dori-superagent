@@ -7,13 +7,14 @@ import {
   reconcileRunningItems,
 } from "./backlog.ts";
 import { need, one, textOf, USAGE, type Args } from "./cli-args.ts";
+import { dutyPids, registerDuty, unregisterDuty } from "./duty-instance.ts";
 import { dutyTick } from "./duty.ts";
 import { requirePlacement } from "./placement.ts";
 import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS } from "./loop-caps.ts";
-import { acquire, release } from "./loop-lock.ts";
+import { acquire, lockHolder, release } from "./loop-lock.ts";
 
 export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<number> {
   if (x === "stop") {
@@ -28,7 +29,20 @@ export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<
   }
   if (x === "status") {
     const stop = d.store.stop("duty");
-    console.log(stop ? `stopped: ${stop.reason}` : "running (no stop file)");
+    // The lock alone lies after a crash: a dead owner's file still says "locked". The registry counts what runs.
+    const pids = dutyPids(d.store.root);
+    const state = stop ? `stopped: ${stop.reason}` : pids.length > 0 ? "running" : "not running";
+    console.log(`DUTY ${state} instances=${pids.length}${pids.length > 0 ? ` pid=${pids.join(",")}` : ""}`);
+    const lock = lockHolder(d.store.lockPath("duty"));
+    if (lock === "missing") console.log("DUTY lock none");
+    else if (lock === "corrupt") console.log("DUTY lock corrupt (the next start reclaims it)");
+    else {
+      const started = lock.startedAt === undefined ? "" : ` started=${new Date(lock.startedAt).toISOString()}`;
+      const held = Math.max(0, Math.round((d.now() - lock.at) / 60_000));
+      console.log(
+        `DUTY lock pid=${lock.pid}${started} held=${held}m${lock.alive ? "" : " stale (owner gone; the next start reclaims it)"}`,
+      );
+    }
     return 0;
   }
   if (x !== undefined) throw new Refusal(`unknown duty command ${x}\n\n${USAGE}`);
@@ -36,10 +50,13 @@ export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<
   // Bun.sleep(NaN) and any Bun.sleep under 1 ms return at once, so a bad value would run duty passes back to back.
   if (!(Number.isFinite(interval) && interval >= 1))
     throw new Refusal("--interval must be a number of seconds, 0.001 or more");
-  // One duty loop per home: two would deliver the same inbox twice and nudge every lane twice.
+  // One duty loop per home: two would deliver the same inbox twice and nudge every lane twice. The lock's owner carries
+  // its OS start time, so a pid the OS reused is not mistaken for a live duty.
   const lock = d.store.lockPath("duty");
   const held = acquire(d, lock);
-  if ("holder" in held) throw new Refusal(`another duty loop runs in this home (${held.holder})`);
+  if ("holder" in held) throw new Refusal(`another duty loop runs in this home; refusing a second (${held.holder})`);
+  // Registered after the lock and removed before it: a status read pairs the lock with the process that owns it.
+  const me = registerDuty(d.store.root, d.now());
   try {
     for (;;) {
       for (const e of await dutyTick(d))
@@ -50,6 +67,7 @@ export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<
       await Bun.sleep(interval);
     }
   } finally {
+    if (me !== undefined) unregisterDuty(d.store.root, me);
     release(d, held.nonce, lock);
   }
   return 0;

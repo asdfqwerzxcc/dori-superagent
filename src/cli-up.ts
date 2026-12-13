@@ -133,12 +133,6 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   }
   const group = lead.group;
   const inGroup = group === undefined ? {} : { group };
-  const duty = await openSession(
-    rt,
-    { name: "duty", role: "duty", container: "tab", cwd, env, ...inGroup },
-    agent("duty.md"),
-  );
-  d.store.setRole("duty", duty);
   const retire = async () => {
     if (!retireOld || previous === undefined || previous.id === lead.id) return;
     try {
@@ -148,14 +142,19 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
       console.log(`UP could not retire ${refText(previous)}: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  // A live supervisor runs duty as its own unit: opening the duty session here would be the second duty the lock exists
+  // to prevent. This path opens the lead only and reports which process owns duty instead.
   if (supervisorAlive(d.store.root)) {
     d.store.clearRole("duty-loop");
     d.store.clearRole("hourly-loop");
-    console.log("UP loops are supervised; skipping the loop panes (lead+duty only)");
+    const supervisor = supervisorHealth(d.store.root).find((h) => h.name === "supervisor");
+    const unit = supervisor?.units.find((u) => u.name === "duty");
+    const dutyUnit = unit === undefined ? "restarting" : `pid=${unit.pid}${unit.alive ? "" : "(dead)"}`;
+    console.log(`UP loops are supervised; not opening a second duty (duty=${dutyUnit})`);
     // The supervisor runs the loops; a dead watchdog beside it is still this path's to start.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
     console.log(
-      `UP runtime=${rt.kind} lead=${refText(lead)} duty=${refText(duty)} loops=supervised ensure-up=${ensureLine(state)} units=${units}`,
+      `UP runtime=${rt.kind} lead=${refText(lead)} duty=supervised(${dutyUnit}) loops=supervised ensure-up=${ensureLine(state)} units=${units}`,
     );
     for (const line of formatSupervised(state.health)) console.log(line);
     showUnitPlacement(d, state, units);
@@ -163,6 +162,12 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     await retire();
     return;
   }
+  const duty = await openSession(
+    rt,
+    { name: "duty", role: "duty", container: "tab", cwd, env, ...inGroup },
+    agent("duty.md"),
+  );
+  d.store.setRole("duty", duty);
   const loop = await openSession(
     rt,
     { name: "duty-loop", role: "duty-loop", container: "split-below", near: duty, cwd, env, ...inGroup },

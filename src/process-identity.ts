@@ -18,3 +18,15 @@ export const processStartTime = (pid: number): number | null => {
   if (ownStartTime === undefined) ownStartTime = readProcessStartTime(pid);
   return ownStartTime;
 };
+
+/**
+ * True when `pid` is alive and is the process that started at `startedAt` (null: no start was recorded, the pid is all
+ * the evidence). An unreadable start time is doubt and counts as the same process: a wrong takeover costs more here
+ * than a stale refusal.
+ */
+export function sameProcess(pid: number, startedAt: number | null, slackMs = 10_000): boolean {
+  if (!pidAlive(pid)) return false;
+  if (startedAt === null) return true;
+  const started = processStartTime(pid);
+  return started === null || Math.abs(started - startedAt) <= slackMs;
+}
