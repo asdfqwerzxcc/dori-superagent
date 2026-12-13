@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { processStartTime } from "../src/process-identity.ts";
 import { review } from "../src/review-pr.ts";
 import { cleanupReviewSandbox, sweepReviewSandboxOrphans, type ReviewSandboxCleanup } from "../src/review-sandbox.ts";
 import type { World } from "./fake.ts";
@@ -62,52 +61,6 @@ describe("dori review sandbox", () => {
 			wait: () => { },
 		});
 		expect(swept.remaining).toBe(1);
-	});
-
-	test("takes over an old lock whose recorded owner is dead and persists the orphan", async () => {
-		const { d } = setup();
-		const reviews = join(d.store.root, "state", "reviews");
-		mkdirSync(reviews, { recursive: true });
-		const dead = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" });
-		const pid = dead.pid;
-		await dead.exited;
-		writeFileSync(join(reviews, "orphan-sandboxes.txt.lock"), JSON.stringify({ pid, startTime: 1, at: 0 }));
-		const result = cleanupReviewSandbox(d.store.root, join(d.store.root, "missing"), "stale-job", {
-			maxAttempts: 1,
-			remove: () => {
-				throw Object.assign(new Error("locked"), { code: "EBUSY" });
-			},
-			now: () => 60_001,
-			orphanLockAttempts: 1,
-			orphanLockDelayMs: 0,
-		});
-		expect(result.removed).toBe(false);
-		expect(readFileSync(join(reviews, "orphan-sandboxes.txt"), "utf8")).toContain("stale-job");
-	});
-
-	test("keeps an orphan in the fallback file when its lock cannot be taken", () => {
-		const { d } = setup();
-		const reviews = join(d.store.root, "state", "reviews");
-		mkdirSync(reviews, { recursive: true });
-		writeFileSync(
-			join(reviews, "orphan-sandboxes.txt.lock"),
-			JSON.stringify({ pid: process.pid, startTime: processStartTime(process.pid), at: Date.now() }),
-		);
-		cleanupReviewSandbox(d.store.root, join(d.store.root, "missing"), "fallback-job", {
-			maxAttempts: 1,
-			remove: () => {
-				throw Object.assign(new Error("locked"), { code: "EBUSY" });
-			},
-			orphanLockAttempts: 1,
-			orphanLockDelayMs: 0,
-		});
-		const swept = sweepReviewSandboxOrphans(d.store.root, {
-			maxAttempts: 1,
-			remove: () => { },
-			orphanLockAttempts: 1,
-			orphanLockDelayMs: 0,
-		});
-		expect(swept).toEqual({ attempted: 1, removed: 1, remaining: 0 });
 	});
 
 	test("a cleanup failure does not erase a completed verdict", async () => {

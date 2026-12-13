@@ -88,9 +88,6 @@ export type ReviewSandboxCleanupOptions = {
 	readonly retryDelayMs?: number;
 	readonly wait?: (ms: number) => void;
 	readonly now?: () => number;
-	readonly orphanLockAttempts?: number;
-	readonly orphanLockDelayMs?: number;
-	readonly afterOrphanLockRename?: (path: string) => void;
 };
 
 const DEFAULT_ATTEMPTS = 5;
