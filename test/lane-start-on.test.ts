@@ -200,7 +200,7 @@ describe("closing a remote lane (r4)", () => {
     expect(d.store.lane("remote-lane")?.status).toBe("dropped");
   });
 
-  test("duty nudges a remote lane with terminal-output instructions and no hub command", async () => {
+  test("duty nudges a remote lane to write its report file, with no hub command", async () => {
     const { w, d, lane } = await startRemote();
     const t = w.hc.terminals.get(REMOTE_ID)!;
     t.status = { state: "working", app: "omo" };
@@ -214,7 +214,8 @@ describe("closing a remote lane (r4)", () => {
     w.clock = lane.createdAt + 10 * 60_000;
     expect(await dutyTick(d)).toContainEqual({ lane: "remote-lane", action: "nudge-1" });
     const nudge = w.hc.sent.at(-1)?.text ?? "";
-    expect(nudge).toContain("terminal output");
+    expect(nudge).toContain("dori-reports/remote-lane.md");
+    expect(nudge).toContain("status: ready");
     expect(nudge).not.toContain("DORI_HOME");
     expect(nudge).not.toContain(`${d.doriCmd} ready`);
     expect(nudge.toLowerCase()).not.toContain("worktree");

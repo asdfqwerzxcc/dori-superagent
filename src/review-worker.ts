@@ -9,6 +9,7 @@ import { HOSTNAME, processStartTime } from "./process-identity.ts";
 import { Refusal } from "./refusal.ts";
 import { reviewIdleFromEnv, reviewTimeoutFromEnv } from "./review-exec.ts";
 import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
+import { ReviewNoVerdictError } from "./review-stopped.ts";
 import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
@@ -123,19 +124,31 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
     const idleMs = opts.idleMs ?? reviewIdleFromEnv();
     persist({ deadlineMs: limitMs, deadlineAt: d.now() + limitMs, idleMs });
-    const result = await review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
-      onOutput,
-      onHead: (sha) => persist({ sha }),
-      onSpawn: (pid) => {
-        if (pid === undefined) return;
-        persist({ reviewerPid: pid });
-        persist({ reviewerStartTime: processStartTime(pid) });
-      },
-      onProgress,
-      timeoutMs: limitMs,
-      idleMs,
-      ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
-      ...(opts.cleanupSandbox === undefined ? {} : { cleanupSandbox: opts.cleanupSandbox }),
+    const run = () =>
+      review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
+        onOutput,
+        onHead: (sha) => persist({ sha }),
+        onSpawn: (pid) => {
+          if (pid === undefined) return;
+          persist({ reviewerPid: pid });
+          persist({ reviewerStartTime: processStartTime(pid) });
+        },
+        onProgress,
+        timeoutMs: limitMs,
+        idleMs,
+        ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
+        ...(opts.cleanupSandbox === undefined ? {} : { cleanupSandbox: opts.cleanupSandbox }),
+      });
+    const result = await run().catch(async (e: unknown) => {
+      if (!(e instanceof ReviewNoVerdictError)) throw e;
+      // A reviewer that ends its turn without a verdict is restarted once, in a fresh process: a silence the first
+      // pane never answered may be the pane, not the diff. A second silence is a failed review, never a pass.
+      onProgress("dori: no verdict as the answer's last line; restarting the reviewer once");
+      persist({ attempts: 2 });
+      return run().catch((again: unknown) => {
+        if (!(again instanceof ReviewNoVerdictError)) throw again;
+        throw new ReviewNoVerdictError(`no verdict after 2 attempts: ${firstLine(again)}`);
+      });
     });
     persist({
       state: "done",

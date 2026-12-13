@@ -54,6 +54,8 @@ export type ReviewRunJob = {
   readonly stopReason?: "verdict" | "timeout" | "stalled" | "killed";
   readonly heartbeatAt?: number;
   readonly sha?: string;
+  /** How many reviewer runs this job asked for: 2 when a verdict-less turn was restarted once. */
+  readonly attempts?: number;
   readonly verdict?: "CLEAR" | "BLOCK";
   readonly error?: string;
   /** The kept partial-output file of a timeout, so a truncated row error still names it. */
@@ -93,6 +95,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.error) &&
     optionalString(job.diagnostic) &&
     optionalNumber(job.reviewerPid) &&
+    optionalNumber(job.attempts) &&
     optionalStartTime(job.reviewerStartTime) &&
     (job.verdict === undefined || job.verdict === "CLEAR" || job.verdict === "BLOCK") &&
     optionalNumber(job.workerPid) &&

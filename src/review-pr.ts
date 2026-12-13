@@ -14,7 +14,7 @@ import {
   type ReviewTimeout,
 } from "./review-exec.ts";
 import { laneReview } from "./review-source.ts";
-import { recordStoppedReview, ReviewTimeoutError } from "./review-stopped.ts";
+import { recordStoppedReview, ReviewNoVerdictError, ReviewTimeoutError } from "./review-stopped.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import {
   REVIEWER_TOOLS,
@@ -205,10 +205,9 @@ export async function review(
       const reason =
         answered.code !== 0
           ? `reviewer exited ${answered.code}${answered.stderr.trim() ? `: ${answered.stderr.trim()}` : ""}`
-          : scan.kind === "ambiguous"
-            ? `reviewer printed conflicting verdicts (${scan.values.join(" and ")})`
-            : "reviewer printed no VERDICT line";
-      throw new Error(`${reason}; no receipt written; reviewer output saved to ${diagnostic}`);
+          : "reviewer printed no VERDICT line as its last non-empty line";
+      const message = `${reason}; no receipt written; reviewer output saved to ${diagnostic}`;
+      throw answered.code === 0 ? new ReviewNoVerdictError(message) : new Error(message);
     }
     const verdict = scan.verdict;
     const full = answered.stdout;

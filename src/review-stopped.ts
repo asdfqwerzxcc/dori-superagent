@@ -18,6 +18,9 @@ export class ReviewTimeoutError extends Error {
   }
 }
 
+/** A reviewer that finished a turn without a usable verdict: the one failure a restart may cure, so it is named. */
+export class ReviewNoVerdictError extends Error {}
+
 export function stopSummary(name: string, out: ReviewTimeout, diagnostic: string | undefined): string {
   return [
     `stopped before a verdict: ${out.stopReason} after ${duration(out.elapsedMs)}` +

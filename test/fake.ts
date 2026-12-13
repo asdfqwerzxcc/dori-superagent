@@ -10,14 +10,15 @@ import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
 import { isSandboxGit } from "./fake-sandbox-git.ts";
-import { echoTurn, omoPane, paneScreen, type Pane, paneList } from "./fake-panes.ts";
+import { echoTurn, omoPane, type Pane } from "./fake-panes.ts";
+import { herdrCall } from "./fake-herdr-exec.ts";
 import { recorderFor } from "./fake-usage.ts";
 import { tempDir } from "./temp-registry.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
 export type { Pane };
-export { echoTurn, omoPane, paneScreen };
+export { echoTurn, omoPane };
 
 export class World {
   panes = new Map<string, Pane>();
@@ -31,7 +32,7 @@ export class World {
   promptFails = new Map<string, string>();
   /** pane id -> called with the 1-based count of `pane get` calls for that pane, before it answers */
   getHook = new Map<string, (n: number) => void>();
-  private gets = new Map<string, number>();
+  readonly gets = new Map<string, number>();
   /** `pane process-info` fails (exit 1) for every pane */
   processInfoFails = false;
   /** Every `pane read` fails (exit 1): a pane whose screen cannot be read at all. */
@@ -126,93 +127,7 @@ export class World {
       options?.onSpawn?.({ kill: () => {} });
       return { stderr: "", ...(await this.reviewer(argv, options)) };
     }
-    const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });
-    const [group, verb, id] = argv;
-    if (group === "pane" && verb === "process-info") {
-      const target = this.panes.get(String(argv[3]));
-      if (!target || this.processInfoFails) return { code: 1, stdout: "", stderr: "process-info failed" };
-      const fg = target.foreground ?? (target.status === "shell" ? "-bash" : "omo");
-      const procs = typeof fg === "string" ? [{ name: fg, argv: [fg] }] : fg;
-      return ok({
-        process_info: {
-          pane_id: argv[3],
-          shell_pid: target.shellPid ?? 100,
-          foreground_process_group_id: target.pgid ?? 101,
-          foreground_processes: procs.map((x, i) => ({ ...x, pid: 101 + i })),
-        },
-      });
-    }
-    if ((group === "tab" || group === "workspace") && verb === "create") {
-      const pane = `w1:p${++this.next}`;
-      this.addPane(pane, "shell");
-      return ok({ root_pane: { pane_id: pane, tab_id: `w1:t${this.next}`, workspace_id: "w1" } });
-    }
-    if (group === "pane" && verb === "split") {
-      const pane = `w1:p${++this.next}`;
-      this.addPane(pane, "shell");
-      return ok({ pane: { pane_id: pane, tab_id: "w1:t1", workspace_id: "w1" } });
-    }
-    if (group === "pane" && verb === "list") return ok({ panes: paneList(this.panes) });
-    const pane = id ? this.panes.get(id) : undefined;
-    if (!pane) return { code: 1, stdout: "", stderr: `pane_not_found ${id}` };
-    if (group === "pane" && verb === "get") {
-      const n = (this.gets.get(id!) ?? 0) + 1;
-      this.gets.set(id!, n);
-      this.getHook.get(id!)?.(n);
-      return ok({
-        pane: {
-          pane_id: id,
-          agent: pane.status === "shell" ? null : (pane.agent ?? "pi"),
-          agent_status: pane.status,
-          ...(pane.cwd === undefined ? {} : { cwd: pane.cwd }),
-        },
-      });
-    }
-    if (group === "pane" && verb === "read") {
-      if (this.readFails) return { code: 1, stdout: "", stderr: "read failed" };
-      const text = paneScreen({ ...pane, now: this.clock });
-      return text === undefined
-        ? { code: 1, stdout: "", stderr: "read failed" }
-        : { code: 0, stdout: text, stderr: "" };
-    }
-    if (group === "pane" && verb === "run") {
-      pane.ran.push(String(argv[3]));
-      return ok({});
-    }
-    if (group === "pane" && verb === "send-text") {
-      pane.received.push(String(argv[3]));
-      // The text is typed into the input: it is on the screen, but it is not a turn until an Enter submits it.
-      pane.draft = String(argv[3]);
-      return ok({});
-    }
-    if (group === "pane" && verb === "send-keys") {
-      if (this.keyFails > 0) {
-        this.keyFails--;
-        return { code: 1, stdout: "", stderr: "key press failed" };
-      }
-      // A submitted draft becomes a turn; a swallowed Enter leaves it in the input.
-      if (pane.draft !== undefined && !pane.swallow) {
-        if (pane.transcript !== undefined) pane.transcript.push(` ${pane.draft}`);
-        delete pane.draft;
-      }
-      return ok({});
-    }
-    if (group === "agent" && verb === "prompt") {
-      const fail = this.promptFails.get(id!);
-      if (fail) return { code: 1, stdout: "", stderr: fail };
-      // A swallowed prompt is accepted and discarded: nothing reaches the transcript.
-      if (!pane.swallow) {
-        pane.received.push(String(argv[3]));
-        if (pane.transcript !== undefined) pane.transcript.push(` ${String(argv[3])}`);
-      }
-      return ok({});
-    }
-    if (group === "pane" && verb === "close") {
-      if (this.closeFails) return { code: 1, stdout: "", stderr: "close failed" };
-      this.panes.delete(id!);
-      return ok({});
-    }
-    return { code: 1, stdout: "", stderr: `unhandled ${argv.join(" ")}` };
+    return herdrCall(this, argv);
   };
 
   /** Deps over this world's recorders; `runtime` is the selected one (both are reachable by ref). */

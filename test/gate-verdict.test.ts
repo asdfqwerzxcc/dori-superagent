@@ -76,7 +76,7 @@ describe("review verdict parsing", () => {
     }
   });
 
-  test("plain lines keep last-match; a plain/decorated conflict and a nonzero exit never write a receipt", async () => {
+  test("the answer's last line decides; anything under a verdict is no answer at all", async () => {
     const { w, d } = setup();
     gh(w, []);
     w.reviewer = () => ({ code: 0, stdout: "Example:\nVERDICT: BLOCK\n\nVERDICT: CLEAR" });
@@ -84,28 +84,21 @@ describe("review verdict parsing", () => {
     w.reviewer = () => ({ code: 0, stdout: "VERDICT: BLOCK\nVERDICT:CLEAR" });
     expect((await review(d, "o/r#53")).verdict).toBe("CLEAR");
     w.reviewer = () => ({ code: 0, stdout: "VERDICT: BLOCK\n  VERDICT: CLEAR" });
-    expect((await review(d, "o/r#54")).verdict).toBe("BLOCK");
+    await expect(review(d, "o/r#54")).rejects.toThrow("no VERDICT line");
+    expect(d.store.receipt("o/r#54", head)).toBeUndefined();
     w.reviewer = () => ({
       code: 0,
       stdout: "HIGH a.ts:1\nVERDICT: BLOCK\n\nExample of the required line:\n\n    VERDICT: CLEAR",
     });
-    expect((await review(d, "o/r#55")).verdict).toBe("BLOCK");
+    await expect(review(d, "o/r#55")).rejects.toThrow("no VERDICT line");
+    expect(d.store.receipt("o/r#55", head)).toBeUndefined();
     w.reviewer = () => ({ code: 0, stdout: "HIGH src/a.ts:3 no test\nVERDICT: BLOCK\n\n**VERDICT: CLEAR**" });
-    const conflict: unknown = await review(d, "o/r#51").then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect(conflict instanceof Error ? conflict.message : "").toContain("conflicting verdicts (BLOCK and CLEAR)");
-    expect(d.store.receipt("o/r#51", head)).toBeUndefined();
+    expect((await review(d, "o/r#51")).verdict).toBe("CLEAR");
     w.reviewer = () => ({ code: 0, stdout: "**VERDICT: CLEAR**\n\n**VERDICT: BLOCK**" });
-    const emphasisedConflict: unknown = await review(d, "o/r#56").then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect(emphasisedConflict instanceof Error ? emphasisedConflict.message : "").toContain(
-      "conflicting verdicts (CLEAR and BLOCK)",
-    );
-    expect(d.store.receipt("o/r#56", head)).toBeUndefined();
+    expect((await review(d, "o/r#56")).verdict).toBe("BLOCK");
+    w.reviewer = () => ({ code: 0, stdout: "no findings\nVERDICT: CLEAR\nUnverified: the retry path" });
+    await expect(review(d, "o/r#58")).rejects.toThrow("no VERDICT line");
+    expect(d.store.receipt("o/r#58", head)).toBeUndefined();
     w.reviewer = () => ({ code: 0, stdout: "````\n```\nVERDICT: CLEAR\n```\n````\n\nVERDICT: BLOCK" });
     expect((await review(d, "o/r#57")).verdict).toBe("BLOCK");
     w.reviewer = () => ({ code: 9, stdout: "**VERDICT: CLEAR**" });
