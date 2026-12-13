@@ -46,6 +46,8 @@ export class World {
   ];
   /** The provider the probe takes; it reads `tree` at call time, so a test can switch it inside one case. */
   treeProvider = async (): Promise<readonly ProcNode[] | undefined> => this.tree;
+  /** The OS facts a ghost-shell sweep reads; unset, a sweep would touch this host's real process table. */
+  ghost: Partial<import("../src/ghost-judge.ts").GhostIO> = {};
   /** The waits a `dori up` revive asked for, so a test can prove the second snapshot was taken. */
   sleeps: number[] = [];
   /** Called inside the fake sleep: a test changes the world between the first snapshot and the confirming one. */
@@ -217,6 +219,7 @@ export class World {
   deps(opts: { runtime?: TerminalKind } = {}): Deps {
     const kind = opts.runtime ?? "herdr";
     const quiet = { env: {}, sleep: async () => {} };
+    const self = this;
     return {
       store: new Store(tempDir("dori-test-")),
       runtimes: new Runtimes(kind, (k) =>
@@ -239,6 +242,9 @@ export class World {
         this.superviseCalls.push({ startMissing: opts?.startMissing ?? false, hasLog: opts?.log !== undefined });
         if (this.superviseLog !== undefined) opts?.log?.(this.superviseLog);
         return this.supervised;
+      },
+      get ghostIO() {
+        return self.ghost;
       },
     };
   }

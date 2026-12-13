@@ -62,6 +62,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "drop",
   "rebase",
   "dry-run",
+  "reap-ghosts",
   "to-shell",
   "all",
   "resume",

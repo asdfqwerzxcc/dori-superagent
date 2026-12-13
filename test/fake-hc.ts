@@ -6,6 +6,9 @@ export type FakeStatus = { state: string; app?: string } | null;
 export type FakeTerminal = {
   state: "live" | "finished";
   pid?: number;
+  /** `hc get`'s created_ms: the moment the core spawned the shell. */
+  created_ms?: number;
+  reason?: string;
   title?: string;
   cwd?: string;
   status: FakeStatus;

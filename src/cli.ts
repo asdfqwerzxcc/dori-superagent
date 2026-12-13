@@ -15,6 +15,7 @@ import { done, pruneLaneRecords, ready, report, startLane } from "./lanes.ts";
 import { leadRestart } from "./cli-lead-restart.ts";
 import { runLabels } from "./labels.ts";
 import { sweepFinishedPanes, sweepLines } from "./pane-sweep.ts";
+import { ghostLines, sweepGhostShells } from "./ghost-shells.ts";
 import { runStale } from "./stale.ts";
 import { listWorktrees, pruneWorktrees } from "./worktrees.ts";
 import { isPrId, mergeGate } from "./gate.ts";
@@ -163,8 +164,11 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return 0;
     }
     case "sweep": {
-      for (const line of sweepLines(await sweepFinishedPanes(d, { dryRun: a.flags.has("dry-run") }))) console.log(line);
-      return 0;
+      const dryRun = a.flags.has("dry-run");
+      const panes = await sweepFinishedPanes(d, { dryRun });
+      const ghosts = await sweepGhostShells(d, { dryRun: dryRun || !a.flags.has("reap-ghosts") });
+      for (const line of [...sweepLines(panes), ...ghostLines(ghosts)]) console.log(line);
+      return ghosts.lost.length === 0 ? 0 : 1;
     }
     case "migrate":
       return runMigrate(d, a);

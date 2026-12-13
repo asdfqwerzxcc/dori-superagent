@@ -1,5 +1,5 @@
 import type { Exec } from "../exec.ts";
-import type { CreateSpec, SessionInfo, SessionRef } from "../types.ts";
+import type { CreateSpec, SessionInfo, SessionRef, TerminalRecord } from "../types.ts";
 import { hcCall, isKind } from "./exec.ts";
 import { statusWord } from "./probe.ts";
 import { POWERSHELL } from "./remote-shell.ts";
@@ -174,6 +174,42 @@ export async function close(
       await sleep(RM_RETRY_MS);
     }
   }
+}
+
+/** `hc get` for one address as a record; a failed read leaves the terminal in the list without its pid. */
+async function recordOf(exec: Exec, id: string, state: "live" | "finished"): Promise<TerminalRecord> {
+  try {
+    const t = await hcCall(exec, ["get", id]);
+    const pid = typeof t["pid"] === "number" && t["pid"] > 0 ? t["pid"] : undefined;
+    const created = typeof t["created_ms"] === "number" && t["created_ms"] > 0 ? t["created_ms"] : undefined;
+    const reason = str(t["reason"]);
+    const name = str(t["name"]);
+    return {
+      id,
+      state,
+      ...(pid === undefined ? {} : { pid }),
+      ...(created === undefined ? {} : { createdAt: created }),
+      ...(reason === undefined ? {} : { reason }),
+      ...(name === undefined ? {} : { name }),
+    };
+  } catch {
+    return { id, state };
+  }
+}
+
+/**
+ * Every local terminal this core records, finished ones included, each with its shell pid and creation time. One
+ * `ls --all`, then one `get` per terminal in parallel: `ls` rows carry no pid, and a finished terminal's pid is what
+ * tells a ghost shell (alive after its terminal ended) from a stranger that reused the number.
+ */
+export async function terminals(exec: Exec): Promise<readonly TerminalRecord[]> {
+  const listed = rows(await hcCall(exec, ["ls", "--all"]));
+  const local = listed.flatMap((t) => {
+    const id = str(t["address"]);
+    if (!isLocal(id)) return [];
+    return [{ id, state: t["state"] === "live" ? ("live" as const) : ("finished" as const) }];
+  });
+  return Promise.all(local.map((t) => recordOf(exec, t.id, t.state)));
 }
 
 export function selfRef(env: Readonly<Record<string, string | undefined>>): SessionRef | undefined {
