@@ -8,48 +8,51 @@ import { NOW, OLD, ghostWorld, node } from "./ghost-world.ts";
 import { terminal } from "./fake-hc.ts";
 
 describe("ghost shells: the reap's own guards", () => {
-  test("work that appears between the snapshot and the kill keeps that shell", async () => {
+  test("a child that starts after the first proof is caught by the second and keeps that shell", async () => {
     const { d } = ghostWorld();
-    let calls = 0;
+    let child = false;
     const io: Partial<GhostIO> = {
-      tree: async () => {
-        calls += 1;
-        return calls === 1
-          ? [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000)]
-          : [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000), node(5002, "bun.exe", 5001)];
-      },
+      tree: async () =>
+        child
+          ? [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000), node(5002, "bun.exe", 5001)]
+          : [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000)],
       startedAt: (pid) => ({ 5000: OLD, 5001: OLD })[pid] ?? null,
       alive: () => true,
       kill: () => {
         throw new Error("a shell with work below it must not be killed");
       },
     };
-    const result = await sweepGhostShells(d, { io });
+    const result = await sweepGhostShells(d, {
+      io,
+      beforeKill: () => {
+        child = true;
+      },
+    });
     expect(result.entries.map((e) => `${e.pid}:${e.outcome}:${e.detail}`)).toEqual([
       "5001:skipped:work appeared under it",
     ]);
     expect(result.reaped).toBe(0);
   });
 
-  test("a terminal that appears between the snapshot and the kill keeps that shell", async () => {
+  test("a terminal that appears after the first proof is caught by the second and keeps that shell", async () => {
     const { w, d } = ghostWorld();
-    let calls = 0;
     const io: Partial<GhostIO> = {
-      tree: async () => {
-        if (calls++ === 0) w.hc.terminals.set("t9", terminal({ pid: 6009, created_ms: NOW - 1_000 }));
-        return [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000), node(6009, "powershell.exe", 5000)];
-      },
+      tree: async () => [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000), node(6009, "powershell.exe", 5000)],
       startedAt: (pid) => ({ 5000: OLD, 5001: OLD, 6009: NOW - 1_000 })[pid] ?? null,
       alive: () => true,
       kill: () => {
         throw new Error("a shell whose core gained a live terminal must not be killed");
       },
     };
-    const result = await sweepGhostShells(d, { io });
+    const result = await sweepGhostShells(d, {
+      io,
+      beforeKill: () => {
+        w.hc.terminals.set("t9", terminal({ pid: 6009, created_ms: NOW - 1_000 }));
+      },
+    });
     expect(result.entries.map((e) => e.detail)).toEqual(["a terminal changed while reaping"]);
     expect(result.reaped).toBe(0);
   });
-
   test("a pid whose start time no longer matches is skipped as unproven", async () => {
     const { d } = ghostWorld();
     const reads: Record<number, number> = { 5000: OLD, 5001: OLD };

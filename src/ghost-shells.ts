@@ -56,7 +56,13 @@ const liveIds = (records: readonly TerminalRecord[]): Set<string> =>
  */
 export async function sweepGhostShells(
   d: Deps,
-  opts: { readonly dryRun?: boolean; readonly io?: Partial<GhostIO>; readonly graceMs?: number } = {},
+  opts: {
+    readonly dryRun?: boolean;
+    readonly io?: Partial<GhostIO>;
+    readonly graceMs?: number;
+    /** Test-only seam between the two kill-site proofs: a change made here must be caught by the second. */
+    readonly beforeKill?: () => void | Promise<void>;
+  } = {},
 ): Promise<GhostResult> {
   const dryRun = opts.dryRun === true;
   const notes: string[] = [];
@@ -123,7 +129,7 @@ export async function sweepGhostShells(
   const ghosts = verdicts.filter((v): v is Extract<GhostVerdict, { kind: "ghost" }> => v.kind === "ghost");
   const entries = dryRun
     ? ghosts.map((ghost): GhostEntry => ({ ...lineOf(ghost), outcome: "would-reap" }))
-    : await reap(d, io, ghosts, rt, live, before);
+    : await reap(d, io, ghosts, rt, live, before, opts.beforeKill);
   const reaped = entries.filter((e) => e.outcome === "reaped").length;
   let after: readonly TerminalRecord[] = records;
   let rereadFailed = false;

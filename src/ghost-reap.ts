@@ -1,5 +1,5 @@
-// The kill site of `dori sweep --reap-ghosts`: each judged ghost is proved again here, at the last moment before the one
-// syscall that ends it, so a shell that gained work or a terminal that appeared since the judgement is simply kept.
+// The kill site of `dori sweep --reap-ghosts`: each judged ghost is proved twice here, once and then again after a seam
+// that only tests use, so a shell that gained work or a terminal that appeared since the judgement is simply kept.
 import { type GhostIO, type GhostVerdict, childrenOf } from "./ghost-judge.ts";
 import type { Deps } from "./harness.ts";
 import type { ProcNode } from "./process-tree.ts";
@@ -44,11 +44,43 @@ function underLive(nodes: readonly ProcNode[], live: ReadonlyMap<number, string>
 const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every((id) => b.has(id));
 
+/** A complete proof read: none means the shell may still be killed now, a string is the doubt to report instead. */
+async function prove(
+  io: GhostIO,
+  rt: SessionRuntime,
+  ghost: Extract<GhostVerdict, { kind: "ghost" }>,
+  live: ReadonlyMap<number, string>,
+  before: ReadonlySet<string>,
+): Promise<string | undefined> {
+  let current: ReadonlySet<string>;
+  try {
+    current = new Set((await rt.list()).map((session) => session.ref.id));
+  } catch (e) {
+    return `terminal list unreadable (${reasonOf(e)})`;
+  }
+  if (!sameIds(current, before)) return "a terminal changed while reaping";
+  const fresh = await io.tree();
+  if (fresh === undefined) return "process table unreadable";
+  if (!fresh.some((n) => n.pid === ghost.pid)) return "already gone";
+  if ((childrenOf(fresh).get(ghost.pid) ?? []).length > 0) return "work appeared under it";
+  if (underLive(fresh, live, ghost.pid)) return "now under a live terminal";
+  const proved = io.startedAt(ghost.pid);
+  return proved === null || Math.abs(proved - ghost.started) > PROOF_SLACK_MS || !io.alive(ghost.pid)
+    ? "identity unproven"
+    : undefined;
+}
+
 /**
- * Ends the ghosts one by one. Each one is proved again at its own kill site: the core's live terminals must be exactly
- * the set the judgement saw (a terminal that appeared is doubt), the table must still show no child and no live terminal
- * above it, and its pid must still answer with the start time it had. The remaining window is one syscall wide - between
- * those reads and TerminateProcess - which no user-mode check can close; every doubt aborts this one shell, never the run.
+ * Ends the ghosts one by one. Each one is proved twice at its own kill site - the same complete read (live terminal set,
+ * process table, pid and start time) before and after the seam - so a test can change the world in between and watch the
+ * second proof keep the shell.
+ *
+ * The residual window is what even the second proof cannot see: the microseconds between its last read and the terminate
+ * syscall. In that interval the shell could gain a child, or be the shell a terminal is created around, and the terminate
+ * would still land. That window is accepted, not closed: hc offers no lock shared with terminal creation or process
+ * spawn, so two independent complete reads - both childless, both unnamed by any live terminal, both answering the same
+ * pid and start time - are the strongest proof user mode can offer. The loss would be one shell in which work had just
+ * started at that instant; the next sweep sees its core again.
  */
 export async function reap(
   d: Deps,
@@ -57,43 +89,21 @@ export async function reap(
   rt: SessionRuntime,
   live: ReadonlyMap<number, string>,
   before: ReadonlySet<string>,
+  beforeKill?: () => void | Promise<void>,
 ): Promise<ReapEntry[]> {
   const entries: ReapEntry[] = [];
   const sent: number[] = [];
   for (const ghost of ghosts) {
     const line = lineOf(ghost);
-    let current: ReadonlySet<string>;
-    try {
-      current = new Set((await rt.list()).map((session) => session.ref.id));
-    } catch (e) {
-      entries.push({ ...line, outcome: "skipped", detail: `terminal list unreadable (${reasonOf(e)})` });
+    const first = await prove(io, rt, ghost, live, before);
+    if (first !== undefined) {
+      entries.push({ ...line, outcome: "skipped", detail: first });
       continue;
     }
-    if (!sameIds(current, before)) {
-      entries.push({ ...line, outcome: "skipped", detail: "a terminal changed while reaping" });
-      continue;
-    }
-    const fresh = await io.tree();
-    if (fresh === undefined) {
-      entries.push({ ...line, outcome: "skipped", detail: "process table unreadable" });
-      continue;
-    }
-    const freshPids = new Set(fresh.map((n) => n.pid));
-    if (!freshPids.has(ghost.pid)) {
-      entries.push({ ...line, outcome: "skipped", detail: "already gone" });
-      continue;
-    }
-    if ((childrenOf(fresh).get(ghost.pid) ?? []).length > 0) {
-      entries.push({ ...line, outcome: "skipped", detail: "work appeared under it" });
-      continue;
-    }
-    if (underLive(fresh, live, ghost.pid)) {
-      entries.push({ ...line, outcome: "skipped", detail: "now under a live terminal" });
-      continue;
-    }
-    const proved = io.startedAt(ghost.pid);
-    if (proved === null || Math.abs(proved - ghost.started) > PROOF_SLACK_MS || !io.alive(ghost.pid)) {
-      entries.push({ ...line, outcome: "skipped", detail: "identity unproven" });
+    await beforeKill?.();
+    const second = await prove(io, rt, ghost, live, before);
+    if (second !== undefined) {
+      entries.push({ ...line, outcome: "skipped", detail: second });
       continue;
     }
     try {
