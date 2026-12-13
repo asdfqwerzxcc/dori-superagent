@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { type Dirent, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
+import { remoteCheckoutStamp } from "./remote-fs.ts";
 import type { Lane, LaneWatch } from "./store-types.ts";
 
 /** A `working` lane with no new pane output and no file change for this long is demoted to `waiting`. */
@@ -33,7 +34,7 @@ const SKIP = new Set([
   ".turbo",
 ]);
 
-export type Seen = { readonly screen?: string; readonly files?: string };
+export type Seen = { readonly screen?: string; readonly files?: string; readonly paneUnreadable?: boolean };
 
 const digest = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
@@ -94,7 +95,10 @@ export function checkoutStamp(root: string | undefined): string | undefined {
   return files === 0 ? undefined : `${files}:${Math.round(newest)}`;
 }
 
-/** An unreadable screen contributes no signal: doubt never counts as silence. */
+/**
+ * An unreadable screen contributes no signal: doubt never counts as silence. A lane on another machine has no local
+ * checkout to stamp, so its file evidence is read there over hc; an unreachable machine is no evidence either.
+ */
 export async function observe(d: Deps, lane: Lane): Promise<Seen> {
   let screen: string | undefined;
   try {
@@ -102,8 +106,15 @@ export async function observe(d: Deps, lane: Lane): Promise<Seen> {
   } catch {
     screen = undefined;
   }
-  const files = checkoutStamp(lane.worktree);
-  return { ...(screen !== undefined ? { screen } : {}), ...(files !== undefined ? { files } : {}) };
+  const files =
+    lane.machine === undefined
+      ? checkoutStamp(lane.worktree)
+      : await remoteCheckoutStamp(d, lane.machine, lane.worktree ?? lane.cwd, d.now());
+  return {
+    ...(screen !== undefined ? { screen } : {}),
+    ...(files !== undefined ? { files } : {}),
+    ...(screen === undefined ? { paneUnreadable: true } : {}),
+  };
 }
 
 /**
@@ -117,11 +128,16 @@ export function nextWatch(
 ): { readonly watch: LaneWatch; readonly moved: boolean } | undefined {
   if (seen.screen === undefined && seen.files === undefined) return undefined;
   const prev = lane.watch;
+  const snapshot: LaneWatch = {
+    at: now,
+    ...(seen.screen === undefined ? {} : { screen: seen.screen }),
+    ...(seen.files === undefined ? {} : { files: seen.files }),
+  };
   const moved =
     prev !== undefined &&
     ((seen.screen !== undefined && prev.screen !== undefined && seen.screen !== prev.screen) ||
       (seen.files !== undefined && prev.files !== undefined && seen.files !== prev.files) ||
       (prev.screen === undefined && seen.screen !== undefined) ||
       (prev.files === undefined && seen.files !== undefined));
-  return moved ? { watch: { at: now, ...seen }, moved } : { watch: prev ?? { at: now, ...seen }, moved };
+  return moved ? { watch: snapshot, moved } : { watch: prev ?? snapshot, moved };
 }

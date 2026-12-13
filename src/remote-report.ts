@@ -1,0 +1,113 @@
+// The result a remote lane leaves for the hub: it writes <its home>/dori-reports/<key>.md, because no `dori` CLI is on
+// that machine, and the duty pass pulls that one file over hc into the lane record. The header is machine-read, the
+// body is the lane's own words, and a digest on the record stops the same report from being recorded twice.
+
+import { createHash } from "node:crypto";
+import type { DutyEvent } from "./duty.ts";
+import { DeliveryUncertain, failureDetail } from "./delivery.ts";
+import type { Deps } from "./harness.ts";
+import { tellLead } from "./inbox.ts";
+import { ready, report } from "./lane-report.ts";
+import { readRemoteFile } from "./remote-fs.ts";
+import { Refusal } from "./refusal.ts";
+
+/** Where a remote lane writes its report, under its own home on its own machine. */
+export const REPORTS_DIR = "dori-reports";
+
+export type RemoteReport =
+  | { readonly kind: "ready"; readonly text: string; readonly evidence: readonly string[] }
+  | { readonly kind: "waiting"; readonly text: string }
+  | { readonly kind: "report"; readonly text: string }
+  | { readonly kind: "invalid"; readonly why: string };
+
+const STATUS = /^status:\s*(ready|waiting|report)\s*$/i;
+const EVIDENCE = /^evidence:\s*(\S.*)$/i;
+
+/** `<home>/dori-reports/<key>.md`: forward slashes read on every shell the two machines may run. */
+export const remoteReportPath = (home: string, key: string): string =>
+  `${home.replace(/[\\/]+$/, "")}/${REPORTS_DIR}/${key}.md`;
+
+/**
+ * The file: `status: ready|waiting|report`, then one `evidence:` line per link, then a blank line and the body. Everything
+ * above the blank line is header; the body is kept as written, so a READY answer keeps its paragraphs.
+ */
+export function parseRemoteReport(raw: string): RemoteReport {
+  const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const first = lines.findIndex((line) => line.trim() !== "");
+  const status = first < 0 ? null : STATUS.exec(lines[first]!.trim());
+  if (status === null)
+    return {
+      kind: "invalid",
+      why: `first line must be "status: ready", "status: waiting" or "status: report", got ${JSON.stringify(lines[first] ?? "")}`,
+    };
+  const kind = status[1]!.toLowerCase();
+  const evidence: string[] = [];
+  let at = first + 1;
+  for (; at < lines.length; at++) {
+    const line = lines[at]!.trim();
+    if (line === "") break;
+    const link = EVIDENCE.exec(line);
+    if (link !== null) evidence.push(link[1]!.trim());
+  }
+  const text = lines.slice(at).join("\n").trim();
+  if (kind === "ready") {
+    if (evidence.length === 0) return { kind: "invalid", why: "status: ready needs at least one evidence: line" };
+    if (text === "") return { kind: "invalid", why: "status: ready needs the final answer below the evidence lines" };
+    return { kind: "ready", text, evidence };
+  }
+  if (text === "") return { kind: "invalid", why: `status: ${kind} needs a body` };
+  return kind === "waiting" ? { kind: "waiting", text } : { kind: "report", text };
+}
+
+const digestOf = (raw: string): string => createHash("sha256").update(raw).digest("hex").slice(0, 16);
+
+const markSeen = (d: Deps, key: string, digest: string, line?: string): void => {
+  const lane = d.store.lane(key);
+  if (lane === undefined) return;
+  lane.remoteReport = { digest, at: d.now() };
+  if (line !== undefined) lane.log.push({ at: d.now(), kind: "report", text: line });
+  d.store.saveLane(lane);
+};
+
+/**
+ * Pulls every remote lane's report file and records it through the same `ready`/`report` the hub CLI uses, so the lead
+ * inbox gets its `[READY <key>]` line and the lane record keeps the final answer. A file that cannot be read is no
+ * report; a report the record refuses (messages the lane has not read) is left in place and retried next pass.
+ */
+export async function collectRemoteReports(d: Deps, events: DutyEvent[]): Promise<void> {
+  for (const listed of d.store.lanes()) {
+    if (listed.machine === undefined || listed.migration === true) continue;
+    if (listed.status !== "working" && listed.status !== "waiting") continue;
+    try {
+      const home = await d.runtimes.runtime("hc").remoteHome?.(listed.machine);
+      if (home === undefined) continue;
+      const raw = await readRemoteFile(d, listed.machine, remoteReportPath(home, listed.key));
+      if (raw === undefined) continue;
+      const digest = digestOf(raw);
+      if (listed.remoteReport?.digest === digest) continue;
+      const parsed = parseRemoteReport(raw);
+      if (parsed.kind === "invalid") {
+        markSeen(d, listed.key, digest, `remote report ignored: ${parsed.why}`);
+        await tellLead(d, `[REMOTE ${listed.key}] report file ignored: ${parsed.why}`, "duty").catch(() => undefined);
+        events.push({ lane: listed.key, action: "remote-report-invalid", detail: parsed.why });
+        continue;
+      }
+      try {
+        if (parsed.kind === "ready") await ready(d, listed.key, parsed.text, parsed.evidence);
+        else await report(d, listed.key, parsed.text, parsed.kind === "waiting" ? "waiting" : undefined);
+      } catch (e) {
+        // A delivery that may have landed is recorded on the queued message; the record itself was written first.
+        if (!(e instanceof DeliveryUncertain)) throw e;
+      }
+      markSeen(d, listed.key, digest);
+      events.push({ lane: listed.key, action: `remote-${parsed.kind}` });
+    } catch (e) {
+      // One unreachable machine or one unreadable lane must not stop the pass for the others, and is retried next time.
+      events.push({
+        lane: listed.key,
+        action: e instanceof Refusal ? "remote-report-refused" : "remote-report-failed",
+        detail: failureDetail(e),
+      });
+    }
+  }
+}

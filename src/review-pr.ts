@@ -14,7 +14,7 @@ import {
   type ReviewTimeout,
 } from "./review-exec.ts";
 import { laneReview } from "./review-source.ts";
-import { recordStoppedReview, ReviewTimeoutError } from "./review-stopped.ts";
+import { recordStoppedReview, ReviewNoVerdictError, ReviewTimeoutError } from "./review-stopped.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import {
   REVIEWER_TOOLS,
@@ -25,7 +25,7 @@ import {
   sweepReviewSandboxOrphans,
 } from "./review-sandbox.ts";
 import { summarizeReview } from "./review-text.ts";
-import { scanVerdicts } from "./verdict.ts";
+import { scanVerdicts, VERDICT_TAIL_LINES } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
 import { saveReviewOutput, saveReviewReceiptText } from "./review-pr-receipt.ts";
@@ -181,7 +181,7 @@ export async function review(
     if (primary.kind === "timeout") throw timeoutError("primary reviewer", primary);
     const res = primary.result;
     keep("primary reviewer", [res.stdout, res.stderr].filter((text) => text.trim() !== "").join("\n"));
-    const scanFirst = scanVerdicts(res.stdout);
+    const scanFirst = scanVerdicts(res.stdout, VERDICT_TAIL_LINES);
     // A reviewer that cannot answer is a provider problem, not a verdict: retry once on the configured fallback so a
     // disabled or saturated primary never turns into a silent "no receipt" failure.
     const fallback = hook === undefined ? loadReviewSettings(d.store.root).fallbackModel : undefined;
@@ -199,7 +199,7 @@ export async function review(
     const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;
     const answered = retry ?? res;
     const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;
-    const scan = scanVerdicts(answered.stdout);
+    const scan = scanVerdicts(answered.stdout, VERDICT_TAIL_LINES);
     if (answered.code !== 0 || scan.kind !== "verdict") {
       const diagnostic = saveReviewOutput(d, pr.id, sha, out, "noverdict");
       const reason =
@@ -208,7 +208,8 @@ export async function review(
           : scan.kind === "ambiguous"
             ? `reviewer printed conflicting verdicts (${scan.values.join(" and ")})`
             : "reviewer printed no VERDICT line";
-      throw new Error(`${reason}; no receipt written; reviewer output saved to ${diagnostic}`);
+      const message = `${reason}; no receipt written; reviewer output saved to ${diagnostic}`;
+      throw answered.code === 0 ? new ReviewNoVerdictError(message) : new Error(message);
     }
     const verdict = scan.verdict;
     const full = answered.stdout;

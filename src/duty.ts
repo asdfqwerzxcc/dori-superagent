@@ -9,6 +9,7 @@ import { refText, sameSession } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
 import { drainReviewQueue } from "./review-queue.ts";
 import { drainReviewRuns } from "./review-drain.ts";
+import { collectRemoteReports } from "./remote-report.ts";
 import { checkReadyPanes, remindLostLanes } from "./duty-unwatched.ts";
 
 export const NUDGE_MINUTES = [10, 20, 40] as const;
@@ -72,6 +73,10 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
       else events.push({ pane: paneId, action: "flush-failed", detail: failureDetail(e) });
     }
   }
+  // A lane on another machine has no hub CLI, so its result waits in a file there. Pulled in after the inbox pass (a
+  // message the lane has not read yet refuses its READY) and before the pane passes, so a READY that landed is recorded
+  // even when the pane is already gone.
+  await collectRemoteReports(d, events);
   for (const listed of d.store.lanes()) {
     if (!watched(listed)) continue;
     try {

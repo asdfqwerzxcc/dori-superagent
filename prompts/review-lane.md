@@ -23,7 +23,7 @@ A skipped or todo test, a test whose body is empty, a test that only calls the c
 Named reasons: **Numeric claims** (no method, limiter or run count), **Blast radius** (no what-else-breaks or safety proof, or an unstated module, wire format, flag or consumer), **Prose** (AI tells or mixed doc modes: tutorial, how-to, reference, explanation; MEDIUM, docs-only BLOCK), **Runtime evidence** (mock, stale still or inference, not the live app or command at head; evidence rules above), **Repeat finding** (a repeat needs an automated check; a third without one is BLOCK). All but prose are HIGH.
 
 List each finding as: severity (HIGH/MEDIUM/LOW), the named reason when one fits, file:line, problem, fix. Keep citation and inference apart: `file:line` or a command you ran is a citation, a reason you infer is labelled `inference`, and where the brief, commit message or PR does not say why, write `record is silent` instead of a reason. List every command you ran with its exit code (if you ran none, write `none run`), and list what you could not verify under `Unverified`. A report with only LOW findings is the `CLEAR/NOTES` outcome: list the notes, and the final line stays `VERDICT: CLEAR` because the receipt and gate vocabulary is CLEAR|BLOCK.
-Then print exactly one final line:
-VERDICT: CLEAR   (no HIGH or MEDIUM findings; LOW notes may be listed above)
-VERDICT: BLOCK   (at least one HIGH or MEDIUM finding)
+Then print exactly one final line, at column zero, with the value chosen from the two words in it:
+VERDICT: <CLEAR|BLOCK>
+Use CLEAR when there is no HIGH or MEDIUM finding (LOW notes may be listed above), BLOCK otherwise. The prompt never spells out a finished verdict line, so an echo of these instructions can never be read as your answer.
 Do not modify any files and do not touch GitHub in any way.

@@ -1,6 +1,12 @@
 type Verdict = "CLEAR" | "BLOCK";
 type VerdictScan = { kind: "none" } | { kind: "verdict"; verdict: Verdict } | { kind: "ambiguous"; values: Verdict[] };
 
+/**
+ * How much of the end of a reviewer's output may decide: the pane's bottom, not its history. A reviewer that quotes its
+ * prompt or an earlier verdict near the top cannot be read as answering with it, and the final line is what counts.
+ */
+export const VERDICT_TAIL_LINES = 80;
+
 /** The original contract: a column-zero line, trailing rationale allowed (`VERDICT: CLEAR — 4 LOW findings`). */
 const PLAIN_VERDICT = /^VERDICT:\s*(CLEAR|BLOCK)(?![A-Za-z0-9])(?![_-][A-Za-z0-9])/;
 
@@ -14,13 +20,15 @@ const MARKER = /^\s*(?:[-+]|\*|\d+[.)]|>)\s/;
  * Two compatible shapes: the original column-zero `VERDICT: CLEAR|BLOCK` line (trailing rationale included), and a
  * whole line that is only that verdict wrapped in markdown emphasis or backticks. Indented lines, bullets, blockquotes
  * and fenced examples never count. Plain lines keep legacy last-match; plain and emphasised lines that disagree are
- * ambiguous and write no receipt.
+ * ambiguous and write no receipt. `tailLines` limits the scan to the last non-empty lines, the pane's bottom.
  */
-export function scanVerdicts(stdout: string): VerdictScan {
+export function scanVerdicts(stdout: string, tailLines = Number.POSITIVE_INFINITY): VerdictScan {
   const plain: Verdict[] = [];
   const emphasised: Verdict[] = [];
   let fence: string | undefined;
-  for (const raw of stdout.split(/\r?\n/)) {
+  const lines = stdout.split(/\r?\n/);
+  const window = Number.isFinite(tailLines) && tailLines > 0 ? lines.slice(-Math.max(1, tailLines)) : lines;
+  for (const raw of window) {
     const mark = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1];
     if (mark) {
       // A fence closes only on the same marker character with at least the opening run's length.

@@ -6,8 +6,10 @@ import type { Lane } from "./store-types.ts";
  * The pane's word is a hint: a lane record can keep saying `working` long after its pane went quiet. Output and files
  * are the evidence, and a working lane whose evidence stopped moving for WORKING_STALE_MS is demoted to `waiting`.
  * Returns true when it was demoted. With no readable signal, a pane that says working counts as activity (as before)
- * and an idle one is left alone, so its idle minutes still accumulate for the nudges. `demotedAt` keeps the lane on the
- * nudge/escalation path: only an agent that reported `waiting` itself is left alone.
+ * and an idle one is left alone, so its idle minutes still accumulate for the nudges. A pane whose screen could not be
+ * read is doubt, not stillness: a still file stamp alone never demotes it, because the lane may be printing into a pane
+ * the hub cannot read. `demotedAt` keeps the lane on the nudge/escalation path: only an agent that reported `waiting`
+ * itself is left alone.
  */
 export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, now: number): Promise<boolean> {
   const seen = await observe(d, lane);
@@ -35,6 +37,8 @@ export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, n
     d.store.saveLane(current);
     return false;
   }
+  // No move, and no readable pane behind the file stamp: the pass has no evidence of stillness, so it stays a hint.
+  if (seen.paneUnreadable === true) return false;
   if (now - Math.max(next.watch.at, current.lastActivityAt) < WORKING_STALE_MS) return false;
   current.status = "waiting";
   current.demotedAt = now;

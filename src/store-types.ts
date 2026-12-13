@@ -48,6 +48,8 @@ export type Lane = {
   final?: { text: string; evidence: string[]; at: number };
   /** The last pane output and checkout signature the duty loop saw, for demoting a stale `working` record. */
   watch?: LaneWatch;
+  /** The remote report file's digest the duty loop already recorded, so one file is recorded once. */
+  remoteReport?: { digest: string; at: number };
   log: {
     at: number;
     kind:
