@@ -22,6 +22,18 @@ export function settleInbox(
   d.store.saveInbox(ref, rest);
 }
 
+/** Drops the owed-notice marker from every held entry that carried it: the notice went out. */
+export function clearNotice(d: Deps, ref: SessionRef, text: string): void {
+  d.store.saveInbox(
+    ref,
+    d.store.queued(ref).map((m) => {
+      if (m.attempt?.notice?.text !== text) return m;
+      const { notice: _, ...attempt } = m.attempt;
+      return { ...m, attempt };
+    }),
+  );
+}
+
 /** Takes the attempt mark off a batch the runtime never took: those messages are queued exactly as they were. */
 export function clearAttempt(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[]): void {
   const left = [...batch];

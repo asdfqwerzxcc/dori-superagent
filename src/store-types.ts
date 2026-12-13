@@ -97,6 +97,8 @@ export type DeliveryAttempt = {
   baseline?: ConfirmBaseline;
   /** Hand-offs of this body to the runtime so far: 1 = its first attempt, 2 = the one retry the budget allows. */
   tries?: number;
+  /** The notice this held batch still owes the lead; cleared once it went out, so a crash cannot swallow it. */
+  notice?: { readonly text: string };
 };
 
 /** A flush lock from another host (or an unreadable one) older than this is taken over; on this host only a dead pid frees it (#108). */

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { flushInbox } from "../src/inbox.ts";
-import { omoPane, href, type World } from "./fake.ts";
+import { World, omoPane, href } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 
 // A flush that dies between the runtime taking the text and its attempt being saved leaves only the record it wrote
@@ -31,6 +31,46 @@ describe("an in-flight record a dead flush left", () => {
     expect(await flushInbox(d, LEAD)).toBe("delivered");
     expect(d.store.queued(LEAD)).toEqual([]);
     expect(w.calls.filter((c) => c.argv[0] === "agent")).toHaveLength(0);
+  });
+
+  test("holds when the record does not say which attempt it was", async () => {
+    const { w, d, lead } = setup();
+    lead.screen = omoPane([], undefined);
+    lead.swallow = true;
+    d.store.enqueue(LEAD, {
+      at: w.clock,
+      from: "cli",
+      text: "INBOUND late copy",
+      attempt: {
+        at: w.clock,
+        state: "sending",
+        baseline: { evidence: "pane", needles: ["inbound late copy"], count: 0 },
+      },
+    });
+    expect(await flushInbox(d, LEAD)).toBe("held");
+    expect(w.calls.filter((c) => c.argv.includes("INBOUND late copy"))).toHaveLength(0);
+  });
+
+  test("a held batch whose notice never went out gets it on the next flush, exactly once", async () => {
+    const w = new World();
+    const d = w.deps();
+    const pane = w.addPane("w1:p1", "idle");
+    pane.screen = omoPane([], undefined);
+    const lead = w.addPane("w1:p2", "idle");
+    lead.screen = omoPane([], undefined);
+    d.store.setRole("lead", href("w1:p2"));
+    const text = "[DELIVERY-AMBIGUOUS w1:p1] 1 message(s) held, not resent";
+    d.store.enqueue(href("w1:p1"), {
+      at: w.clock,
+      from: "cli",
+      text: "INBOUND held body",
+      attempt: { at: w.clock, state: "ambiguous", detail: "the Enter was accepted", notice: { text } },
+    });
+    expect(await flushInbox(d, href("w1:p1"))).toBe("held");
+    expect(lead.received).toEqual([text]);
+    expect(d.store.queued(href("w1:p1"))[0]!.attempt?.notice).toBeUndefined();
+    await flushInbox(d, href("w1:p1"));
+    expect(lead.received).toEqual([text]);
   });
 
   test("counts against the retry budget when its copy is not visible", async () => {

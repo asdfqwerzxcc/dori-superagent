@@ -3,12 +3,41 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { type Confirmation, lateCopy } from "./inbox-confirm.ts";
-import { settleInbox } from "./inbox-settle.ts";
+import { clearNotice, settleInbox } from "./inbox-settle.ts";
 import { refText } from "./refs.ts";
 import type { AgentIdentity, SessionRef, SessionRuntime } from "./runtime/types.ts";
 import type { QueuedMessage } from "./store-types.ts";
 
 export const NOTICE_FROM = "dori-delivery";
+
+/** The one notice a held batch owes the lead, or undefined when the batch is notices itself and must not notice again. */
+export function heldNoticeText(ref: SessionRef, batch: readonly QueuedMessage[], why: string): string | undefined {
+  if (batch.every((m) => m.from === NOTICE_FROM)) return undefined;
+  const paneId = refText(ref);
+  const which = batch.map((m) => `from ${m.from} queued ${new Date(m.at).toISOString()}`).join(", ");
+  return (
+    `[DELIVERY-AMBIGUOUS ${paneId}] ${batch.length} message(s) (${which}) may or may not have reached the pane; ${why}. ` +
+    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`
+  );
+}
+
+/** Sends one owed notice and clears its durable marker; a failure keeps it owed, so the next flush retries it. */
+export async function sendNotice(d: Deps, ref: SessionRef, text: string, tell: Tell): Promise<void> {
+  try {
+    await tell(text, NOTICE_FROM);
+    clearNotice(d, ref, text);
+  } catch (err) {
+    process.stderr.write(
+      `dori: telling the lead about the ambiguous delivery to ${refText(ref)} failed too (${failureDetail(err)}); the notice stays owed and the next flush retries it\n`,
+    );
+  }
+}
+
+/** Every notice a held entry still owes, once per distinct text: the batch a dead flush held can still reach the lead. */
+export async function noticesOwed(d: Deps, ref: SessionRef, held: readonly QueuedMessage[], tell: Tell): Promise<void> {
+  const texts = new Set(held.flatMap((m) => (m.attempt?.notice === undefined ? [] : [m.attempt.notice.text])));
+  for (const text of texts) await sendNotice(d, ref, text, tell);
+}
 
 /** Tells the lead, supplied by inbox.ts: `tellLead` cannot be imported here without an import cycle. */
 export type Tell = (text: string, from: string) => Promise<"DELIVERED" | "QUEUED" | undefined>;
@@ -21,29 +50,14 @@ export async function holdTyped(
   why: string,
   tell: Tell,
 ): Promise<void> {
-  settleInbox(d, ref, typed, { at: d.now(), state: "ambiguous", detail: why });
-  await noticeHeld(ref, typed, why, tell);
-}
-
-export async function noticeHeld(
-  ref: SessionRef,
-  batch: readonly QueuedMessage[],
-  why: string,
-  tell: Tell,
-): Promise<void> {
-  if (batch.every((m) => m.from === NOTICE_FROM)) return;
-  const paneId = refText(ref);
-  const which = batch.map((m) => `from ${m.from} queued ${new Date(m.at).toISOString()}`).join(", ");
-  const text =
-    `[DELIVERY-AMBIGUOUS ${paneId}] ${batch.length} message(s) (${which}) may or may not have reached the pane; ${why}. ` +
-    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`;
-  try {
-    await tell(text, NOTICE_FROM);
-  } catch (err) {
-    process.stderr.write(
-      `dori: telling the lead about the ambiguous delivery to ${paneId} failed too (${failureDetail(err)}); the notice is kept in the lead's inbox\n`,
-    );
-  }
+  const text = heldNoticeText(ref, typed, why);
+  settleInbox(d, ref, typed, {
+    at: d.now(),
+    state: "ambiguous",
+    detail: why,
+    ...(text === undefined ? {} : { notice: { text } }),
+  });
+  if (text !== undefined) await sendNotice(d, ref, text, tell);
 }
 
 /**
@@ -60,13 +74,15 @@ export async function recordUncertain(
   tell: Tell,
 ): Promise<void> {
   const detail = failureDetail(e);
+  const text = e.typed ? undefined : heldNoticeText(ref, batch, `${runtime} said: ${detail}`);
   settleInbox(d, ref, batch, {
     at: d.now(),
     state: e.typed ? "typed" : "ambiguous",
     detail,
     ...(e.typed ? e.agent : {}),
+    ...(text === undefined ? {} : { notice: { text } }),
   });
-  if (!e.typed) await noticeHeld(ref, batch, `${runtime} said: ${detail}`, tell);
+  if (text !== undefined) await sendNotice(d, ref, text, tell);
 }
 
 /**
@@ -145,7 +161,7 @@ export async function retriedBatch(
     const copy = m.attempt?.baseline === undefined ? undefined : await lateCopy(rt, ref, m.attempt.baseline);
     if (copy === undefined) doubt = true;
     else if (copy) arrived.push(m);
-    else if (m.attempt?.state === "sending" && (m.attempt.tries ?? 1) >= 2) spent = true;
+    else if (m.attempt?.state === "sending" && m.attempt.tries !== 1) spent = true;
   }
   if (arrived.length > 0) {
     settleInbox(d, ref, arrived);

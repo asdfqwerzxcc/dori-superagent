@@ -1,7 +1,7 @@
 import { DeliveryUncertain } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { beginConfirmation } from "./inbox-confirm.ts";
-import { holdTyped, recordUncertain, retriedBatch, unconfirmed } from "./inbox-notice.ts";
+import { holdTyped, noticesOwed, recordUncertain, retriedBatch, unconfirmed } from "./inbox-notice.ts";
 import { clearAttempt, settleInbox } from "./inbox-settle.ts";
 import { inboxReadiness } from "./inbox-readiness.ts";
 import { Refusal } from "./refusal.ts";
@@ -91,6 +91,13 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   // Re-read under the lock: the flush that held it may have delivered these meanwhile.
   const all = d.store.queued(ref);
   if (all.length === 0) return "delivered";
+  // A held batch's notice is durable: a flush that held it but died before the lead was told owes it here, once.
+  await noticesOwed(
+    d,
+    ref,
+    all.filter((m) => m.attempt?.state === "ambiguous"),
+    (text, from) => tellLead(d, text, from),
+  );
   const queued = all.filter((m) => m.attempt?.state !== "ambiguous");
   const rt = d.runtimes.for(ref);
   const tell = (text: string, from: string) => tellLead(d, text, from);
