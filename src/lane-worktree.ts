@@ -105,8 +105,7 @@ export async function assertCleanWorktree(d: Deps, lane: Lane): Promise<void> {
   if (st.code !== 0) throw new Refusal(`cannot read lane ${lane.key} worktree ${path}: ${gitWhy(st)}`);
   const dirty = st.stdout.replace(/\s+$/, "");
   if (dirty === "") return;
-  if (await discardWhitespaceOnlyDrift(d, lane, path, dirty)) return;
-  throw new Refusal(`lane ${lane.key} worktree has uncommitted changes; commit or drop them first:\n${dirty}`);
+  await discardWhitespaceOnlyDrift(d, lane, path, dirty);
 }
 
 /** `unlock` on a tree that was never locked, or `remove` on one already gone, is success rather than a refusal. */

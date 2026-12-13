@@ -107,6 +107,30 @@ describe("done with uncommitted drift", () => {
     expect(store.lane("scenario")!.status).toBe("ready");
     expect(existsSync(worktree)).toBe(true);
   });
+
+  test("a staged edit whose worktree change was undone refuses and keeps the index", async () => {
+    const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
+    writeFileSync(join(worktree, "base.txt"), "\tbase\n");
+    await git("-C", worktree, "add", "base.txt");
+    writeFileSync(join(worktree, "base.txt"), "base\n");
+
+    const failure = await refusalOf(d);
+    expect(failure.message).toContain("staged change in base.txt");
+    expect(store.lane("scenario")!.status).toBe("ready");
+    expect(existsSync(worktree)).toBe(true);
+    expect(await git("-C", worktree, "diff", "--cached", "--name-only")).toBe("base.txt");
+  });
+
+  test("a staged-only edit refuses and keeps the index", async () => {
+    const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
+    writeFileSync(join(worktree, "base.txt"), "\tbase\n");
+    await git("-C", worktree, "add", "base.txt");
+
+    const failure = await refusalOf(d);
+    expect(failure.message).toContain("staged change in base.txt");
+    expect(store.lane("scenario")!.status).toBe("ready");
+    expect(await git("-C", worktree, "diff", "--cached", "--name-only")).toBe("base.txt");
+  });
 });
 
 describe("done without a worktree", () => {
