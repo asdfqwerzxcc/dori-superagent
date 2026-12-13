@@ -67,7 +67,13 @@ export type DeliverWhen = "idle" | "working" | "any";
 /** `when`: the status the text may be typed under (hc: --if idle / --if working / none for "any"; "any" still never types into an `unknown` or `shell` session). `force`: type into a blocked agent (hc --force; herdr: no-op). */
 export type DeliverOptions = { readonly when?: DeliverWhen; readonly force?: boolean };
 export type DeliverOutcome =
-  | { readonly kind: "delivered"; readonly turn?: number; readonly started?: boolean }
+  | {
+      readonly kind: "delivered";
+      readonly turn?: number;
+      readonly started?: boolean;
+      /** herdr's typed fallback: the identity the text was typed into, so a submit that cannot be confirmed is kept typed. */
+      readonly into?: AgentIdentity;
+    }
   | { readonly kind: "no-agent" }
   | { readonly kind: "not-ready"; readonly status: AgentStatus }
   | { readonly kind: "typed"; readonly into: AgentIdentity; readonly failure: unknown }
@@ -95,6 +101,8 @@ export interface SessionRuntime {
   probe(ref: SessionRef): Promise<Probe>;
   /** herdr: `pane read --source recent` (`recent-unwrapped` when unwrapped). hc: `read`; unwrapped joins rows as wide as the terminal's `cols`. */
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string>;
+  /** The last `want` user messages of the session's own transcript, for a runtime that has one it can read (omo-host). */
+  transcript?(ref: SessionRef, want: number): Promise<readonly string[]>;
   /** Never types into a session whose probe says shellInFront, whatever `status` says. Default `when` = "idle". */
   deliver(ref: SessionRef, text: string, opts?: DeliverOptions): Promise<DeliverOutcome>;
   submitTyped(ref: SessionRef, into: AgentIdentity): Promise<SubmitResult>;

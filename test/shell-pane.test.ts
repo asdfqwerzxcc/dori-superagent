@@ -196,9 +196,9 @@ describe("--to-shell: the operator's explicit, per-message opt-in", () => {
 
   test("to an agent pane it is an ordinary send", async () => {
     const { w, d, lead } = setup();
-    const r = await captureStdout(() => main(["send", "lead", "--to-shell", "--text", "hi"], d));
+    const r = await captureStdout(() => main(["send", "lead", "--to-shell", "--text", "hello"], d));
     expect(r.out).toBe("DELIVERED lead");
-    expect(lead.received).toEqual(["hi"]);
+    expect(lead.received).toEqual(["hello"]);
     expect(keystrokes(w, "w1:p1")).toEqual([]);
   });
 });

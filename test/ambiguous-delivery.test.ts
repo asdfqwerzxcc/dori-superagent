@@ -73,7 +73,12 @@ describe("typed fallback whose Enter failed (#89 A)", () => {
     expect(await dutyTick(d)).toEqual([{ pane: "w1:p1", action: "flushed" }]);
     expect(count("w1:p1", "pane", "send-text")).toBe(1);
     expect(count("w1:p1", "pane", "send-keys")).toBe(4);
-    expect(w.calls.at(-1)!.argv).toEqual(["pane", "send-keys", "w1:p1", "enter"]);
+    expect(w.calls.filter((c) => c.argv[1] === "send-keys").at(-1)!.argv).toEqual([
+      "pane",
+      "send-keys",
+      "w1:p1",
+      "enter",
+    ]);
     expect(lead.received).toEqual(["IMPORTANT MESSAGE"]);
     expect(d.store.queued(href("w1:p1"))).toEqual([]);
 
@@ -147,13 +152,15 @@ describe("a pending Enter with newer messages queued (#89 review)", () => {
         attempt: { at: w.clock - 1, state: "typed", detail: "key press failed" },
       },
     ]);
+    w.panes.get("w1:p1")!.received = ["FIRST"];
+    w.panes.get("w1:p1")!.draft = "FIRST";
     expect(await send(d, "lead", "SECOND", "cli")).toBe("QUEUED");
     expect(count("w1:p1", "pane", "send-keys")).toBe(1);
     expect(count("w1:p1", "agent", "prompt")).toBe(0);
     expect(d.store.queued(href("w1:p1")).map((m) => m.text)).toEqual(["SECOND"]);
 
     expect(await dutyTick(d)).toEqual([{ pane: "w1:p1", action: "flushed" }]);
-    expect(lead.received).toEqual(["SECOND"]);
+    expect(lead.received).toEqual(["FIRST", "SECOND"]);
     expect(d.store.queued(href("w1:p1"))).toEqual([]);
   });
 });

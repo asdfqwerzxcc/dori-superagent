@@ -106,9 +106,11 @@ export async function deliver(
     }
     await sleep(PASTE_SETTLE_MS);
     const missed = await pressEnter(cli, paneId);
+    // The identity rides on the accepted outcome too: an Enter the TUI swallowed leaves the text in the draft, and the
+    // inbox must record the batch as typed (#108) instead of typing it over again.
     return missed
       ? { kind: "typed", into: identity(again.agent, again.pgid), failure: missed.failure }
-      : { kind: "delivered" };
+      : { kind: "delivered", into: identity(again.agent, again.pgid) };
   }
 }
 

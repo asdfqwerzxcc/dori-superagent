@@ -42,6 +42,19 @@ export const renderEntries = (entries: readonly unknown[]): string[] =>
     return e["type"] === "message" ? messageLines(rec(e["message"])) : [];
   });
 
+/** The user messages among transcript entries, oldest first: what a delivery must appear as to count as a turn. */
+export const userTurns = (entries: readonly unknown[]): string[] =>
+  entries.flatMap((entry) => {
+    const e = rec(entry);
+    if (e["type"] !== "message") return [];
+    const message = rec(e["message"]);
+    if (message["role"] !== "user") return [];
+    return partsOf(message["content"]).flatMap((part) => {
+      const text = textOf(part);
+      return text === undefined ? [] : [text];
+    });
+  });
+
 const elapsed = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));
   const [h, m] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)];

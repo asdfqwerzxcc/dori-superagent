@@ -57,12 +57,16 @@ describe("one flush per pane (#108 3)", () => {
       { pid: 1, host: "other-host", at: s.w.clock - INBOX_LOCK_STALE_MS - 1 },
       { pid: exited.pid, host: hostname(), at: s.w.clock },
     ]) {
-      s.d.store.enqueue(href("w1:p2"), { at: s.w.clock, from: "cli", text: `m${stale.host === "other-host" ? 1 : 2}` });
+      s.d.store.enqueue(href("w1:p2"), {
+        at: s.w.clock,
+        from: "cli",
+        text: `message ${stale.host === "other-host" ? "one" : "two"}`,
+      });
       writeFileSync(lockPath(s), JSON.stringify(stale));
       expect(await flushInbox(s.d, href("w1:p2"))).toBe("delivered");
       expect(existsSync(lockPath(s))).toBe(false);
     }
-    expect(s.pane.received).toEqual(["m1", "m2"]);
+    expect(s.pane.received).toEqual(["message one", "message two"]);
   });
 
   test("a fresh lock on another host, or a live pid on this host however old its lock, is not taken over", async () => {

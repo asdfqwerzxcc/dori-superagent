@@ -1,12 +1,15 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import { beginConfirmation, type Confirmation } from "./inbox-confirm.ts";
+import { holdTyped, noticeHeld } from "./inbox-notice.ts";
+import { settleInbox } from "./inbox-settle.ts";
 import { inboxReadiness } from "./inbox-readiness.ts";
 import { Refusal } from "./refusal.ts";
 import { resolveLiveTarget, StaleRole } from "./target.ts";
 import { refText } from "./refs.ts";
-import type { AgentStatus, SessionRef } from "./runtime/types.ts";
+import type { AgentIdentity, AgentStatus, SessionRef } from "./runtime/types.ts";
 import { migrating } from "./store-journal.ts";
-import type { DeliveryAttempt, QueuedMessage } from "./store-types.ts";
+import type { QueuedMessage } from "./store-types.ts";
 
 // A session with no running agent (`shell`) is never ready: text typed into a bare shell runs as a command (#66).
 // `error` waits like `blocked`: the agent needs a person before it reads anything.
@@ -100,7 +103,10 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   const typed = queued.filter((m) => m.attempt?.state === "typed");
   if (status === "shell") {
     // The agent the text was typed into is gone from the session: an Enter later would go to another agent's empty input.
-    if (typed.length > 0) await holdTyped(d, ref, typed, "the agent left the pane before its Enter");
+    if (typed.length > 0)
+      await holdTyped(d, ref, typed, "the agent left the pane before its Enter", (text, from) =>
+        tellLead(d, text, from),
+      );
     return "no-agent";
   }
   if (!READY_TO_READ.includes(status)) return "queued";
@@ -113,6 +119,8 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       ...(first.attempt?.pgid !== undefined ? { pgid: first.attempt.pgid } : {}),
     };
     let submitted: Awaited<ReturnType<typeof rt.submitTyped>>;
+    const batchBody = typed.map((m) => m.text).join("\n");
+    const confirm = await beginConfirmation(d, rt, ref, batchBody);
     try {
       submitted = await rt.submitTyped(ref, into);
     } catch (e) {
@@ -120,8 +128,17 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
     }
     if (submitted === "wait") return "no-agent";
     if (submitted === "changed") {
-      await holdTyped(d, ref, typed, "a different agent is in the pane than the one the text was typed into");
+      await holdTyped(
+        d,
+        ref,
+        typed,
+        "a different agent is in the pane than the one the text was typed into",
+        (text, from) => tellLead(d, text, from),
+      );
       return typed.length === queued.length ? "held" : "queued";
+    }
+    if (!(await confirm.landed())) {
+      return unconfirmed(d, ref, typed, confirm, into, rt.kind, "the Enter was accepted but the text is not a turn");
     }
     settleInbox(d, ref, typed);
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
@@ -134,9 +151,21 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
         queued.map((m, i) => `(${i + 1}) from ${m.from}:\n${m.text}`).join("\n\n");
   // Readiness came from the screen while the runtime still says working (hc gates on its own word): type as if
   // working, so hc's compare-and-send matches and a turn that started meanwhile keeps the message queued.
+  const confirm = await beginConfirmation(d, rt, ref, body);
   const out = await rt.deliver(ref, body, fromBusy ? { when: "working" } : undefined);
   switch (out.kind) {
     case "delivered":
+      if (!(await confirm.landed())) {
+        return unconfirmed(
+          d,
+          ref,
+          queued,
+          confirm,
+          out.into,
+          rt.kind,
+          "the inject was accepted but the text is not a turn",
+        );
+      }
       settleInbox(d, ref, queued);
       return "delivered";
     case "no-agent":
@@ -154,20 +183,6 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
     }
   }
 }
-
-/** Re-reads the inbox and drops the batch (delivered) or marks it with the failed attempt; messages queued meanwhile stay. */
-function settleInbox(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[], attempt?: DeliveryAttempt): void {
-  const left = [...batch];
-  const rest = d.store.queued(ref).flatMap((m) => {
-    const i = left.findIndex((b) => b.at === m.at && b.from === m.from && b.text === m.text);
-    if (i < 0) return [m];
-    left.splice(i, 1);
-    return attempt ? [{ ...m, attempt }] : [];
-  });
-  d.store.saveInbox(ref, rest);
-}
-
-const NOTICE_FROM = "dori-delivery";
 
 /**
  * Records an uncertain delivery on the queued messages. Typed text only waits for its Enter. An ambiguous batch is
@@ -188,27 +203,42 @@ async function recordUncertain(
     detail,
     ...(e.typed ? e.agent : {}),
   });
-  if (!e.typed) await noticeHeld(d, ref, batch, `${runtime} said: ${detail}`);
+  if (!e.typed) await noticeHeld(ref, batch, `${runtime} said: ${detail}`, (text, from) => tellLead(d, text, from));
 }
 
-/** Typed text whose agent left or changed (#108): it may sit in a lost input, so it is held like an ambiguous batch. */
-async function holdTyped(d: Deps, ref: SessionRef, typed: readonly QueuedMessage[], why: string): Promise<void> {
-  settleInbox(d, ref, typed, { at: d.now(), state: "ambiguous", detail: why });
-  await noticeHeld(d, ref, typed, why);
-}
-
-async function noticeHeld(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[], why: string): Promise<void> {
-  if (batch.every((m) => m.from === NOTICE_FROM)) return;
-  const paneId = refText(ref);
-  const which = batch.map((m) => `from ${m.from} queued ${new Date(m.at).toISOString()}`).join(", ");
-  const text =
-    `[DELIVERY-AMBIGUOUS ${paneId}] ${batch.length} message(s) (${which}) may or may not have reached the pane; ${why}. ` +
-    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`;
-  try {
-    await tellLead(d, text, NOTICE_FROM);
-  } catch (err) {
-    process.stderr.write(
-      `dori: telling the lead about the ambiguous delivery to ${paneId} failed too (${failureDetail(err)}); the notice is kept in the lead's inbox\n`,
-    );
+/**
+ * A delivery the runtime accepted but no evidence shows as a turn is never settled as delivered. The batch keeps a way
+ * forward: with the body still in the pane's draft, only the Enter is missing, so it stays typed (the next flush presses
+ * Enter, never types again); text this pass typed and that is now gone from the input may have been submitted, so it is
+ * held for a person; text the runtime never typed is queued again whole for the next tick.
+ */
+async function unconfirmed(
+  d: Deps,
+  ref: SessionRef,
+  batch: readonly QueuedMessage[],
+  confirm: Confirmation,
+  into: AgentIdentity | undefined,
+  runtime: string,
+  why: string,
+): Promise<"queued" | "held"> {
+  if (!confirm.confirmable) {
+    // Nothing in this body can prove itself: retrying it would type the same words into the pane every tick.
+    const e = new DeliveryUncertain(`${why}; the body has no line long enough to confirm`, false);
+    await recordUncertain(d, ref, batch, e, runtime);
+    process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
+    return "held";
   }
+  if (into !== undefined && (await confirm.pending())) {
+    await recordUncertain(d, ref, batch, new DeliveryUncertain(why, true, into), runtime);
+    process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; kept typed, Enter only\n`);
+    return "queued";
+  }
+  if (into !== undefined) {
+    const e = new DeliveryUncertain(`${why}; the typed text left the input`, false);
+    await recordUncertain(d, ref, batch, e, runtime);
+    process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
+    return "held";
+  }
+  process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; kept queued\n`);
+  return "queued";
 }

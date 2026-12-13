@@ -110,6 +110,8 @@ export async function seedAudit(w: World, d: Deps, brief: string) {
   await ready(d, "finished", "done", ["https://github.com/acme/app/pull/3"]);
   for (const l of [quiet, wait, fin]) w.panes.get(l.paneId)!.status = "idle";
   w.panes.get(busy.paneId)!.status = "working";
+  // An unreadable pane contributes no watch signal: a working pane then counts as activity.
+  w.panes.get(busy.paneId)!.screen = undefined;
   w.panes.delete(gone.paneId);
   w.gh = () => ({ code: 0, stdout: JSON.stringify({ state: "OPEN" }) });
   return { quiet, busy, wait, fin, gone };

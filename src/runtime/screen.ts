@@ -40,6 +40,50 @@ function composerLines(screen: string): { readonly lines: readonly string[]; rea
   return { lines, input: lines.findLastIndex((line) => line.startsWith("❯")) };
 }
 
+/** How far above the input row its top border can be: a draft wraps inside the box, never into the transcript. */
+const COMPOSER_REACH = 40;
+
+/** A row of the composer box: a run of dashes, the top border (sometimes carrying a status) or the bottom one. */
+const boxRow = (line: string): boolean => /─{10,}/.test(line);
+
+/**
+ * The live composer box: its top border, the draft rows above the input and the input row, to the bottom of the screen.
+ * `top` is where the box starts; a screen with no `❯` row has no composer and no box.
+ */
+function composerBox(screen: string): { readonly lines: readonly string[]; readonly top: number } | undefined {
+  const { lines, input } = composerLines(screen);
+  if (input < 0) return undefined;
+  let top = input;
+  for (let i = input - 1; i >= 0 && input - i <= COMPOSER_REACH; i--) {
+    if (boxRow(lines[i] ?? "")) {
+      top = i;
+      break;
+    }
+  }
+  return { lines, top };
+}
+
+/**
+ * The rows of a pane that are not part of omo's composer: its box, the draft inside it, and the footer below it.
+ * Delivery confirmation reads only these. Text that sits in the draft proves nothing was submitted, so the composer can
+ * never confirm an inject the TUI swallowed (the swallowed-inbound failure of 2026-12-06).
+ */
+export function outsideComposer(screen: string): readonly string[] {
+  const box = composerBox(screen);
+  const lines = screen.split("\n").map((line) => line.trimEnd());
+  return box === undefined ? lines : lines.slice(0, box.top);
+}
+
+/** The draft inside the composer box, borders and footer left out: text an earlier inject typed and did not submit. */
+export function composerDraft(screen: string): string {
+  const box = composerBox(screen);
+  if (box === undefined) return "";
+  return box.lines
+    .slice(box.top)
+    .filter((line) => !boxRow(line))
+    .join("\n");
+}
+
 /**
  * True only when an omo screen positively shows its idle input at the bottom: an empty `❯` line between borders, with
  * nothing below the bottom border but redrawn footer lines and running child-task rows. A spinner or `esc to interrupt`

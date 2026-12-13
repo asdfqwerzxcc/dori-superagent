@@ -16,10 +16,11 @@ describe("duty loop", () => {
       w.clock = lane.createdAt + min * 60_000;
       return dutyTick(d);
     };
+    // A readable pane with no output demotes the working record at 5 minutes; the nudge path is unchanged.
     expect(await at(5)).toEqual([]);
-    expect(await at(10)).toContainEqual({ lane: "quiet", action: "nudge-1" });
-    expect(pane.received.at(-1)).toContain("idle for 10 minutes");
-    expect(await at(15)).toEqual([]);
+    expect(await at(10)).toContainEqual({ lane: "quiet", action: "demoted", detail: expect.any(String) });
+    expect(await at(15)).toContainEqual({ lane: "quiet", action: "nudge-1" });
+    expect(pane.received.at(-1)).toContain("idle for 15 minutes");
     expect(await at(20)).toContainEqual({ lane: "quiet", action: "nudge-2" });
     expect(await at(40)).toContainEqual({ lane: "quiet", action: "escalated" });
     expect(lead.received.at(-1)).toContain("[ESCALATE quiet]");
@@ -206,6 +207,8 @@ describe("duty loop", () => {
     const { w, d, lead, brief } = setup();
     const lane = await startLane(d, "busy", brief, { group: "w1" });
     w.panes.get(lane.paneId)!.status = "working";
+    // No readable screen: the documented path where a pane that says working counts as activity with no evidence.
+    w.panes.get(lane.paneId)!.screen = undefined;
     w.clock += 30 * 60_000;
     expect(await dutyTick(d)).toEqual([]);
     expect(d.store.lane("busy")!.lastActivityAt).toBe(w.clock);
