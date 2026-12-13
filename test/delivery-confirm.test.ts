@@ -138,7 +138,8 @@ describe("the evidence a delivery is confirmed against", () => {
 
   test("the composer is never evidence: a draft holding the body does not confirm it", () => {
     const screen = omoPane([" an earlier turn"], "INBOUND needle seven");
-    expect(outsideComposer(screen).join("\n")).not.toContain("INBOUND needle seven");
+    expect(outsideComposer(screen)).toBeDefined();
+    expect(outsideComposer(screen)?.join("\n")).not.toContain("INBOUND needle seven");
     expect(composerDraft(screen)).toContain("INBOUND needle seven");
   });
 

@@ -27,6 +27,8 @@ export type Confirmation = {
   landed(): Promise<boolean>;
   /** The body is still sitting in the pane's composer: its Enter is missing, and only that may be retried. */
   pending(): Promise<boolean>;
+  /** Why no read can prove anything now (the evidence is unreadable), or undefined while it can be read. */
+  unreadable(): Promise<string | undefined>;
   /** False when the body has no needle at all: nothing can ever confirm it, so its batch is held instead of retried. */
   readonly confirmable: boolean;
 };
@@ -58,6 +60,8 @@ export async function beginConfirmation(
           }),
         // A host session has no draft to hold text: an unconfirmed inject there is queued again whole.
         pending: async () => false,
+        unreadable: async () =>
+          (await readTranscript(transcript, ref)) === undefined ? "the session transcript cannot be read" : undefined,
       };
     }
   }
@@ -76,6 +80,11 @@ export async function beginConfirmation(
     pending: async () => {
       const screen = await readPane(rt, ref);
       return screen !== undefined && draftHolds(composerDraft(screen), needles);
+    },
+    unreadable: async () => {
+      const screen = await readPane(rt, ref);
+      if (screen === undefined) return "the pane cannot be read";
+      return outsideComposer(screen) === undefined ? "omo's composer box top is not on screen" : undefined;
     },
   };
 }
@@ -124,8 +133,10 @@ async function countOutsideComposer(
 ): Promise<number | undefined> {
   const screen = await readPane(rt, ref);
   if (screen === undefined) return undefined;
+  const rows = outsideComposer(screen);
+  if (rows === undefined) return undefined;
   // The rows are joined before searching so a message the TUI wrapped over several rows still matches whole.
-  return countNeedles(outsideComposer(screen).join("\n"), needles);
+  return countNeedles(rows.join("\n"), needles);
 }
 
 /** True only when every needle is in the draft: a partial draft must not be submitted by an Enter-only retry. */

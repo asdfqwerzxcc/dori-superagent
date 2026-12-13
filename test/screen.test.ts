@@ -177,18 +177,18 @@ const boxed = (draft: readonly string[], top = true): string =>
 /** A runtime with no transcript that shows `before`, then `after` once an inject was typed into its composer. */
 function drafting(before: string, after: string) {
   let screen = before;
+  let types = 0;
   const rt: SessionRuntime = {
     kind: "herdr",
     self: () => undefined,
     createGroup: async (label) => label,
-    create: async () => {
-      throw new Error("create is not used");
-    },
+    create: async () => Promise.reject(new Error("create is not used")),
     start: async () => {},
     list: async () => [],
     probe: async () => ({ status: "idle", shellInFront: false }),
     read: async () => screen,
     deliver: async () => {
+      types += 1;
       screen = after;
       return { kind: "delivered" };
     },
@@ -201,7 +201,7 @@ function drafting(before: string, after: string) {
   const d = { ...w.deps(), runtimes: new Runtimes("herdr", () => rt) };
   const ref = href("w1:p9");
   d.store.enqueue(ref, { at: w.clock, from: "cli", text: "INBOUND needle ten" });
-  return { d, ref };
+  return { d, ref, types: () => types };
 }
 
 describe("a composer the pane cannot show is never evidence", () => {
@@ -216,8 +216,28 @@ describe("a composer the pane cannot show is never evidence", () => {
     const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
     const after = boxed([...rows, " INBOUND needle ten"], false);
     expect(after).toContain("INBOUND needle ten");
-    expect(outsideComposer(after)).toEqual([]);
+    expect(outsideComposer(after)).toBeUndefined();
     const { d, ref } = drafting(boxed(rows, false), after);
     expect(await flushInbox(d, ref)).toBe("queued");
+  });
+
+  test("an accepted inject with unreadable evidence is held, never retyped", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
+    const { d, ref, types } = drafting(boxed([]), boxed([...rows, " INBOUND needle ten"], false));
+    expect(await flushInbox(d, ref)).toBe("held");
+    expect(d.store.queued(ref)[0]!.attempt?.state).toBe("ambiguous");
+    expect(await flushInbox(d, ref)).toBe("held");
+    expect(types()).toBe(1);
+  });
+
+  test("a non-working status with a composer-less screen does not resend", async () => {
+    const w = new World();
+    const d = w.deps();
+    const lead = w.addPane("w1:p1", "idle");
+    lead.screen = " just a transcript, no composer";
+    d.store.setRole("lead", href("w1:p1"));
+    expect(await send(d, "lead", "INBOUND needle eleven", "cli")).toBe("QUEUED");
+    expect(lead.received).toEqual([]);
+    expect(w.calls.some((c) => c.argv[0] === "agent")).toBe(false);
   });
 });

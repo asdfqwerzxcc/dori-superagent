@@ -1,6 +1,6 @@
 // The two ways a batch ends up held, and the one notice the lead gets about it. Split from inbox.ts for the 250-line
 // rule. The notice is sent through a `Tell` the caller passes in, so this module never imports inbox.ts back.
-import { failureDetail } from "./delivery.ts";
+import { type DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { settleInbox } from "./inbox-settle.ts";
 import { refText } from "./refs.ts";
@@ -43,4 +43,27 @@ export async function noticeHeld(
       `dori: telling the lead about the ambiguous delivery to ${paneId} failed too (${failureDetail(err)}); the notice is kept in the lead's inbox\n`,
     );
   }
+}
+
+/**
+ * Records an uncertain delivery on the queued messages. Typed text only waits for its Enter; an ambiguous batch is held
+ * and the lead is told once, and held messages are never resent, so the notice is never repeated. A notice that itself
+ * fails ambiguously is held without another notice, so this cannot loop.
+ */
+export async function recordUncertain(
+  d: Deps,
+  ref: SessionRef,
+  batch: readonly QueuedMessage[],
+  e: DeliveryUncertain,
+  runtime: string,
+  tell: Tell,
+): Promise<void> {
+  const detail = failureDetail(e);
+  settleInbox(d, ref, batch, {
+    at: d.now(),
+    state: e.typed ? "typed" : "ambiguous",
+    detail,
+    ...(e.typed ? e.agent : {}),
+  });
+  if (!e.typed) await noticeHeld(ref, batch, `${runtime} said: ${detail}`, tell);
 }

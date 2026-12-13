@@ -62,14 +62,19 @@ function composerBox(screen: string): ComposerBox {
 /**
  * The rows of a pane that are not part of omo's composer: its box, the draft inside it, and the footer below it.
  * Delivery confirmation reads only these. Text that sits in the draft proves nothing was submitted, so the composer can
- * never confirm an inject the TUI swallowed (the swallowed-inbound failure of 2026-12-06). Empty when the box's top
- * border is off screen: the rows above the input row cannot be told from the draft there, and a draft row is never
+ * never confirm an inject the TUI swallowed (the swallowed-inbound failure of 2026-12-06). Undefined when the box's
+ * top border is off screen: the rows above the input row cannot be told from the draft there, and a draft row is never
  * evidence, so such a pane proves nothing rather than counting its whole upper screen as transcript.
  */
-export function outsideComposer(screen: string): readonly string[] {
+export function outsideComposer(screen: string): readonly string[] | undefined {
   const box = composerBox(screen);
-  if (box.state === "unreadable") return [];
+  if (box.state === "unreadable") return undefined;
   return box.state === "absent" ? box.lines : box.lines.slice(0, box.top);
+}
+
+/** True when the screen shows omo's composer box (its top border above the input row): the one place a message goes. */
+export function omoComposerShown(screen: string): boolean {
+  return composerBox(screen).state === "box";
 }
 
 /** The draft inside the composer box, borders and footer left out: text an earlier inject typed and did not submit. */

@@ -75,11 +75,12 @@ export type Role = "lead" | "duty" | "duty-loop" | "hourly-loop";
 /**
  * A delivery that failed after the message may have reached the pane (#89). `typed`: the text is in the pane's input
  * and only Enter is retried; `agent` and `pgid` record which agent it was typed into (#108, see AgentIdentity).
- * `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
+ * `retry`: the runtime accepted an inject no evidence shows as a turn yet, so it is typed once more and held if that
+ * fails too. `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
  */
 export type DeliveryAttempt = {
   at: number;
-  state: "typed" | "ambiguous";
+  state: "typed" | "retry" | "ambiguous";
   detail?: string;
   agent?: string;
   pgid?: number;

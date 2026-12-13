@@ -123,9 +123,13 @@ export function dropQueued(d: Deps, target: string, index: number, all: boolean)
       throw new Refusal(
         `entry ${index} of ${paneId} is held: it may already have reached the pane, so ack it if it did (dori inbox ack ${paneId} ${index}); drop is for queued entries only`,
       );
-    if (m.attempt !== undefined)
+    if (m.attempt?.state === "typed")
       throw new Refusal(
         `entry ${index} of ${paneId} is already typed into the pane; only queued entries can be dropped`,
+      );
+    if (m.attempt !== undefined)
+      throw new Refusal(
+        `entry ${index} of ${paneId} was already sent once and may have landed; only queued entries can be dropped`,
       );
     d.store.saveInbox(
       ref,
