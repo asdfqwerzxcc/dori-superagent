@@ -1,16 +1,9 @@
 import { failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import type { InboxGate } from "./inbox-flow.ts";
 import { refText, sameSession } from "./refs.ts";
 import { omoComposerReady, omoComposerShown, omoInputReady, omoReviewChild, SCREEN_LINES } from "./runtime/screen.ts";
 import type { AgentStatus, SessionRef } from "./runtime/types.ts";
-
-export type InboxReadiness = {
-  readonly status: AgentStatus;
-  /** Readiness came from the screen while the runtime still says working: hc must gate its send on that word. */
-  readonly fromBusy: boolean;
-  /** The screen the runtime word let through shows no composer: hold, a word alone never proves a place to type. */
-  readonly hold?: boolean;
-};
 
 /** Statuses whose word is taken as ready, beyond the screen check a working pane gets (#62). */
 const DELIVERABLE: ReadonlySet<AgentStatus> = new Set(["idle", "done"]);
@@ -27,7 +20,7 @@ export async function inboxReadiness(
   ref: SessionRef,
   status: AgentStatus,
   waiting: number,
-): Promise<InboxReadiness> {
+): Promise<InboxGate> {
   const busy = status === "working";
   const rt = d.runtimes.for(ref);
   // Only herdr's word is a detection that can lag the TUI; hc's word is the agent's own report (docs/runtime.md), and a
