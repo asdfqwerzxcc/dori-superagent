@@ -18,9 +18,9 @@ const DELIVERABLE: ReadonlySet<AgentStatus> = new Set(["idle", "done"]);
 /**
  * The inbox's readiness gate. A runtime word that lags the screen is replaced by what the screen shows: the lead's
  * composer takes a follow-up during any turn or child (r-extra1), and a lane's composer takes one only while it waits
- * (r-extra2 keeps lanes holding mid-turn). The word idle or done is checked too: the screen must show a composer box, or
- * the body waits (an idle word over a composer-less screen is how a swallowed body got retyped every duty pass). A
- * failed read or an empty-inbox log is doubt: the messages stay queued.
+ * (r-extra2 keeps lanes holding mid-turn). herdr's word is a detection, so an idle or done one is checked too: the
+ * screen must show a composer box or the body waits (an idle word over a composer-less screen is how a swallowed body
+ * got retyped every duty pass). A failed read or an empty-inbox log is doubt: the messages stay queued.
  */
 export async function inboxReadiness(
   d: Deps,
@@ -30,8 +30,11 @@ export async function inboxReadiness(
 ): Promise<InboxReadiness> {
   const busy = status === "working";
   const rt = d.runtimes.for(ref);
-  // A runtime that exposes its own transcript needs no screen; a word no message can go with takes none either.
-  if (!busy && (!DELIVERABLE.has(status) || rt.transcript !== undefined)) return { status, fromBusy: false };
+  // Only herdr's word is a detection that can lag the TUI; hc's word is the agent's own report (docs/runtime.md), and a
+  // runtime with its own transcript needs no screen. An unconfirmed body is bounded on every path (one retype, then
+  // held), so an hc screen that cannot prove a delivery ends there instead of looping.
+  if (!busy && (!DELIVERABLE.has(status) || rt.kind !== "herdr" || rt.transcript !== undefined))
+    return { status, fromBusy: false };
   const lead = d.store.roles().lead;
   const isLead = lead !== undefined && sameSession(lead, ref);
   let screen: string;
