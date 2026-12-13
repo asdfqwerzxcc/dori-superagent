@@ -72,15 +72,24 @@ const markSeen = (d: Deps, key: string, digest: string, line?: string): void => 
 
 /**
  * Best effort: the lane's report file on its machine, once recorded, or once the lane closes. `undefined` means gone;
- * otherwise the reason it stayed, which the caller logs in one line and never turns into a refusal.
+ * otherwise the one log line why it stayed, which the caller never turns into a refusal. A file rewritten after the
+ * read is left for the next pass and is not a failure.
  */
-export async function removeRemoteReport(d: Deps, machine: string, key: string): Promise<string | undefined> {
+export async function removeRemoteReport(
+  d: Deps,
+  machine: string,
+  key: string,
+  digest: string,
+): Promise<string | undefined> {
   try {
     const home = await d.runtimes.runtime("hc").remoteHome?.(machine);
-    if (home === undefined) return `no home on ${machine}`;
-    return (await removeRemoteFile(d, machine, remoteReportPath(home, key))) ? undefined : "the file is still there";
+    if (home === undefined) return `remote report file not removed: no home on ${machine}`;
+    const removal = await removeRemoteFile(d, machine, remoteReportPath(home, key), digest);
+    if (removal === "removed") return undefined;
+    if (removal === "changed") return "remote report file changed after it was recorded; left for the next pass";
+    return "remote report file not removed: the file is still there";
   } catch (e) {
-    return failureDetail(e);
+    return `remote report file not removed: ${failureDetail(e)}`;
   }
 }
 
@@ -117,8 +126,8 @@ export async function collectRemoteReports(d: Deps, events: DutyEvent[]): Promis
         if (!(e instanceof DeliveryUncertain)) throw e;
       }
       markSeen(d, listed.key, digest);
-      // The file's only job is the record just written: it is removed best effort, and one log line says why when it stays.
-      const kept = await removeRemoteReport(d, listed.machine, listed.key);
+      // The file's only job is the record just written: only that version is removed, and one log line says why when it stays.
+      const kept = await removeRemoteReport(d, listed.machine, listed.key, digest);
       if (kept !== undefined) {
         markSeen(d, listed.key, digest, `remote report file not removed: ${kept}`);
         events.push({ lane: listed.key, action: "remote-report-kept", detail: kept });

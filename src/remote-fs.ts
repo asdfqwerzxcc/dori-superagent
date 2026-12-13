@@ -2,6 +2,7 @@
 // spaces, a Windows console code page or a POSIX shell cannot mangle it. The checkout stamp is cached for a minute:
 // duty asks every pass, and a walk of a lane's tree on every tick would cost more than the evidence is worth.
 
+import { createHash } from "node:crypto";
 import type { Deps } from "./harness.ts";
 import { hcCall } from "./runtime/hc/exec.ts";
 
@@ -27,12 +28,12 @@ const quoteFor = (text: string, shell: RemoteShell): string =>
   shell === "powershell" ? `'${text.replaceAll("'", "''")}'` : `'${text.replaceAll("'", "'\\''")}'`;
 
 /** One program for the shell that machine runs, never a POSIX line typed into PowerShell. */
-const program = (shell: RemoteShell, script: string, arg?: string): readonly string[] =>
+const program = (shell: RemoteShell, script: string, ...args: string[]): readonly string[] =>
   shell === "powershell"
     ? ["powershell", "-NoProfile", "-Command", script]
-    : arg === undefined
+    : args.length === 0
       ? ["sh", "-c", script]
-      : ["sh", "-c", script, "_", arg];
+      : ["sh", "-c", script, "_", ...args];
 
 async function shellOn(d: Deps, machine: string): Promise<RemoteShell> {
   return (await d.runtimes.runtime("hc").remoteShell?.(machine)) ?? "sh";
@@ -60,17 +61,46 @@ export async function readRemoteFile(d: Deps, machine: string, path: string): Pr
   return Buffer.from(answer, "base64").toString("utf8");
 }
 
-/**
- * Deletes `path` on `machine`; true once it is gone (an absent path counts). The caller only needs to know whether the
- * file is still there, so any other answer is false and costs nothing.
- */
-export async function removeRemoteFile(d: Deps, machine: string, path: string): Promise<boolean> {
+/** The same 16 hex characters the record keeps as `remoteReport.digest`. */
+const contentDigest = (raw: string): string => createHash("sha256").update(raw).digest("hex").slice(0, 16);
+
+/** What one digest-checked removal found: the recorded version is gone, a newer one is in its place, or neither happened. */
+export type Removal = "removed" | "changed" | "still";
+
+/** Deletes `path` without a comparison: the fallback once the hub has re-read the file and matched its digest. */
+const deleteRemoteFile = async (d: Deps, machine: string, path: string): Promise<boolean> => {
   const shell = await shellOn(d, machine);
   const script =
     shell === "powershell"
       ? `$p=${quoteFor(path, shell)}; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $p) { [Console]::Out.Write('STILL') } else { [Console]::Out.Write('GONE') }`
       : `p=$1; rm -f -- "$p" 2>/dev/null; if [ -e "$p" ]; then printf %s STILL; else printf %s GONE; fi`;
   return (await runOn(d, machine, program(shell, script, path))).trim() === "GONE";
+};
+
+/**
+ * Removes `path` on `machine` only while its sha256 starts with `digest`, the version the hub recorded. One remote call
+ * compares and deletes, so a file rewritten between the read and the delete is left for the next pass. A machine with no
+ * hash tool is re-read from the hub and compared there before the delete.
+ */
+export async function removeRemoteFile(d: Deps, machine: string, path: string, digest: string): Promise<Removal> {
+  const shell = await shellOn(d, machine);
+  const script =
+    shell === "powershell"
+      ? `$p=${quoteFor(path, shell)}; $d=${quoteFor(digest, shell)}; if (-not (Test-Path -LiteralPath $p)) { [Console]::Out.Write('GONE') } else { $h=(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower(); if ($h.StartsWith($d)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $p) { [Console]::Out.Write('STILL') } else { [Console]::Out.Write('REMOVED') } } else { [Console]::Out.Write('DIFFER') } }`
+      : `p=$1; d=$2; h=$(sha256sum -- "$p" 2>/dev/null); if [ -z "$h" ]; then printf %s NOHASH; else set -- $h; case "$1" in "$d"*) rm -f -- "$p" 2>/dev/null; if [ -e "$p" ]; then printf %s STILL; else printf %s REMOVED; fi ;; *) printf %s DIFFER ;; esac; fi`;
+  let answer: string;
+  try {
+    answer = (await runOn(d, machine, program(shell, script, path, digest))).trim();
+  } catch {
+    answer = "";
+  }
+  if (answer === "REMOVED" || answer === "GONE") return "removed";
+  if (answer === "DIFFER") return "changed";
+  if (answer === "STILL") return "still";
+  const raw = await readRemoteFile(d, machine, path);
+  if (raw === undefined) return "removed";
+  if (contentDigest(raw) !== digest) return "changed";
+  return (await deleteRemoteFile(d, machine, path)) ? "removed" : "still";
 }
 
 /** The stamp program: how many files `root` holds and its newest mtime in ms, skipping what the local walk skips. */

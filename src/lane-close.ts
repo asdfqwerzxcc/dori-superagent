@@ -23,9 +23,8 @@ const gitWhy = (r: ExecResult): string => (r.stderr || r.stdout).trim() || `git 
 
 /** Best effort at close: one log line when the lane's remote report file stays, never a refusal. */
 async function remoteReportNote(d: Deps, lane: Lane): Promise<string | undefined> {
-  if (lane.machine === undefined) return undefined;
-  const kept = await removeRemoteReport(d, lane.machine, lane.key);
-  return kept === undefined ? undefined : `remote report file not removed: ${kept}`;
+  if (lane.machine === undefined || lane.remoteReport === undefined) return undefined;
+  return removeRemoteReport(d, lane.machine, lane.key, lane.remoteReport.digest);
 }
 
 type Landed = { readonly repo: string; readonly sha: string; readonly via: string };
