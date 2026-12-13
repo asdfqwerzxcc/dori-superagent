@@ -1,6 +1,8 @@
 import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
+import type { InboxLock } from "./inbox-flow.ts";
 import { pidAlive } from "./process-liveness.ts";
+import type { SessionRef } from "./runtime/types.ts";
 import { INBOX_LOCK_STALE_MS } from "./store-types.ts";
 
 const readOrUndefined = (path: string): string | undefined => {
@@ -73,3 +75,8 @@ export function takeLock(path: string, now: number, staleMs: number): (() => voi
 export function takeInboxLock(path: string, now: number): (() => void) | undefined {
   return takeLock(path, now, INBOX_LOCK_STALE_MS);
 }
+
+/** The inbox lock port: one flush of a session at a time, across processes. */
+export const inboxLock = (lock: { lockInbox(ref: SessionRef, now: number): (() => void) | undefined }): InboxLock => ({
+  take: (ref, now) => lock.lockInbox(ref, now),
+});

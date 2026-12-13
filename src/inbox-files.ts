@@ -1,8 +1,10 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { InboxFiles } from "./inbox-flow.ts";
 import { refFromText, sameSession } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
-import type { QueuedMessage } from "./store-types.ts";
+import { migrating } from "./store-journal.ts";
+import type { DeliveryAttempt, QueuedMessage } from "./store-types.ts";
 
 // Inbox files: one JSONL queue per session. A herdr pane keeps the name it had before runtimes existed (`w1_p3.jsonl`),
 // so queues written by an older binary drain; every other runtime is prefixed (`hc--t7.jsonl`). A `.forward` file beside
@@ -69,6 +71,76 @@ export const forwardPending = (root: string, ref: SessionRef): boolean =>
   forwardedInto(root, ref).some((old) => readQueue(old).length > 0 || readQueue(`${old}.merging`).length > 0);
 
 const keyOf = (m: QueuedMessage): string => `${m.at}\u0000${m.from}\u0000${m.text}`;
+
+/** The queue-file port over one store, plus the three writes that change what waits there. */
+export function inboxFiles(store: InboxFileStore): InboxFiles {
+  return {
+    forwardOf: (ref) => store.forwardOf(ref),
+    migrating: (ref) => migrating(store.root, ref),
+    queued: (ref) => store.queued(ref),
+    forwardPending: (ref) => store.forwardPending(ref),
+    mergeForwarded: (ref) => store.mergeForwarded(ref),
+    save: (ref, batch, attempt) => saveBatch(store, ref, batch, attempt),
+    unmark: (ref, batch) => unmarkBatch(store, ref, batch),
+    noticeSent: (ref, text) => clearNoticeMark(store, ref, text),
+  };
+}
+
+/** What the file port needs of the store: its root and the queue it keeps. */
+type InboxFileStore = {
+  readonly root: string;
+  queued(ref: SessionRef): QueuedMessage[];
+  saveInbox(ref: SessionRef, msgs: readonly QueuedMessage[]): void;
+  forwardOf(ref: SessionRef): SessionRef | undefined;
+  forwardPending(ref: SessionRef): boolean;
+  mergeForwarded(ref: SessionRef): void;
+};
+
+/**
+ * Re-reads the inbox and drops the batch (delivered) or marks it with the failed attempt; messages queued meanwhile stay.
+ */
+function saveBatch(
+  store: InboxFileStore,
+  ref: SessionRef,
+  batch: readonly QueuedMessage[],
+  attempt?: DeliveryAttempt,
+): void {
+  const left = [...batch];
+  const rest = store.queued(ref).flatMap((m) => {
+    const i = left.findIndex((b) => b.at === m.at && b.from === m.from && b.text === m.text);
+    if (i < 0) return [m];
+    left.splice(i, 1);
+    return attempt === undefined ? [] : [{ ...m, attempt }];
+  });
+  store.saveInbox(ref, rest);
+}
+
+/** Takes the attempt mark off a batch the runtime never took: those messages are queued exactly as they were. */
+function unmarkBatch(store: InboxFileStore, ref: SessionRef, batch: readonly QueuedMessage[]): void {
+  const left = [...batch];
+  store.saveInbox(
+    ref,
+    store.queued(ref).flatMap((m) => {
+      const i = left.findIndex((b) => b.at === m.at && b.from === m.from && b.text === m.text);
+      if (i < 0) return [m];
+      left.splice(i, 1);
+      const { attempt: _, ...fresh } = m;
+      return [fresh];
+    }),
+  );
+}
+
+/** Drops the owed-notice marker from every held entry that carried it: the notice went out. */
+function clearNoticeMark(store: InboxFileStore, ref: SessionRef, text: string): void {
+  store.saveInbox(
+    ref,
+    store.queued(ref).map((m) => {
+      if (m.attempt?.notice?.text !== text) return m;
+      const { notice: _, ...attempt } = m.attempt;
+      return { ...m, attempt };
+    }),
+  );
+}
 
 /**
  * Moves the entries of every old inbox forwarded into `ref` to the end of ref's inbox. Call it under ref's inbox lock.
