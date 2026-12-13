@@ -8,7 +8,7 @@ import { NOW, OLD, ghostWorld, node } from "./ghost-world.ts";
 import { terminal } from "./fake-hc.ts";
 
 describe("ghost shells: the reap's own guards", () => {
-  test("work that appears between the judgement and the kill skips that shell", async () => {
+  test("work that appears between the snapshot and the kill keeps that shell", async () => {
     const { d } = ghostWorld();
     let calls = 0;
     const io: Partial<GhostIO> = {
@@ -28,6 +28,25 @@ describe("ghost shells: the reap's own guards", () => {
     expect(result.entries.map((e) => `${e.pid}:${e.outcome}:${e.detail}`)).toEqual([
       "5001:skipped:work appeared under it",
     ]);
+    expect(result.reaped).toBe(0);
+  });
+
+  test("a terminal that appears between the snapshot and the kill keeps that shell", async () => {
+    const { w, d } = ghostWorld();
+    let calls = 0;
+    const io: Partial<GhostIO> = {
+      tree: async () => {
+        if (calls++ === 0) w.hc.terminals.set("t9", terminal({ pid: 6009, created_ms: NOW - 1_000 }));
+        return [node(5000, "hc.exe"), node(5001, "powershell.exe", 5000), node(6009, "powershell.exe", 5000)];
+      },
+      startedAt: (pid) => ({ 5000: OLD, 5001: OLD, 6009: NOW - 1_000 })[pid] ?? null,
+      alive: () => true,
+      kill: () => {
+        throw new Error("a shell whose core gained a live terminal must not be killed");
+      },
+    };
+    const result = await sweepGhostShells(d, { io });
+    expect(result.entries.map((e) => e.detail)).toEqual(["a terminal changed while reaping"]);
     expect(result.reaped).toBe(0);
   });
 
@@ -122,11 +141,10 @@ describe("ghost shells: the reap's own guards", () => {
     expect(result.kept).toBe(4);
     expect(result.lost).toEqual([]);
     expect(result.entries[0]?.why).toBe("finished terminal t1h (killed)");
-    const liveIds = [...Object.keys(terminals)];
-    expect(result.verified).toBe(liveIds.length);
+    expect(result.verified).toBe(Object.keys(terminals).length);
   });
 
-  test("verification names an open lane's missing pane but not a closed lane's", async () => {
+  test("an open lane's missing pane is lost, a closed lane's is not", async () => {
     const { w, d } = ghostWorld();
     w.hc.terminals.set("t9", terminal({ pid: 6009, created_ms: NOW - 60_000 }));
     w.ghost = {
@@ -155,7 +173,6 @@ describe("ghost shells: the reap's own guards", () => {
     lane("open-lane", "ready");
     lane("done-lane", "done");
     const result = await sweepGhostShells(d, { dryRun: true });
-    expect(result.notes).toEqual(["ref t404 is not live (it was not live before the sweep either)"]);
-    expect(result.lost).toEqual([]);
+    expect(result.lost).toEqual(["t404"]);
   });
 });
