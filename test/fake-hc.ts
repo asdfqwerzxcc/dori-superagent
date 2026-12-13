@@ -1,5 +1,6 @@
 // A recorder standing in for the `hc` binary: argv in, the JSON `hc --json` prints out, over a terminals map.
 import type { Exec, ExecResult } from "../src/runtime/exec.ts";
+import { echoTurn, omoPane } from "./fake-panes.ts";
 
 export type FakeStatus = { state: string; app?: string } | null;
 export type FakeTerminal = {
@@ -14,6 +15,10 @@ export type FakeTerminal = {
   name?: string;
   labels: Record<string, string>;
   screen?: string;
+  /** Transcript turns above the composer; with either layout field set, `read` renders an omo screen, not `screen`. */
+  transcript?: string[];
+  /** Text in omo's input box: on the screen, but not a turn until an Enter submits it. */
+  draft?: string;
   /** Terminal width, as `hc get` reports it. */
   cols?: number;
 };
@@ -36,6 +41,8 @@ export type FakeKnobs = {
   readError?: string;
   /** What `ps` prints (the OS process table); unset, `ps` fails. */
   ps?: string;
+  /** Every `send` exits 0 but the TUI discards the text: no turn appears and the screen never shows it. */
+  swallow?: boolean;
   /** Every `kill` answers this error kind. */
   killError?: string;
   /** Programs `hc exec --on <machine>` finds there (a missing one is "cannot start <p>: program not found"); the default machine is POSIX (`uname`, `sh`). */
@@ -111,14 +118,31 @@ export class FakeHc {
     switch (verb) {
       case "get":
         return ok({ address: id, ...t });
-      case "read":
-        return ok({ text: t.screen ?? "", complete: true, how: "screen" });
+      case "read": {
+        const turns = this.sent.filter((s) => s.id === id).map((s) => ` ${s.text}`);
+        if (t.transcript !== undefined || t.draft !== undefined)
+          return ok({ text: omoPane(t.transcript ?? [], t.draft, Date.now()), complete: true, how: "screen" });
+        const text =
+          t.screen === undefined
+            ? omoPane(turns, undefined, Date.now())
+            : turns.reduce((shown, turn) => echoTurn(shown, turn.trimStart()), t.screen);
+        return ok({ text, complete: true, how: "screen" });
+      }
       case "send":
         return this.send(id, t, args);
       case "keys":
-        return t.state === "finished"
-          ? fail("finished", `${id} has finished`)
-          : ok({ status: t.status?.state ?? null, turn: t.turn });
+        if (t.state === "finished") return fail("finished", `${id} has finished`);
+        // An Enter submits the draft into the transcript; a swallowed one leaves it in the input.
+        if (
+          t.transcript !== undefined &&
+          t.draft !== undefined &&
+          args.includes("enter") &&
+          this.knobs.swallow !== true
+        ) {
+          t.transcript.push(` ${t.draft}`);
+          delete t.draft;
+        }
+        return ok({ status: t.status?.state ?? null, turn: t.turn });
       case "kill":
         if (this.knobs.killError !== undefined) return fail(this.knobs.killError, "kill refused");
         t.state = "finished";
@@ -201,8 +225,15 @@ export class FakeHc {
     if (want !== undefined && t.status?.state !== want)
       return fail("status_mismatch", `${id} is ${t.status?.state ?? "unreported"}`);
     const text = args[args.length - 1] ?? "";
+    if (k.swallow)
+      return ok({
+        status: t.status?.state ?? null,
+        turn: t.turn + 1,
+        started: k.started === undefined ? true : k.started,
+      });
     this.sent.push({ id, text });
     t.turn += 1;
+    if (t.transcript !== undefined) t.transcript.push(` ${text}`);
     return ok({ status: t.status?.state ?? null, turn: t.turn, started: k.started === undefined ? true : k.started });
   }
 

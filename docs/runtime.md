@@ -17,6 +17,7 @@ A session is one terminal with an agent or a loop in it: the lead, duty, the dut
 | `list(filter)` | The live sessions, all of them or one group's |
 | `probe(ref)` | One snapshot: status, agent name, foreground processes, title, cwd |
 | `read(ref, lines)` | The last lines of the screen |
+| `transcript(ref, want)` | The session's own last user turns, for the runtimes that have a readable one (omo-host); delivery confirmation reads it, no screen |
 | `deliver(ref, text, opts)` | One message to the agent; never types into a shell |
 | `submitTyped(ref, into)` | Presses only Enter for text an earlier delivery typed (herdr) |
 | `typeIntoShell(ref, text)` | The operator's `--to-shell`, only into a session with no agent |

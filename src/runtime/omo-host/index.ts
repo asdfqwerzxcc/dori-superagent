@@ -14,7 +14,7 @@ import type {
   SubmitResult,
 } from "../types.ts";
 import { asText, hostCall, isReason, OMO, OmoHostError, str } from "./exec.ts";
-import { footerLines, renderEntries } from "./render.ts";
+import { footerLines, renderEntries, userTurns } from "./render.ts";
 import { close, create, goalOf, list, probeOf, selfRef, stateOf } from "./sessions.ts";
 
 export type OmoHostRuntimeOptions = {
@@ -84,6 +84,15 @@ export class OmoHostRuntime implements SessionRuntime {
     const entries = await this.tail(ref.id, Math.min(lines * 2, 400));
     const shown = [...renderEntries(entries).slice(-lines), ...footerLines(state, goalOf(state), this.now())];
     return shown.slice(-lines).join("\n");
+  }
+
+  /**
+   * The session's own last `want` user messages, read from the host's transcript; a session the host does not list has
+   * none. This is the evidence a delivery to a host session is confirmed against: it has no screen to read.
+   */
+  async transcript(ref: SessionRef, want: number): Promise<readonly string[]> {
+    if (!(await list(this.exec, undefined)).some((s) => s.ref.id === ref.id)) return [];
+    return userTurns(await this.tail(ref.id, Math.min(want * 2, 400)));
   }
 
   /**

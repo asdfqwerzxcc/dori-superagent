@@ -114,7 +114,9 @@ describe("lifecycle hooks", () => {
       err.restore();
       log.mockRestore();
     }
-    expect(err.lines).toEqual(["dori: hook onReady failed (boom: webhook refused)\n"]);
+    expect(err.lines.filter((line) => !line.startsWith("dori: inbox "))).toEqual([
+      "dori: hook onReady failed (boom: webhook refused)\n",
+    ]);
     expect(d.store.lane("lane-k")!.status).toBe("ready");
   });
 
@@ -235,6 +237,9 @@ describe("hooks never block a command", () => {
     } finally {
       process.stderr.write = original;
     }
-    expect(events).toEqual(["kill", "dori: hook onReport failed (timed out after 50 ms)\n"]);
+    expect(events.filter((line) => !line.startsWith("dori: inbox "))).toEqual([
+      "kill",
+      "dori: hook onReport failed (timed out after 50 ms)\n",
+    ]);
   });
 });

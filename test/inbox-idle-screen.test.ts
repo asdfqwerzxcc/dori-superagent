@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { flushInbox } from "../src/inbox.ts";
 import { Runtimes } from "../src/runtime/registry.ts";
 import type { SessionRuntime } from "../src/runtime/types.ts";
-import { href, World } from "./fake.ts";
+import { echoTurn, href, World } from "./fake.ts";
 
 const screen = (name: string) => Bun.file(join(import.meta.dir, "fixtures", "screens", `${name}.txt`)).text();
 
 function runtimeFor(text: string, sent: string[]): SessionRuntime {
+  let shown = text;
   return {
     kind: "herdr",
     self: () => undefined,
@@ -18,9 +19,11 @@ function runtimeFor(text: string, sent: string[]): SessionRuntime {
     start: async () => {},
     list: async () => [],
     probe: async () => ({ status: "working", shellInFront: false }),
-    read: async () => text,
+    read: async () => shown,
     deliver: async (_ref, body) => {
       sent.push(body);
+      // A pane that took the text shows it as a turn above its composer, as omo does.
+      shown = echoTurn(shown, body);
       return { kind: "delivered" };
     },
     submitTyped: async () => "submitted",

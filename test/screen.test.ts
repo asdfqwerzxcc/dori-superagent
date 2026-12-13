@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { flushInbox, send } from "../src/inbox.ts";
+import { outsideComposer } from "../src/runtime/screen.ts";
+import { Runtimes } from "../src/runtime/registry.ts";
+import type { SessionRuntime } from "../src/runtime/types.ts";
 import { World, href } from "./fake.ts";
 
 // Real omo screens captured with `herdr pane read --source recent`, sanitized (titles, costs, ids, paths replaced).
@@ -159,5 +162,82 @@ describe("delivery to a lane pane", () => {
     ]);
     expect(await flushInbox(d, href("w1:p2"))).toBe("held");
     expect(pane.received).toEqual([]);
+  });
+});
+
+const BORDER = "─".repeat(60);
+
+/**
+ * A pane's composer box with `draft` rows above its input row, the rows `composerDraft` reads as the draft. `top` omits
+ * the box's border, as a pane scrolled past it shows. The pane's transcript stays above the box.
+ */
+const boxed = (draft: readonly string[], top = true): string =>
+  [" an earlier turn", ...(top ? [BORDER] : []), ...draft, "❯", BORDER, "~/w • CH99%"].join("\n");
+
+/** A runtime with no transcript that shows `before`, then `after` once an inject was typed into its composer. */
+function drafting(before: string, after: string) {
+  let screen = before;
+  let types = 0;
+  const rt: SessionRuntime = {
+    kind: "herdr",
+    self: () => undefined,
+    createGroup: async (label) => label,
+    create: async () => Promise.reject(new Error("create is not used")),
+    start: async () => {},
+    list: async () => [],
+    probe: async () => ({ status: "idle", shellInFront: false }),
+    read: async () => screen,
+    deliver: async () => {
+      types += 1;
+      screen = after;
+      return { kind: "delivered" };
+    },
+    submitTyped: async () => "submitted",
+    typeIntoShell: async () => false,
+    keys: async () => {},
+    close: async () => {},
+  };
+  const w = new World();
+  const d = { ...w.deps(), runtimes: new Runtimes("herdr", () => rt) };
+  const ref = href("w1:p9");
+  d.store.enqueue(ref, { at: w.clock, from: "cli", text: "INBOUND needle ten" });
+  return { d, ref, types: () => types };
+}
+
+describe("a composer the pane cannot show is never evidence", () => {
+  test("a draft longer than the old 40-row reach does not confirm the body", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
+    const { d, ref } = drafting(boxed(rows), boxed([...rows, " INBOUND needle ten"]));
+    expect(await flushInbox(d, ref)).toBe("queued");
+    expect(d.store.queued(ref).map((m) => m.text)).toEqual(["INBOUND needle ten"]);
+  });
+
+  test("an input row whose box top is not on screen confirms nothing", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
+    const after = boxed([...rows, " INBOUND needle ten"], false);
+    expect(after).toContain("INBOUND needle ten");
+    expect(outsideComposer(after)).toBeUndefined();
+    const { d, ref } = drafting(boxed(rows, false), after);
+    expect(await flushInbox(d, ref)).toBe("queued");
+  });
+
+  test("an accepted inject with unreadable evidence is held, never retyped", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ` draft row ${i}`);
+    const { d, ref, types } = drafting(boxed([]), boxed([...rows, " INBOUND needle ten"], false));
+    expect(await flushInbox(d, ref)).toBe("held");
+    expect(d.store.queued(ref)[0]!.attempt?.state).toBe("ambiguous");
+    expect(await flushInbox(d, ref)).toBe("held");
+    expect(types()).toBe(1);
+  });
+
+  test("a non-working status with a composer-less screen does not resend", async () => {
+    const w = new World();
+    const d = w.deps();
+    const lead = w.addPane("w1:p1", "idle");
+    lead.screen = " just a transcript, no composer";
+    d.store.setRole("lead", href("w1:p1"));
+    expect(await send(d, "lead", "INBOUND needle eleven", "cli")).toBe("QUEUED");
+    expect(lead.received).toEqual([]);
+    expect(w.calls.some((c) => c.argv[0] === "agent")).toBe(false);
   });
 });

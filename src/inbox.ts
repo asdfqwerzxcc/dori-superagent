@@ -1,12 +1,14 @@
-import { DeliveryUncertain, failureDetail } from "./delivery.ts";
+import { DeliveryUncertain } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import { beginConfirmation } from "./inbox-confirm.ts";
+import { holdTyped, noticesOwed, recordUncertain, retriedBatch, unconfirmed } from "./inbox-notice.ts";
+import { clearAttempt, settleInbox } from "./inbox-settle.ts";
 import { inboxReadiness } from "./inbox-readiness.ts";
 import { Refusal } from "./refusal.ts";
 import { resolveLiveTarget, StaleRole } from "./target.ts";
 import { refText } from "./refs.ts";
 import type { AgentStatus, SessionRef } from "./runtime/types.ts";
 import { migrating } from "./store-journal.ts";
-import type { DeliveryAttempt, QueuedMessage } from "./store-types.ts";
 
 // A session with no running agent (`shell`) is never ready: text typed into a bare shell runs as a command (#66).
 // `error` waits like `blocked`: the agent needs a person before it reads anything.
@@ -89,20 +91,34 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   // Re-read under the lock: the flush that held it may have delivered these meanwhile.
   const all = d.store.queued(ref);
   if (all.length === 0) return "delivered";
+  // A held batch's notice is durable: a flush that held it but died before the lead was told owes it here, once.
+  await noticesOwed(
+    d,
+    ref,
+    all.filter((m) => m.attempt?.state === "ambiguous"),
+    (text, from) => tellLead(d, text, from),
+  );
   const queued = all.filter((m) => m.attempt?.state !== "ambiguous");
   const rt = d.runtimes.for(ref);
+  const tell = (text: string, from: string) => tellLead(d, text, from);
   // The probe carries the #62 screen check on herdr: an omo with live monitors between turns reads idle.
   // Its live status is the readiness gate; a stale `working` lane record never holds a message this pane can read.
-  const { status, fromBusy } = await inboxReadiness(d, ref, (await rt.probe(ref)).status, queued.length);
+  const { status, fromBusy, hold } = await inboxReadiness(d, ref, (await rt.probe(ref)).status, queued.length);
   // Before the held check, so a gone session with only held messages says so instead of delivery-ambiguous forever (#108).
   if (status === "gone") throw new Refusal(`pane ${refText(ref)} is gone; ${all.length} message(s) kept in its inbox`);
   if (queued.length === 0) return "held";
   const typed = queued.filter((m) => m.attempt?.state === "typed");
   if (status === "shell") {
     // The agent the text was typed into is gone from the session: an Enter later would go to another agent's empty input.
-    if (typed.length > 0) await holdTyped(d, ref, typed, "the agent left the pane before its Enter");
+    if (typed.length > 0)
+      await holdTyped(d, ref, typed, "the agent left the pane before its Enter", (text, from) =>
+        tellLead(d, text, from),
+      );
     return "no-agent";
   }
+  // A screen with no composer to type into takes nothing, whatever its word says. Enter-only retries are gated by the
+  // draft check itself (pending), so a typed batch keeps its one chance.
+  if (hold === true && typed.length === 0) return "queued";
   if (!READY_TO_READ.includes(status)) return "queued";
   const first = typed[0];
   if (first !== undefined) {
@@ -113,6 +129,8 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       ...(first.attempt?.pgid !== undefined ? { pgid: first.attempt.pgid } : {}),
     };
     let submitted: Awaited<ReturnType<typeof rt.submitTyped>>;
+    const batchBody = typed.map((m) => m.text).join("\n");
+    const confirm = await beginConfirmation(d, rt, ref, batchBody);
     try {
       submitted = await rt.submitTyped(ref, into);
     } catch (e) {
@@ -120,13 +138,35 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
     }
     if (submitted === "wait") return "no-agent";
     if (submitted === "changed") {
-      await holdTyped(d, ref, typed, "a different agent is in the pane than the one the text was typed into");
+      await holdTyped(
+        d,
+        ref,
+        typed,
+        "a different agent is in the pane than the one the text was typed into",
+        (text, from) => tellLead(d, text, from),
+      );
       return typed.length === queued.length ? "held" : "queued";
+    }
+    if (!(await confirm.landed())) {
+      return unconfirmed(
+        d,
+        ref,
+        typed,
+        confirm,
+        into,
+        rt.kind,
+        "the Enter was accepted but the text is not a turn",
+        tell,
+      );
     }
     settleInbox(d, ref, typed);
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
     return typed.length === queued.length ? "delivered" : "queued";
   }
+  // Before a retry types anything: a copy that arrived since the failed attempt settles the batch instead of duplicating
+  // it, and evidence that cannot be read now holds it. Only a still-empty baseline sends the body again.
+  const retried = await retriedBatch(d, rt, ref, queued, (text, from) => tellLead(d, text, from));
+  if (retried !== undefined) return retried;
   const body =
     queued.length === 1
       ? (queued[0]?.text ?? "")
@@ -134,14 +174,37 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
         queued.map((m, i) => `(${i + 1}) from ${m.from}:\n${m.text}`).join("\n\n");
   // Readiness came from the screen while the runtime still says working (hc gates on its own word): type as if
   // working, so hc's compare-and-send matches and a turn that started meanwhile keeps the message queued.
+  const confirm = await beginConfirmation(d, rt, ref, body);
+  // Write ahead: a flush that dies after the runtime took the text must leave its attempt behind, or the next flush
+  // types the body again. The next flush reconciles a sending record exactly like the attempt it was.
+  settleInbox(d, ref, queued, {
+    at: d.now(),
+    state: "sending",
+    tries: queued.some((m) => m.attempt?.state === "retry" || m.attempt?.state === "sending") ? 2 : 1,
+    ...(confirm.baseline === undefined ? {} : { baseline: confirm.baseline }),
+  });
   const out = await rt.deliver(ref, body, fromBusy ? { when: "working" } : undefined);
   switch (out.kind) {
     case "delivered":
+      if (!(await confirm.landed())) {
+        return unconfirmed(
+          d,
+          ref,
+          queued,
+          confirm,
+          out.into,
+          rt.kind,
+          "the inject was accepted but the text is not a turn",
+          tell,
+        );
+      }
       settleInbox(d, ref, queued);
       return "delivered";
     case "no-agent":
+      clearAttempt(d, ref, queued);
       return "no-agent";
     case "not-ready":
+      clearAttempt(d, ref, queued);
       return "queued";
     case "typed":
     case "ambiguous": {
@@ -149,66 +212,8 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
         out.kind === "typed"
           ? new DeliveryUncertain(out.failure, true, out.into)
           : new DeliveryUncertain(out.failure, false);
-      await recordUncertain(d, ref, queued, e, rt.kind);
+      await recordUncertain(d, ref, queued, e, rt.kind, tell);
       throw e;
     }
-  }
-}
-
-/** Re-reads the inbox and drops the batch (delivered) or marks it with the failed attempt; messages queued meanwhile stay. */
-function settleInbox(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[], attempt?: DeliveryAttempt): void {
-  const left = [...batch];
-  const rest = d.store.queued(ref).flatMap((m) => {
-    const i = left.findIndex((b) => b.at === m.at && b.from === m.from && b.text === m.text);
-    if (i < 0) return [m];
-    left.splice(i, 1);
-    return attempt ? [{ ...m, attempt }] : [];
-  });
-  d.store.saveInbox(ref, rest);
-}
-
-const NOTICE_FROM = "dori-delivery";
-
-/**
- * Records an uncertain delivery on the queued messages. Typed text only waits for its Enter. An ambiguous batch is
- * held and the lead is told once; held messages are never retried, so the notice is never repeated. A notice that
- * itself fails ambiguously is held without another notice, so this cannot loop.
- */
-async function recordUncertain(
-  d: Deps,
-  ref: SessionRef,
-  batch: readonly QueuedMessage[],
-  e: DeliveryUncertain,
-  runtime: string,
-): Promise<void> {
-  const detail = failureDetail(e);
-  settleInbox(d, ref, batch, {
-    at: d.now(),
-    state: e.typed ? "typed" : "ambiguous",
-    detail,
-    ...(e.typed ? e.agent : {}),
-  });
-  if (!e.typed) await noticeHeld(d, ref, batch, `${runtime} said: ${detail}`);
-}
-
-/** Typed text whose agent left or changed (#108): it may sit in a lost input, so it is held like an ambiguous batch. */
-async function holdTyped(d: Deps, ref: SessionRef, typed: readonly QueuedMessage[], why: string): Promise<void> {
-  settleInbox(d, ref, typed, { at: d.now(), state: "ambiguous", detail: why });
-  await noticeHeld(d, ref, typed, why);
-}
-
-async function noticeHeld(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[], why: string): Promise<void> {
-  if (batch.every((m) => m.from === NOTICE_FROM)) return;
-  const paneId = refText(ref);
-  const which = batch.map((m) => `from ${m.from} queued ${new Date(m.at).toISOString()}`).join(", ");
-  const text =
-    `[DELIVERY-AMBIGUOUS ${paneId}] ${batch.length} message(s) (${which}) may or may not have reached the pane; ${why}. ` +
-    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`;
-  try {
-    await tellLead(d, text, NOTICE_FROM);
-  } catch (err) {
-    process.stderr.write(
-      `dori: telling the lead about the ambiguous delivery to ${paneId} failed too (${failureDetail(err)}); the notice is kept in the lead's inbox\n`,
-    );
   }
 }

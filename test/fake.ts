@@ -10,12 +10,14 @@ import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
 import { isSandboxGit } from "./fake-sandbox-git.ts";
-import { type Pane, paneList } from "./fake-panes.ts";
+import { echoTurn, omoPane, paneScreen, type Pane, paneList } from "./fake-panes.ts";
+import { recorderFor } from "./fake-usage.ts";
 import { tempDir } from "./temp-registry.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
 export type { Pane };
+export { echoTurn, omoPane, paneScreen };
 
 export class World {
   panes = new Map<string, Pane>();
@@ -32,6 +34,8 @@ export class World {
   private gets = new Map<string, number>();
   /** `pane process-info` fails (exit 1) for every pane */
   processInfoFails = false;
+  /** Every `pane read` fails (exit 1): a pane whose screen cannot be read at all. */
+  readFails = false;
   /**
    * The OS process tree a herdr probe reads (D2). The default is a live pane — a shell (100) with one agent child (101),
    * matching the default process-info — so a test that models a dead TUI or an unreadable host sets this explicitly.
@@ -69,18 +73,7 @@ export class World {
   usage: TelemetryEvent[] = [];
   dutyCounts: DutyCounts[] = [];
   touches = 0;
-  recorder: Usage = {
-    touch: () => {
-      this.touches++;
-    },
-    record: (e) => {
-      this.usage.push(e);
-    },
-    duty: (c) => {
-      this.dutyCounts.push(c);
-    },
-    flush: async () => {},
-  };
+  recorder: Usage = recorderFor(this);
   /** every command other than herdr, hc and gh: the reviewer, and lifecycle hooks */
   reviewer: (
     argv: readonly string[],
@@ -174,9 +167,11 @@ export class World {
       });
     }
     if (group === "pane" && verb === "read") {
-      return pane.screen === undefined
+      if (this.readFails) return { code: 1, stdout: "", stderr: "read failed" };
+      const text = paneScreen({ ...pane, now: this.clock });
+      return text === undefined
         ? { code: 1, stdout: "", stderr: "read failed" }
-        : { code: 0, stdout: pane.screen, stderr: "" };
+        : { code: 0, stdout: text, stderr: "" };
     }
     if (group === "pane" && verb === "run") {
       pane.ran.push(String(argv[3]));
@@ -184,6 +179,8 @@ export class World {
     }
     if (group === "pane" && verb === "send-text") {
       pane.received.push(String(argv[3]));
+      // The text is typed into the input: it is on the screen, but it is not a turn until an Enter submits it.
+      pane.draft = String(argv[3]);
       return ok({});
     }
     if (group === "pane" && verb === "send-keys") {
@@ -191,12 +188,21 @@ export class World {
         this.keyFails--;
         return { code: 1, stdout: "", stderr: "key press failed" };
       }
+      // A submitted draft becomes a turn; a swallowed Enter leaves it in the input.
+      if (pane.draft !== undefined && !pane.swallow) {
+        if (pane.transcript !== undefined) pane.transcript.push(` ${pane.draft}`);
+        delete pane.draft;
+      }
       return ok({});
     }
     if (group === "agent" && verb === "prompt") {
       const fail = this.promptFails.get(id!);
       if (fail) return { code: 1, stdout: "", stderr: fail };
-      pane.received.push(String(argv[3]));
+      // A swallowed prompt is accepted and discarded: nothing reaches the transcript.
+      if (!pane.swallow) {
+        pane.received.push(String(argv[3]));
+        if (pane.transcript !== undefined) pane.transcript.push(` ${String(argv[3])}`);
+      }
       return ok({});
     }
     if (group === "pane" && verb === "close") {

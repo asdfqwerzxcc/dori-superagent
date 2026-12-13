@@ -40,6 +40,53 @@ function composerLines(screen: string): { readonly lines: readonly string[]; rea
   return { lines, input: lines.findLastIndex((line) => line.startsWith("❯")) };
 }
 
+/** A row of the composer box: a run of dashes, the top border (sometimes carrying a status) or the bottom one. */
+const boxRow = (line: string): boolean => /─{10,}/.test(line);
+
+/**
+ * The live composer box. `absent`: no `❯` row, so the screen has no composer at all. `unreadable`: the input row's top
+ * border is not on screen, so the rows above the input row cannot be told apart from the draft inside the box.
+ */
+type ComposerBox =
+  | { readonly state: "box"; readonly lines: readonly string[]; readonly top: number }
+  | { readonly state: "absent"; readonly lines: readonly string[] }
+  | { readonly state: "unreadable"; readonly lines: readonly string[] };
+
+function composerBox(screen: string): ComposerBox {
+  const { lines, input } = composerLines(screen);
+  if (input < 0) return { state: "absent", lines };
+  const top = lines.slice(0, input).findLastIndex(boxRow);
+  return top < 0 ? { state: "unreadable", lines } : { state: "box", lines, top };
+}
+
+/**
+ * The rows of a pane that are not part of omo's composer: its box, the draft inside it, and the footer below it.
+ * Delivery confirmation reads only these. Text that sits in the draft proves nothing was submitted, so the composer can
+ * never confirm an inject the TUI swallowed (the swallowed-inbound failure of 2026-12-06). Undefined when the box's
+ * top border is off screen: the rows above the input row cannot be told from the draft there, and a draft row is never
+ * evidence, so such a pane proves nothing rather than counting its whole upper screen as transcript.
+ */
+export function outsideComposer(screen: string): readonly string[] | undefined {
+  const box = composerBox(screen);
+  if (box.state === "unreadable") return undefined;
+  return box.state === "absent" ? box.lines : box.lines.slice(0, box.top);
+}
+
+/** True when the screen shows omo's composer box (its top border above the input row): the one place a message goes. */
+export function omoComposerShown(screen: string): boolean {
+  return composerBox(screen).state === "box";
+}
+
+/** The draft inside the composer box, borders and footer left out: text an earlier inject typed and did not submit. */
+export function composerDraft(screen: string): string {
+  const box = composerBox(screen);
+  if (box.state !== "box") return "";
+  return box.lines
+    .slice(box.top)
+    .filter((line) => !boxRow(line))
+    .join("\n");
+}
+
 /**
  * True only when an omo screen positively shows its idle input at the bottom: an empty `❯` line between borders, with
  * nothing below the bottom border but redrawn footer lines and running child-task rows. A spinner or `esc to interrupt`

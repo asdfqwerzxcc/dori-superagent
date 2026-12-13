@@ -39,7 +39,10 @@ describe("pane messaging", () => {
     const enters = () => w.calls.filter((c) => c.argv[1] === "send-keys").length;
     w.promptFails.set("w1:p1", '{"error":{"code":"agent_not_ready"}}');
     w.keyFails = 2;
-    expect(await d.runtimes.for(lead1).deliver(lead1, "once")).toEqual({ kind: "delivered" });
+    expect(await d.runtimes.for(lead1).deliver(lead1, "once")).toEqual({
+      kind: "delivered",
+      into: { agent: "pi", pgid: 101 },
+    });
     expect(lead.received).toEqual(["once"]);
     expect(enters()).toBe(3);
     w.keyFails = 5;

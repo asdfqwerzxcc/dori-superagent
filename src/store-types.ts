@@ -72,17 +72,34 @@ export type LaneWatch = { at: number; screen?: string; files?: string };
 /** The sessions `dori up` opens; roles.json maps each to a ref string (a bare herdr pane id, or `hc:t7`). */
 export type Role = "lead" | "duty" | "duty-loop" | "hourly-loop";
 
+/** The evidence a failed attempt was confirmed against, so its retry can tell a late first copy from none at all. */
+export type ConfirmBaseline = {
+  readonly evidence: "transcript" | "pane";
+  /** The body's needles, normalized, as the attempt searched for them. */
+  readonly needles: readonly string[];
+  /** The count they had before that attempt's inject. */
+  readonly count: number;
+};
+
 /**
  * A delivery that failed after the message may have reached the pane (#89). `typed`: the text is in the pane's input
  * and only Enter is retried; `agent` and `pgid` record which agent it was typed into (#108, see AgentIdentity).
- * `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
+ * `retry`: the runtime accepted an inject no evidence shows as a turn yet, so it is typed once more and held if that
+ * fails too. `sending`: written before the inject and reconciled by the next flush when this one died before it could
+ * finalize the attempt. `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
  */
 export type DeliveryAttempt = {
   at: number;
-  state: "typed" | "ambiguous";
+  state: "typed" | "retry" | "sending" | "ambiguous";
   detail?: string;
   agent?: string;
   pgid?: number;
+  baseline?: ConfirmBaseline;
+  /** Hand-offs of this body to the runtime so far: 1 = its first attempt, 2 = the one retry the budget allows. */
+  tries?: number;
+  /** The notice this held batch still owes the lead; cleared once it went out. A flush that dies between the send
+   * and the clear repeats the same text on the next flush (at-least-once), never drops it. */
+  notice?: { readonly text: string };
 };
 
 /** A flush lock from another host (or an unreadable one) older than this is taken over; on this host only a dead pid frees it (#108). */
