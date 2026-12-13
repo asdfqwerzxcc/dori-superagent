@@ -2,11 +2,10 @@ import { execFileSync } from "node:child_process";
 import { pidAlive, processStartTimeMs } from "../src/process-liveness.ts";
 import { killSupervisorTree, recordedChildren, recordedIdentity } from "../src/supervisor-run.ts";
 
-type Proc = {
-  readonly pid: number;
-  readonly ppid: number;
+export type SnapshotProc = { readonly pid: number; readonly ppid: number; readonly startedAt: number };
+
+type Proc = SnapshotProc & {
   readonly name: string;
-  readonly startedAt: number;
   readonly cmd: string;
 };
 
@@ -60,7 +59,7 @@ const confirmed = (p: Proc): boolean => {
   return at !== null && Math.abs(at - p.startedAt) <= 2_000;
 };
 
-const descendants = (rows: readonly Proc[], pid: number): number[] =>
+const descendants = (rows: readonly SnapshotProc[], pid: number): number[] =>
   rows.filter((row) => row.ppid === pid).flatMap((row) => [...descendants(rows, row.pid), row.pid]);
 
 const killTree = (pid: number): void => {
@@ -78,6 +77,39 @@ const killTree = (pid: number): void => {
 const waitGone = async (pid: number, ms: number): Promise<void> => {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline && pidAlive(pid)) await Bun.sleep(100);
+};
+
+/**
+ * Kills only snapshot descendants whose live pid still reports the snapshot's start time, children before parents. A
+ * readable start that differs is a reused pid and an unreadable start is doubt: both are skipped and counted as left
+ * behind, never killed by pid alone. A descendant that already exited is neither.
+ */
+export const killSnapshotTree = (
+  rows: readonly SnapshotProc[],
+  root: number,
+  deps: {
+    readonly alive?: (pid: number) => boolean;
+    readonly started?: (pid: number) => number | null;
+    readonly kill?: (pid: number) => void;
+  } = {},
+): { killed: number; left: number } => {
+  const alive = deps.alive ?? pidAlive;
+  const started = deps.started ?? processStartTimeMs;
+  const kill = deps.kill ?? killTree;
+  let killed = 0;
+  let left = 0;
+  for (const pid of descendants(rows, root)) {
+    const row = rows.find((r) => r.pid === pid);
+    if (row === undefined || !alive(pid)) continue;
+    const seen = started(pid);
+    if (seen === null || seen !== row.startedAt) {
+      left += 1;
+      continue;
+    }
+    kill(pid);
+    killed += 1;
+  }
+  return { killed, left };
 };
 
 /** The core this suite started: its pid and the OS start time read at that moment. */
@@ -134,6 +166,7 @@ export async function endSessionProcesses(
   core?: CoreRecord,
 ): Promise<{ ended: number; leftover: number }> {
   let ended = 0;
+  let leftBehind = 0;
   for (let round = 0; round < 10; round++) {
     const rows = await allProcesses();
     const matched = rows.filter((p) => p.cmd.includes(session) && p.pid !== process.pid);
@@ -145,10 +178,19 @@ export async function endSessionProcesses(
       else targets.set(p.pid, p);
     }
     for (const target of targets.values()) {
-      if (!confirmed(target)) continue;
-      const pids = process.platform === "win32" ? [target.pid] : [...descendants(rows, target.pid), target.pid];
-      for (const pid of pids) {
-        killTree(pid);
+      if (process.platform === "win32") {
+        // taskkill /T resolves the tree in the kernel from this confirmed parent; no child pid is trusted on its own.
+        if (!confirmed(target)) continue;
+        killTree(target.pid);
+        ended += 1;
+        continue;
+      }
+      const sub = killSnapshotTree(rows, target.pid);
+      ended += sub.killed;
+      leftBehind += sub.left;
+      const at = processStartTimeMs(target.pid);
+      if (at !== null && at === target.startedAt) {
+        killTree(target.pid);
         ended += 1;
       }
     }
@@ -163,6 +205,8 @@ export async function endSessionProcesses(
   const strangerCore = core !== undefined && seenCore !== null && seenCore !== core.startedAt;
   const unprovenCore = core !== undefined && !killedCore && !strangerCore && pidAlive(core.pid) ? 1 : 0;
   const leftover =
-    (await allProcesses()).filter((p) => p.cmd.includes(session) && p.pid !== process.pid).length + unprovenCore;
+    (await allProcesses()).filter((p) => p.cmd.includes(session) && p.pid !== process.pid).length +
+    leftBehind +
+    unprovenCore;
   return { ended, leftover };
 }
