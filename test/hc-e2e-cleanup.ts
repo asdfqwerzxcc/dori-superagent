@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { pidAlive, processStartTimeMs } from "../src/process-liveness.ts";
-import { killSupervisorTree, recordedChildren } from "../src/supervisor-run.ts";
+import { killSupervisorTree, recordedChildren, recordedIdentity } from "../src/supervisor-run.ts";
 
 type Proc = {
   readonly pid: number;
@@ -109,15 +109,11 @@ export async function endLoops(homes: readonly string[]): Promise<void> {
   }
 }
 
-/** Recorded children still alive after the kill whose identity could not be proven: reported, never killed blindly. */
+/** Recorded children still alive whose identity the kill could not prove: reported, never killed blindly. */
 export function unprovenLoops(homes: readonly string[]): number {
   let unproven = 0;
   for (const home of homes) {
-    for (const child of recordedChildren(home)) {
-      const seen = processStartTimeMs(child.pid);
-      const stranger = seen !== null && Math.abs(seen - child.at) > 2_000;
-      if (child.pid !== process.pid && pidAlive(child.pid) && !stranger) unproven += 1;
-    }
+    for (const child of recordedChildren(home)) if (recordedIdentity(child) !== "other") unproven += 1;
   }
   return unproven;
 }

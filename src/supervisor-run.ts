@@ -52,7 +52,7 @@ export function recordedChildren(home: string): RecordedChild[] {
   return [...out].map(([pid, at]) => ({ pid, at }));
 }
 
-/** Alive and still the process the record named; an unreadable start time cannot prove identity, so it does not count. */
+/** Alive and still the process the record named; an unreadable start time is doubt and stays alive (the lock). */
 export type RecordedAliveDeps = {
   readonly alive?: (pid: number) => boolean;
   readonly started?: (pid: number) => number | null;
@@ -61,14 +61,28 @@ export type RecordedAliveDeps = {
 export function recordedAlive(child: RecordedChild, deps: RecordedAliveDeps = {}): boolean {
   if (child.pid === process.pid || !(deps.alive ?? pidAlive)(child.pid)) return false;
   const started = (deps.started ?? processStartTimeMs)(child.pid);
-  return started !== null && Math.abs(started - child.at) <= 10_000;
+  return started === null || Math.abs(started - child.at) <= 10_000;
 }
 
-/** A live record whose start time matches within 2s; unreadable or mismatched start times are doubt and do not count. */
+/** A live record whose start time matches within 2s; an unreadable start is doubt (alive), a mismatch is reused. */
 export function strictRecordedAlive(child: RecordedChild, deps: RecordedAliveDeps = {}): boolean {
   if (child.pid === process.pid || !(deps.alive ?? pidAlive)(child.pid)) return false;
   const started = (deps.started ?? processStartTimeMs)(child.pid);
-  return started !== null && Math.abs(started - child.at) <= 2_000;
+  return started === null || Math.abs(started - child.at) <= 2_000;
+}
+
+/** What a kill may do with a record: only `mine` is killable; `unknown` is left alive and reported. */
+export type RecordedIdentity = "mine" | "other" | "unknown";
+
+/**
+ * The kill path needs proof, unlike the lock: a readable start time inside the recorded window is `mine`; an unreadable
+ * start is `unknown` (leave it alive and report it); a dead pid, this process, or a different start time is `other`.
+ */
+export function recordedIdentity(child: RecordedChild, deps: RecordedAliveDeps = {}): RecordedIdentity {
+  if (child.pid === process.pid || !(deps.alive ?? pidAlive)(child.pid)) return "other";
+  const started = (deps.started ?? processStartTimeMs)(child.pid);
+  if (started === null) return "unknown";
+  return Math.abs(started - child.at) <= 2_000 ? "mine" : "other";
 }
 
 export type KillTreeOptions = {
@@ -78,13 +92,14 @@ export type KillTreeOptions = {
 };
 
 /**
- * Kills the supervisor and every child its records name. The record is the only source: each pid is re-proven alive with
- * its OS start time in the moment before the kill, so a reused pid and an unreadable start time are both left alone.
+ * Kills the supervisor and every child its records name. The record is the only source: each pid is re-proven `mine` in
+ * the moment before the kill, so a reused pid is `other` and an unreadable start time is `unknown`; both are left alone.
  */
 export async function killSupervisorTree(home: string, deps: KillTreeOptions = {}): Promise<number[]> {
-  const alive =
+  const killable =
     deps.alive ??
-    ((child: RecordedChild) => strictRecordedAlive(child, deps.started === undefined ? {} : { started: deps.started }));
+    ((child: RecordedChild) =>
+      recordedIdentity(child, deps.started === undefined ? {} : { started: deps.started }) === "mine");
   const kill = deps.kill ?? terminateProcess;
   const candidates = new Map<number, number>();
   const record = supervisorRecord(home, "supervisor");
@@ -92,7 +107,7 @@ export async function killSupervisorTree(home: string, deps: KillTreeOptions = {
   for (const child of recordedChildren(home)) if (!candidates.has(child.pid)) candidates.set(child.pid, child.at);
   const killed: number[] = [];
   for (const [pid, at] of candidates) {
-    if (pid === process.pid || !alive({ pid, at })) continue;
+    if (pid === process.pid || !killable({ pid, at })) continue;
     kill(pid);
     killed.push(pid);
   }
@@ -112,7 +127,7 @@ export function claimSupervisor(home: string, state: string): string | undefined
     if (fresh) return `already_running pids=${previous.pid}`;
     terminateProcess(previous.pid);
   }
-  for (const child of recordedChildren(home)) if (strictRecordedAlive(child)) terminateProcess(child.pid);
+  for (const child of recordedChildren(home)) if (recordedIdentity(child) === "mine") terminateProcess(child.pid);
   return undefined;
 }
 

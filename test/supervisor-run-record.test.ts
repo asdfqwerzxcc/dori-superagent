@@ -9,6 +9,7 @@ import {
   ensureSupervisors,
   killSupervisorTree,
   recordedAlive,
+  recordedIdentity,
   strictRecordedAlive,
   recordedChildren,
 } from "../src/supervisor-run.ts";
@@ -169,14 +170,23 @@ test("a stale recorded supervisor is taken over and its pid terminated", async (
   expect(pidAlive(child.pid)).toBe(false);
 });
 
-test("an unreadable start time is not proof of identity", () => {
+test("an unreadable start time is doubt, not a reused pid (the lock)", () => {
   const child = { pid: process.ppid, at: Date.now() };
-  expect(recordedAlive(child, { started: () => null })).toBe(false);
+  expect(recordedAlive(child, { started: () => null })).toBe(true);
   expect(recordedAlive(child, { started: () => child.at + 60_000 })).toBe(false);
   expect(strictRecordedAlive(child, { alive: () => true, started: () => child.at })).toBe(true);
   expect(strictRecordedAlive(child, { alive: () => false, started: () => child.at })).toBe(false);
-  expect(strictRecordedAlive(child, { alive: () => true, started: () => null })).toBe(false);
+  expect(strictRecordedAlive(child, { alive: () => true, started: () => null })).toBe(true);
   expect(strictRecordedAlive(child, { alive: () => true, started: () => child.at + 5_000 })).toBe(false);
+});
+
+test("the kill path needs a readable start time, unlike the lock", () => {
+  const child = { pid: 4343, at: NOW };
+  const alive = () => true;
+  expect(recordedIdentity(child, { alive, started: () => child.at })).toBe("mine");
+  expect(recordedIdentity(child, { alive, started: () => null })).toBe("unknown");
+  expect(recordedIdentity(child, { alive, started: () => child.at + 60_000 })).toBe("other");
+  expect(recordedIdentity(child, { alive: () => false, started: () => child.at })).toBe("other");
 });
 
 const sleeper = () =>
