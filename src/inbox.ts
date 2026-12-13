@@ -1,15 +1,14 @@
 import { DeliveryUncertain } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
-import { beginConfirmation, type Confirmation } from "./inbox-confirm.ts";
-import { holdTyped, recordUncertain, retriedBatch } from "./inbox-notice.ts";
-import { settleInbox } from "./inbox-settle.ts";
+import { beginConfirmation } from "./inbox-confirm.ts";
+import { holdTyped, recordUncertain, retriedBatch, unconfirmed } from "./inbox-notice.ts";
+import { clearAttempt, settleInbox } from "./inbox-settle.ts";
 import { inboxReadiness } from "./inbox-readiness.ts";
 import { Refusal } from "./refusal.ts";
 import { resolveLiveTarget, StaleRole } from "./target.ts";
 import { refText } from "./refs.ts";
-import type { AgentIdentity, AgentStatus, SessionRef } from "./runtime/types.ts";
+import type { AgentStatus, SessionRef } from "./runtime/types.ts";
 import { migrating } from "./store-journal.ts";
-import type { QueuedMessage } from "./store-types.ts";
 
 // A session with no running agent (`shell`) is never ready: text typed into a bare shell runs as a command (#66).
 // `error` waits like `blocked`: the agent needs a person before it reads anything.
@@ -94,6 +93,7 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   if (all.length === 0) return "delivered";
   const queued = all.filter((m) => m.attempt?.state !== "ambiguous");
   const rt = d.runtimes.for(ref);
+  const tell = (text: string, from: string) => tellLead(d, text, from);
   // The probe carries the #62 screen check on herdr: an omo with live monitors between turns reads idle.
   // Its live status is the readiness gate; a stale `working` lane record never holds a message this pane can read.
   const { status, fromBusy, hold } = await inboxReadiness(d, ref, (await rt.probe(ref)).status, queued.length);
@@ -141,7 +141,16 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       return typed.length === queued.length ? "held" : "queued";
     }
     if (!(await confirm.landed())) {
-      return unconfirmed(d, ref, typed, confirm, into, rt.kind, "the Enter was accepted but the text is not a turn");
+      return unconfirmed(
+        d,
+        ref,
+        typed,
+        confirm,
+        into,
+        rt.kind,
+        "the Enter was accepted but the text is not a turn",
+        tell,
+      );
     }
     settleInbox(d, ref, typed);
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
@@ -159,6 +168,14 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   // Readiness came from the screen while the runtime still says working (hc gates on its own word): type as if
   // working, so hc's compare-and-send matches and a turn that started meanwhile keeps the message queued.
   const confirm = await beginConfirmation(d, rt, ref, body);
+  // Write ahead: a flush that dies after the runtime took the text must leave its attempt behind, or the next flush
+  // types the body again. The next flush reconciles a sending record exactly like the attempt it was.
+  settleInbox(d, ref, queued, {
+    at: d.now(),
+    state: "sending",
+    tries: queued.some((m) => m.attempt?.state === "retry" || m.attempt?.state === "sending") ? 2 : 1,
+    ...(confirm.baseline === undefined ? {} : { baseline: confirm.baseline }),
+  });
   const out = await rt.deliver(ref, body, fromBusy ? { when: "working" } : undefined);
   switch (out.kind) {
     case "delivered":
@@ -171,13 +188,16 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
           out.into,
           rt.kind,
           "the inject was accepted but the text is not a turn",
+          tell,
         );
       }
       settleInbox(d, ref, queued);
       return "delivered";
     case "no-agent":
+      clearAttempt(d, ref, queued);
       return "no-agent";
     case "not-ready":
+      clearAttempt(d, ref, queued);
       return "queued";
     case "typed":
     case "ambiguous": {
@@ -185,60 +205,8 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
         out.kind === "typed"
           ? new DeliveryUncertain(out.failure, true, out.into)
           : new DeliveryUncertain(out.failure, false);
-      await recordUncertain(d, ref, queued, e, rt.kind, (text, from) => tellLead(d, text, from));
+      await recordUncertain(d, ref, queued, e, rt.kind, tell);
       throw e;
     }
   }
-}
-
-/**
- * A delivery the runtime accepted but no evidence shows as a turn is never settled as delivered. The batch keeps a way
- * forward, and a bounded one: with the body still in the pane's draft only the Enter is missing, so it stays typed (the
- * next flush presses Enter, never types again); typed text gone from the input may have been submitted, so it is held
- * for a person; a delivered body is typed once more while its evidence can be read, then held. Evidence that cannot be
- * read at all (the composer box top is off screen) is held at once: no read could ever show it landed.
- */
-async function unconfirmed(
-  d: Deps,
-  ref: SessionRef,
-  batch: readonly QueuedMessage[],
-  confirm: Confirmation,
-  into: AgentIdentity | undefined,
-  runtime: string,
-  why: string,
-): Promise<"queued" | "held"> {
-  const tell = (text: string, from: string) => tellLead(d, text, from);
-  if (!confirm.confirmable) {
-    // Nothing in this body can prove itself: retyping it would type the same words into the pane every tick.
-    const e = new DeliveryUncertain(`${why}; the body has no line long enough to confirm`, false);
-    await recordUncertain(d, ref, batch, e, runtime, tell);
-    process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
-    return "held";
-  }
-  if (into !== undefined) {
-    if (await confirm.pending()) {
-      await recordUncertain(d, ref, batch, new DeliveryUncertain(why, true, into), runtime, tell);
-      process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; kept typed, Enter only\n`);
-      return "queued";
-    }
-    const e = new DeliveryUncertain(`${why}; the typed text left the input`, false);
-    await recordUncertain(d, ref, batch, e, runtime, tell);
-    process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
-    return "held";
-  }
-  const unreadable = await confirm.unreadable();
-  if (unreadable !== undefined || batch.some((m) => m.attempt?.state === "retry")) {
-    const e = new DeliveryUncertain(`${why}${unreadable === undefined ? " again" : `; ${unreadable}`}`, false);
-    await recordUncertain(d, ref, batch, e, runtime, tell);
-    process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
-    return "held";
-  }
-  settleInbox(d, ref, batch, {
-    at: d.now(),
-    state: "retry",
-    detail: why,
-    ...(confirm.baseline === undefined ? {} : { baseline: confirm.baseline }),
-  });
-  process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; typed once more, then held\n`);
-  return "queued";
 }

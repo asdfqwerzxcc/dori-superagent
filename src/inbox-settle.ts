@@ -21,3 +21,18 @@ export function settleInbox(
   });
   d.store.saveInbox(ref, rest);
 }
+
+/** Takes the attempt mark off a batch the runtime never took: those messages are queued exactly as they were. */
+export function clearAttempt(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[]): void {
+  const left = [...batch];
+  d.store.saveInbox(
+    ref,
+    d.store.queued(ref).flatMap((m) => {
+      const i = left.findIndex((b) => b.at === m.at && b.from === m.from && b.text === m.text);
+      if (i < 0) return [m];
+      left.splice(i, 1);
+      const { attempt: _, ...fresh } = m;
+      return [fresh];
+    }),
+  );
+}

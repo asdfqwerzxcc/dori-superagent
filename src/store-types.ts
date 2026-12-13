@@ -85,15 +85,18 @@ export type ConfirmBaseline = {
  * A delivery that failed after the message may have reached the pane (#89). `typed`: the text is in the pane's input
  * and only Enter is retried; `agent` and `pgid` record which agent it was typed into (#108, see AgentIdentity).
  * `retry`: the runtime accepted an inject no evidence shows as a turn yet, so it is typed once more and held if that
- * fails too. `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
+ * fails too. `sending`: written before the inject and reconciled by the next flush when this one died before it could
+ * finalize the attempt. `ambiguous`: it may or may not have arrived; it is held, never resent automatically.
  */
 export type DeliveryAttempt = {
   at: number;
-  state: "typed" | "retry" | "ambiguous";
+  state: "typed" | "retry" | "sending" | "ambiguous";
   detail?: string;
   agent?: string;
   pgid?: number;
   baseline?: ConfirmBaseline;
+  /** Hand-offs of this body to the runtime so far: 1 = its first attempt, 2 = the one retry the budget allows. */
+  tries?: number;
 };
 
 /** A flush lock from another host (or an unreadable one) older than this is taken over; on this host only a dead pid frees it (#108). */
