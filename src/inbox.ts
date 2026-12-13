@@ -1,7 +1,7 @@
 import { DeliveryUncertain } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { beginConfirmation, type Confirmation } from "./inbox-confirm.ts";
-import { holdTyped, recordUncertain } from "./inbox-notice.ts";
+import { holdTyped, recordUncertain, retriedBatch } from "./inbox-notice.ts";
 import { settleInbox } from "./inbox-settle.ts";
 import { inboxReadiness } from "./inbox-readiness.ts";
 import { Refusal } from "./refusal.ts";
@@ -147,6 +147,10 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
     return typed.length === queued.length ? "delivered" : "queued";
   }
+  // Before a retry types anything: a copy that arrived since the failed attempt settles the batch instead of duplicating
+  // it, and evidence that cannot be read now holds it. Only a still-empty baseline sends the body again.
+  const retried = await retriedBatch(d, rt, ref, queued, (text, from) => tellLead(d, text, from));
+  if (retried !== undefined) return retried;
   const body =
     queued.length === 1
       ? (queued[0]?.text ?? "")
@@ -229,7 +233,12 @@ async function unconfirmed(
     process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
     return "held";
   }
-  settleInbox(d, ref, batch, { at: d.now(), state: "retry", detail: why });
+  settleInbox(d, ref, batch, {
+    at: d.now(),
+    state: "retry",
+    detail: why,
+    ...(confirm.baseline === undefined ? {} : { baseline: confirm.baseline }),
+  });
   process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; typed once more, then held\n`);
   return "queued";
 }

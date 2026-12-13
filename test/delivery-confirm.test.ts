@@ -143,6 +143,19 @@ describe("the evidence a delivery is confirmed against", () => {
     expect(composerDraft(screen)).toContain("INBOUND needle seven");
   });
 
+  test("a copy that arrives after the attempt settles it, without typing the body twice", async () => {
+    const { w, d, lead } = setup();
+    lead.screen = omoPane([], undefined);
+    lead.swallow = true;
+    expect(await send(d, "lead", "INBOUND needle twelve", "cli")).toBe("QUEUED");
+    expect(d.store.queued(LEAD)[0]!.attempt?.state).toBe("retry");
+    lead.screen = omoPane([" INBOUND needle twelve"], undefined);
+    expect(await flushInbox(d, LEAD)).toBe("delivered");
+    expect(d.store.queued(LEAD)).toEqual([]);
+    expect(w.calls.filter((c) => c.argv[0] === "agent")).toHaveLength(1);
+    expect(lead.screen.split("INBOUND needle twelve")).toHaveLength(2);
+  });
+
   test("typed text gone from the input without a turn is held, not resent and not believed", async () => {
     const { w, d, lead } = setup();
     lined(w);

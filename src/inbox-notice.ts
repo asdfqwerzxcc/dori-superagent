@@ -1,10 +1,11 @@
 // The two ways a batch ends up held, and the one notice the lead gets about it. Split from inbox.ts for the 250-line
 // rule. The notice is sent through a `Tell` the caller passes in, so this module never imports inbox.ts back.
-import { type DeliveryUncertain, failureDetail } from "./delivery.ts";
+import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import { lateCopy } from "./inbox-confirm.ts";
 import { settleInbox } from "./inbox-settle.ts";
 import { refText } from "./refs.ts";
-import type { SessionRef } from "./runtime/types.ts";
+import type { SessionRef, SessionRuntime } from "./runtime/types.ts";
 import type { QueuedMessage } from "./store-types.ts";
 
 export const NOTICE_FROM = "dori-delivery";
@@ -66,4 +67,36 @@ export async function recordUncertain(
     ...(e.typed ? e.agent : {}),
   });
   if (!e.typed) await noticeHeld(ref, batch, `${runtime} said: ${detail}`, tell);
+}
+
+/**
+ * A batch whose first attempt found no evidence, before it is typed again: the evidence of THAT attempt decides. A copy
+ * that arrived since settles the batch as delivered with nothing typed; evidence that cannot be read now holds it; only
+ * a baseline that still shows nothing lets the caller send it again, with a fresh baseline of its own. undefined: send.
+ */
+export async function retriedBatch(
+  d: Deps,
+  rt: SessionRuntime,
+  ref: SessionRef,
+  queued: readonly QueuedMessage[],
+  tell: Tell,
+): Promise<"delivered" | "queued" | "held" | undefined> {
+  const retried = queued.filter((m) => m.attempt?.state === "retry");
+  if (retried.length === 0) return undefined;
+  const arrived: QueuedMessage[] = [];
+  let doubt = false;
+  for (const m of retried) {
+    const copy = m.attempt?.baseline === undefined ? undefined : await lateCopy(rt, ref, m.attempt.baseline);
+    if (copy === undefined) doubt = true;
+    else if (copy) arrived.push(m);
+  }
+  if (arrived.length > 0) {
+    settleInbox(d, ref, arrived);
+    return arrived.length === queued.length ? "delivered" : "queued";
+  }
+  if (!doubt) return undefined;
+  const why = "the pane cannot be read to tell whether the first copy arrived";
+  await recordUncertain(d, ref, queued, new DeliveryUncertain(why, false), rt.kind, tell);
+  process.stderr.write(`dori: inbox ${refText(ref)} delivery unconfirmed: ${why}; held, not resent\n`);
+  return "held";
 }

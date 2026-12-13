@@ -4,6 +4,7 @@ import type { Deps } from "./harness.ts";
 import { refText } from "./refs.ts";
 import { composerDraft, outsideComposer } from "./runtime/screen.ts";
 import type { SessionRef, SessionRuntime } from "./runtime/types.ts";
+import type { ConfirmBaseline } from "./store-types.ts";
 
 /** Re-reads of a just-injected message before it counts as unconfirmed, and the wait between them. */
 const CONFIRM_ATTEMPTS = 6;
@@ -31,6 +32,8 @@ export type Confirmation = {
   unreadable(): Promise<string | undefined>;
   /** False when the body has no needle at all: nothing can ever confirm it, so its batch is held instead of retried. */
   readonly confirmable: boolean;
+  /** What this confirmation read before the inject, for a retry that must tell a late first copy from none at all. */
+  readonly baseline?: ConfirmBaseline;
 };
 
 /**
@@ -53,6 +56,7 @@ export async function beginConfirmation(
       return {
         evidence: "transcript",
         confirmable: needles.length > 0,
+        baseline: { evidence: "transcript", needles, count: before },
         landed: () =>
           confirmed(d, async () => {
             const now = countNeedles(await readTranscript(transcript, ref), needles);
@@ -70,6 +74,7 @@ export async function beginConfirmation(
   return {
     evidence: "pane",
     confirmable: needles.length > 0,
+    ...(before === undefined ? {} : { baseline: { evidence: "pane", needles, count: before } }),
     landed: () =>
       confirmed(d, async () => {
         // An unreadable baseline proves nothing: the inject stays unconfirmed rather than believed.
@@ -123,6 +128,23 @@ export function countNeedles(text: string | undefined, needles: readonly string[
     count += Math.max(whole, head);
   }
   return count;
+}
+
+/**
+ * Whether the evidence a failed attempt used now shows one more copy than its baseline: the late arrival a retry must
+ * never duplicate. undefined when that evidence cannot be read now, which is doubt, not permission to type again.
+ */
+export async function lateCopy(
+  rt: SessionRuntime,
+  ref: SessionRef,
+  baseline: ConfirmBaseline,
+): Promise<boolean | undefined> {
+  let now: number | undefined;
+  if (baseline.evidence === "transcript") {
+    const transcript = rt.transcript?.bind(rt);
+    if (transcript !== undefined) now = countNeedles(await readTranscript(transcript, ref), baseline.needles);
+  } else now = await countOutsideComposer(rt, ref, baseline.needles);
+  return now === undefined ? undefined : now > baseline.count;
 }
 
 /** The pane's rows above the composer, searched for the needles; undefined when the pane cannot be read. */

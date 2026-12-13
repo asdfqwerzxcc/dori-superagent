@@ -72,6 +72,15 @@ export type LaneWatch = { at: number; screen?: string; files?: string };
 /** The sessions `dori up` opens; roles.json maps each to a ref string (a bare herdr pane id, or `hc:t7`). */
 export type Role = "lead" | "duty" | "duty-loop" | "hourly-loop";
 
+/** The evidence a failed attempt was confirmed against, so its retry can tell a late first copy from none at all. */
+export type ConfirmBaseline = {
+  readonly evidence: "transcript" | "pane";
+  /** The body's needles, normalized, as the attempt searched for them. */
+  readonly needles: readonly string[];
+  /** The count they had before that attempt's inject. */
+  readonly count: number;
+};
+
 /**
  * A delivery that failed after the message may have reached the pane (#89). `typed`: the text is in the pane's input
  * and only Enter is retried; `agent` and `pgid` record which agent it was typed into (#108, see AgentIdentity).
@@ -84,6 +93,7 @@ export type DeliveryAttempt = {
   detail?: string;
   agent?: string;
   pgid?: number;
+  baseline?: ConfirmBaseline;
 };
 
 /** A flush lock from another host (or an unreadable one) older than this is taken over; on this host only a dead pid frees it (#108). */
