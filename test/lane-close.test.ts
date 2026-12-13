@@ -110,9 +110,10 @@ describe("done with uncommitted drift", () => {
 
   test("a staged edit whose worktree change was undone refuses and keeps the index", async () => {
     const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
-    writeFileSync(join(worktree, "base.txt"), "\tbase\n");
+    writeFileSync(join(worktree, "base.txt"), "changed\n");
     await git("-C", worktree, "add", "base.txt");
     writeFileSync(join(worktree, "base.txt"), "base\n");
+    expect(await git("-C", worktree, "status", "--porcelain")).toBe("MM base.txt");
 
     const failure = await refusalOf(d);
     expect(failure.message).toContain("staged change in base.txt");
