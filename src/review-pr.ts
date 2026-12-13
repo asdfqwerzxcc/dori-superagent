@@ -86,7 +86,7 @@ export async function review(
     if (sandbox !== undefined) {
       const note =
         sandbox.nodeModules === "linked"
-          ? `review sandbox: node_modules linked from ${projectDir}`
+          ? `review sandbox: node_modules linked from ${sandbox.nodeModulesFrom ?? projectDir}`
           : "review sandbox: no node_modules linked; the reviewer may run bun install --frozen-lockfile";
       (opts.onProgress ?? ((line: string) => process.stderr.write(`dori: ${line}\n`)))(note);
     }

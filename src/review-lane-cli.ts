@@ -13,7 +13,7 @@ import { Refusal } from "./refusal.ts";
 import { reviewRunLines } from "./review-drain.ts";
 import { finishJob, jobPath, killRecordedRun, legacyKillEnabled, readJob } from "./review-job.ts";
 import { review } from "./review-pr.ts";
-import { sweepReviewSandboxOrphans } from "./review-sandbox.ts";
+import { cleanupReviewSandbox, sweepReviewSandboxOrphans, unrecordedSandboxes } from "./review-sandbox.ts";
 import { queueLaneReview, reviewJobId } from "./review-queue.ts";
 import { readRunJob, runPath } from "./review-run.ts";
 import { startBackgroundReview } from "./review-start.ts";
@@ -40,11 +40,20 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
   const legacyKill = a.flags.has("legacy-kill");
   if (a.flags.has("sweep-sandboxes")) {
     if (x !== undefined || lane !== undefined) throw new Refusal("--sweep-sandboxes takes no PR or lane");
-    const result = sweepReviewSandboxOrphans(d.store.root);
+    const apply = a.flags.has("apply");
+    const result = sweepReviewSandboxOrphans(d.store.root, { dryRun: !apply });
+    const leftovers = unrecordedSandboxes(d.store.root);
+    let unrecordedRemoved = 0;
+    for (const path of leftovers) {
+      console.log(`REVIEW_SANDBOX_UNRECORDED ${path}`);
+      if (apply && cleanupReviewSandbox(d.store.root, path, "sweep").removed) unrecordedRemoved++;
+    }
+    const unrecorded = leftovers.length - unrecordedRemoved;
     console.log(
-      `REVIEW_SANDBOX_SWEEP attempted=${result.attempted} removed=${result.removed} remaining=${result.remaining}`,
+      `REVIEW_SANDBOX_SWEEP attempted=${result.attempted} removed=${result.removed} remaining=${result.remaining}` +
+        ` unrecorded=${unrecorded}${apply ? "" : " dry-run"}`,
     );
-    return result.remaining === 0 ? 0 : 1;
+    return result.remaining === 0 && unrecorded === 0 ? 0 : 1;
   }
   const jobId = one(a, "job");
   if (jobId !== undefined) {
