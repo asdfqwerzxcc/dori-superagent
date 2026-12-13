@@ -10,6 +10,18 @@ export type RuntimeKind = TerminalKind | "omo-host";
  */
 export const AGENT_SESSION_KINDS: ReadonlySet<RuntimeKind> = new Set(["omo-host"]);
 
+/** One terminal a core records, finished ones included: the shell pid and the creation time `hc get` reports for it. */
+export type TerminalRecord = {
+  readonly id: string;
+  readonly state: "live" | "finished";
+  /** The recorded shell's pid; absent when `hc get` could not be read for this terminal. */
+  readonly pid?: number;
+  /** `created_ms`: the moment the core spawned the shell, so a reused pid is told from the record's own. */
+  readonly createdAt?: number;
+  readonly reason?: string;
+  readonly name?: string;
+};
+
 /** One session as its runtime addresses it. `group`: the herdr workspace id or the hc dori.group label. `container`: the herdr tab id (absent on hc). */
 export type SessionRef = {
   readonly runtime: RuntimeKind;
@@ -92,6 +104,8 @@ export interface SessionRuntime {
   /** herdr: `pane run <id> <command>`. hc: `send <id> <command>` into the shell (no --if: a shell reports no status). */
   start(ref: SessionRef, command: string): Promise<void>;
   list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]>;
+  /** hc only: every terminal the core records, finished ones included (a sweep tells a finished terminal's shell from a live one). */
+  terminals?(): Promise<readonly TerminalRecord[]>;
   probe(ref: SessionRef): Promise<Probe>;
   /** herdr: `pane read --source recent` (`recent-unwrapped` when unwrapped). hc: `read`; unwrapped joins rows as wide as the terminal's `cols`. */
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string>;

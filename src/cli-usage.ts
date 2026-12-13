@@ -81,8 +81,11 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori done --drop <key> --reason TEXT        remove a lane's worktree and branch without landing it on main
   dori worktrees list                        every lane worktree with its status and orphan reason
   dori worktrees prune                       remove orphan worktrees and their lane/* branches (never dirty, never --force)
-  dori sweep [--dry-run]                     close idle or done panes of closed lanes and finished review worktrees;
-                                              never the lead, duty or a working agent, and never a queued review's pane
+  dori sweep [--dry-run] [--reap-ghosts]     close idle or done panes of closed lanes and finished review worktrees;
+                                              never the lead, duty or a working agent, and never a queued review's pane;
+                                              --reap-ghosts also ends hc's ghost shells (a finished terminal's live
+                                              shell, or a shell under a core with no terminal record); only listed
+                                              without it, and never one that holds work or a live pane
   dori migrate [--to hc|herdr] (--lane K | --role lead|duty|duty-loop|hourly-loop | --all) [--dry-run]
                [--wait-minutes N] [--resume]  hand sessions over to another runtime; MIGRATED, SKIP, DEFERRED,
                                               or MIGRATE_ROLLBACK (exit 3) per session

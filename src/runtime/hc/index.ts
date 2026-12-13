@@ -13,11 +13,12 @@ import type {
   SessionRef,
   SessionRuntime,
   SubmitResult,
+  TerminalRecord,
 } from "../types.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
 import { detectRemoteShell, type RemoteShell, remoteHome } from "./remote-shell.ts";
-import { close, create, list, selfRef, start } from "./sessions.ts";
+import { close, create, list, selfRef, start, terminals } from "./sessions.ts";
 
 export type HcRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -103,6 +104,10 @@ export class HcRuntime implements SessionRuntime {
 
   list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]> {
     return list(this.exec, filter?.group);
+  }
+
+  terminals(): Promise<readonly TerminalRecord[]> {
+    return terminals(this.exec);
   }
 
   probe(ref: SessionRef): Promise<Probe> {

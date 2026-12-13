@@ -3,6 +3,7 @@ import { cpus, homedir, loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { shq } from "./delivery.ts";
 import { memFreeMb, memFreePct } from "./host.ts";
+import type { GhostIO } from "./ghost-judge.ts";
 import { type Exec, spawnExec } from "./runtime/exec.ts";
 import { HcRuntime } from "./runtime/hc/index.ts";
 import { OmoHostRuntime } from "./runtime/omo-host/index.ts";
@@ -39,6 +40,8 @@ export type Deps = {
     home: string,
     opts?: { readonly startMissing?: boolean; readonly log?: (line: string) => void },
   ) => Promise<SupervisedState>;
+  /** The OS facts `dori sweep` judges ghost shells by; a fake Deps replaces them so a test never reads or kills a host process. */
+  readonly ghostIO?: Partial<GhostIO>;
 };
 
 /** The runtime is chosen on first use, so commands that open or reach no session work without one installed. */
