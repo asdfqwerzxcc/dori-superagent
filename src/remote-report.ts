@@ -9,7 +9,7 @@ import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { ready, report } from "./lane-report.ts";
-import { readRemoteFile, removeRemoteFile } from "./remote-fs.ts";
+import { deleteRemoteReportFiles, readRemoteFile, removeRemoteFile } from "./remote-fs.ts";
 import { Refusal } from "./refusal.ts";
 
 /** Where a remote lane writes its report, under its own home on its own machine. */
@@ -71,9 +71,8 @@ const markSeen = (d: Deps, key: string, digest: string, line?: string): void => 
 };
 
 /**
- * Best effort: the lane's report file on its machine, once recorded, or once the lane closes. `undefined` means gone;
- * otherwise the one log line why it stayed, which the caller never turns into a refusal. A file rewritten after the
- * read is left for the next pass and is not a failure.
+ * Best effort: the lane's report file on its machine, once recorded. `undefined` means gone; otherwise the one log line
+ * why it stayed, which the caller never turns into a refusal. A rewritten file is left for the next pass.
  */
 export async function removeRemoteReport(
   d: Deps,
@@ -85,9 +84,22 @@ export async function removeRemoteReport(
     const home = await d.runtimes.runtime("hc").remoteHome?.(machine);
     if (home === undefined) return `remote report file not removed: no home on ${machine}`;
     const removal = await removeRemoteFile(d, machine, remoteReportPath(home, key), digest);
-    if (removal === "removed") return undefined;
-    if (removal === "changed") return "remote report file changed after it was recorded; left for the next pass";
-    return "remote report file not removed: the file is still there";
+    if (removal.kind === "removed" || removal.kind === "absent") return undefined;
+    if (removal.kind === "changed") return "remote report file changed after it was recorded; left for the next pass";
+    return `remote report file not removed: ${removal.why}`;
+  } catch (e) {
+    return `remote report file not removed: ${failureDetail(e)}`;
+  }
+}
+
+/** At close the lane can no longer write: the report and a staged copy are both deleted, best effort, one log line. */
+export async function clearRemoteReport(d: Deps, machine: string, key: string): Promise<string | undefined> {
+  try {
+    const home = await d.runtimes.runtime("hc").remoteHome?.(machine);
+    if (home === undefined) return `remote report file not removed: no home on ${machine}`;
+    return (await deleteRemoteReportFiles(d, machine, remoteReportPath(home, key)))
+      ? undefined
+      : "remote report file not removed: the file is still there";
   } catch (e) {
     return `remote report file not removed: ${failureDetail(e)}`;
   }
@@ -107,10 +119,19 @@ export async function collectRemoteReports(d: Deps, events: DutyEvent[]): Promis
     try {
       const home = await d.runtimes.runtime("hc").remoteHome?.(listed.machine);
       if (home === undefined) continue;
-      const raw = await readRemoteFile(d, listed.machine, remoteReportPath(home, listed.key));
+      const path = remoteReportPath(home, listed.key);
+      const raw = await readRemoteFile(d, listed.machine, path, `${path}.consumed`);
       if (raw === undefined) continue;
       const digest = digestOf(raw);
-      if (listed.remoteReport?.digest === digest) continue;
+      if (listed.remoteReport?.digest === digest) {
+        // Already recorded: a restored or duplicated copy still gets the safe removal, one line when it cannot happen.
+        const kept = await removeRemoteReport(d, listed.machine, listed.key, digest);
+        if (kept !== undefined) {
+          markSeen(d, listed.key, digest, kept);
+          events.push({ lane: listed.key, action: "remote-report-kept", detail: kept });
+        }
+        continue;
+      }
       const parsed = parseRemoteReport(raw);
       if (parsed.kind === "invalid") {
         markSeen(d, listed.key, digest, `remote report ignored: ${parsed.why}`);
@@ -129,7 +150,7 @@ export async function collectRemoteReports(d: Deps, events: DutyEvent[]): Promis
       // The file's only job is the record just written: only that version is removed, and one log line says why when it stays.
       const kept = await removeRemoteReport(d, listed.machine, listed.key, digest);
       if (kept !== undefined) {
-        markSeen(d, listed.key, digest, `remote report file not removed: ${kept}`);
+        markSeen(d, listed.key, digest, kept);
         events.push({ lane: listed.key, action: "remote-report-kept", detail: kept });
       }
       events.push({ lane: listed.key, action: `remote-${parsed.kind}` });

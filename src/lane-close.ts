@@ -15,7 +15,7 @@ import {
   teardownTolerated,
 } from "./lane-worktree.ts";
 import { Refusal } from "./refusal.ts";
-import { removeRemoteReport } from "./remote-report.ts";
+import { clearRemoteReport } from "./remote-report.ts";
 import type { ExecResult } from "./runtime/exec.ts";
 import type { Lane } from "./store-types.ts";
 
@@ -23,8 +23,8 @@ const gitWhy = (r: ExecResult): string => (r.stderr || r.stdout).trim() || `git 
 
 /** Best effort at close: one log line when the lane's remote report file stays, never a refusal. */
 async function remoteReportNote(d: Deps, lane: Lane): Promise<string | undefined> {
-  if (lane.machine === undefined || lane.remoteReport === undefined) return undefined;
-  return removeRemoteReport(d, lane.machine, lane.key, lane.remoteReport.digest);
+  if (lane.machine === undefined) return undefined;
+  return clearRemoteReport(d, lane.machine, lane.key);
 }
 
 type Landed = { readonly repo: string; readonly sha: string; readonly via: string };
