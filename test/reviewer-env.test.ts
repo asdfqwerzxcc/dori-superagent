@@ -148,6 +148,36 @@ describe("the sandbox's node_modules", () => {
     expect(w.calls.filter((c) => c.cmd === "git")).toHaveLength(3);
   });
 
+  test("a lane worktree without node_modules links the main checkout's, which a lane never installs into", async () => {
+    const { d } = setup();
+    const main = join(d.store.root, "main");
+    const lane = join(d.store.root, "worktrees", "lane");
+    const gitdir = join(main, ".git", "worktrees", "lane");
+    mkdirSync(join(main, "node_modules"), { recursive: true });
+    mkdirSync(gitdir, { recursive: true });
+    writeFileSync(join(main, "node_modules", "marker.txt"), "x");
+    writeFileSync(join(main, "package.json"), JSON.stringify({ name: "demo" }));
+    mkdirSync(lane, { recursive: true });
+    writeFileSync(join(lane, "package.json"), JSON.stringify({ name: "demo" }));
+    writeFileSync(join(lane, ".git"), `gitdir: ${gitdir}\n`);
+
+    const sandbox = await reviewSandbox(d, {
+      repo: "o/r",
+      number: 9,
+      sha: head,
+      pr: "t",
+      diff: "d",
+      projectDir: lane,
+    });
+    const link = join(sandbox.dir, "repo", "node_modules");
+    expect(sandbox.nodeModules).toBe("linked");
+    expect(sandbox.nodeModulesFrom).toBe(main);
+    expect(readdirSync(link)).toEqual(["marker.txt"]);
+
+    removeReviewSandbox(sandbox.dir);
+    expect(existsSync(join(main, "node_modules", "marker.txt"))).toBe(true);
+  });
+
   test("a project without node_modules is reported, never linked", async () => {
     const { d } = setup();
     const project = join(d.store.root, "project");

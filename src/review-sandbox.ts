@@ -8,16 +8,16 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
+import { registerLiveSandbox, unregisterLiveSandbox } from "./review-sandbox-live.ts";
+import { linkNodeModules } from "./review-sandbox-link.ts";
 import { recordOrphan } from "./review-sandbox-orphans.ts";
-export { sweepReviewSandboxOrphans } from "./review-sandbox-orphan-sweep.ts";
+export { sweepReviewSandboxOrphans, unrecordedSandboxes } from "./review-sandbox-orphan-sweep.ts";
 
 /** The built-in reviewer's tool set: it reads, greps and runs read-only verification, but cannot reach GitHub. */
 export const REVIEWER_TOOLS = "read,grep,find,ls,bash";
@@ -75,8 +75,12 @@ export type ReviewSandboxInput = {
   readonly projectDir?: string;
 };
 
-/** The sandbox directory, and whether the project's node_modules was linked into the checkout. */
-export type ReviewSandbox = { readonly dir: string; readonly nodeModules: "linked" | "absent" };
+/** The sandbox directory, and which checkout's node_modules was linked into the checkout. */
+export type ReviewSandbox = {
+  readonly dir: string;
+  readonly nodeModules: "linked" | "absent";
+  readonly nodeModulesFrom?: string;
+};
 export type ReviewSandboxCleanup = {
   readonly removed: boolean;
   readonly path: string;
@@ -129,6 +133,7 @@ export function cleanupReviewSandbox(
   job: string,
   opts: ReviewSandboxCleanupOptions = {},
 ): ReviewSandboxCleanup {
+  unregisterLiveSandbox(root, dir);
   const link = join(dir, "repo", "node_modules");
   try {
     if (lstatSync(link).isSymbolicLink()) unlinkSync(link);
@@ -156,33 +161,6 @@ function cleanupReviewSandboxWithoutLink(
   return { removed: false, path: dir, error: `${error}${orphanError ?? ""}` };
 }
 
-const packageName = (dir: string): string | undefined => {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-    const name = parsed !== null && typeof parsed === "object" ? (parsed as { name?: unknown }).name : undefined;
-    return typeof name === "string" ? name : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Link, never copy, the project's dependencies: a junction on win32 needs no privilege, a symlink elsewhere. */
-function linkNodeModules(checkout: string, projectDir: string | undefined): "linked" | "absent" {
-  if (projectDir === undefined) return "absent";
-  const source = join(projectDir, "node_modules");
-  if (!existsSync(source)) return "absent";
-  const ours = packageName(projectDir);
-  const theirs = packageName(checkout);
-  // A different project's dependencies would only mislead the reviewer; a PR that renames the package gets bun install.
-  if (ours !== undefined && theirs !== undefined && ours !== theirs) return "absent";
-  try {
-    symlinkSync(source, join(checkout, "node_modules"), process.platform === "win32" ? "junction" : "dir");
-    return "linked";
-  } catch {
-    return "absent";
-  }
-}
-
 /** Removes the sandbox; the linked node_modules is unlinked first so the project's own directory is never entered. */
 export const removeReviewSandbox = (dir: string): void => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
@@ -199,6 +177,7 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
   const parent = join(d.store.root, "review-sandbox");
   mkdirSync(parent, { recursive: true });
   const dir = mkdtempSync(join(parent, `${repo.replace("/", "__")}_${number}-`));
+  registerLiveSandbox(d.store.root, dir);
   const run = async (cmd: string, argv: readonly string[]): Promise<string> => {
     const r = await d.exec(cmd, argv);
     if (r.code !== 0) throw new Error(`${cmd} ${argv.join(" ")} failed: ${(r.stderr || r.stdout).trim()}`);
@@ -225,7 +204,8 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
     } catch {
       // A stubbed checkout has no .git to configure.
     }
-    return { dir, nodeModules: linkNodeModules(checkout, input.projectDir) };
+    const link = linkNodeModules(checkout, input.projectDir);
+    return { dir, nodeModules: link.state, ...(link.from === undefined ? {} : { nodeModulesFrom: link.from }) };
   } catch (e) {
     cleanupReviewSandbox(d.store.root, dir, `${repo}#${number}`);
     throw e;
