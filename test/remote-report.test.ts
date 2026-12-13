@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { dutyTick } from "../src/duty.ts";
-import { startLane } from "../src/lanes.ts";
+import { done, startLane } from "../src/lanes.ts";
 import { clearRemoteFileCache } from "../src/remote-fs.ts";
 import { parseRemoteReport, remoteReportPath } from "../src/remote-report.ts";
 import { setup } from "./harness-setup.ts";
@@ -18,10 +18,28 @@ function reader(file: string | undefined) {
   return (args: readonly string[]): string | undefined => {
     const joined = args.join(" ");
     if (joined.includes('printf %s "$HOME"')) return HOME;
+    if (joined.includes("rm -f")) return "GONE";
     if (joined.includes(`${HOME}/dori-reports/`))
       return file === undefined ? undefined : Buffer.from(file).toString("base64");
     return "";
   };
+}
+
+/** A machine whose report file survives reads and removal until one of them changes it. */
+function remoteFile(initial?: string) {
+  const state: { file: string | undefined } = { file: initial };
+  const exec = (args: readonly string[]): string | undefined => {
+    const joined = args.join(" ");
+    if (joined.includes('printf %s "$HOME"')) return HOME;
+    if (joined.includes("rm -f")) {
+      state.file = undefined;
+      return "GONE";
+    }
+    if (joined.includes(`${HOME}/dori-reports/`))
+      return state.file === undefined ? undefined : Buffer.from(state.file).toString("base64");
+    return "";
+  };
+  return { state, exec };
 }
 
 async function remoteLane(key = "remote-lane") {
@@ -124,6 +142,98 @@ describe("duty pulls a remote lane's report", () => {
     await dutyTick(d);
     expect(lead.received.filter((m) => m.startsWith("[REMOTE remote-lane]"))).toHaveLength(1);
     expect(d.store.lane("remote-lane")!.status).toBe("working");
+  });
+
+  test("a ready lane's changed report file is delivered again as an update, in one line", async () => {
+    const { w, d, lead } = await remoteLane();
+    w.hc.knobs.execStdout = reader(READY);
+    await dutyTick(d);
+    const REVISED = `status: ready\nevidence: commit def456\n\n${ANSWER}\n\nrevised after the gate blocked`;
+    w.hc.knobs.execStdout = reader(REVISED);
+    const events = await dutyTick(d);
+    expect(events).toContainEqual({ lane: "remote-lane", action: "remote-ready" });
+    const record = d.store.lane("remote-lane")!;
+    expect(record.status).toBe("ready");
+    expect(record.final?.evidence).toEqual(["commit def456"]);
+    expect(record.final?.text).toContain("revised after the gate blocked");
+    expect(record.remoteReport).toBeDefined();
+    expect(record.log.some((e) => e.kind === "ready" && e.text.startsWith("(update)"))).toBe(true);
+    const updates = lead.received.filter((m) => m.startsWith("[READY remote-lane] (update)"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toContain("revised after the gate blocked");
+  });
+
+  test("a lane that reported waiting, then READY, then edited its file is picked up again", async () => {
+    const { w, d, lead } = await remoteLane();
+    w.hc.knobs.execStdout = reader("status: waiting\n\nWAITING: CI is red");
+    await dutyTick(d);
+    expect(d.store.lane("remote-lane")!.status).toBe("waiting");
+    w.hc.knobs.execStdout = reader(READY);
+    await dutyTick(d);
+    expect(d.store.lane("remote-lane")!.status).toBe("ready");
+    w.hc.knobs.execStdout = reader(`${READY}\n\nsecond thought`);
+    expect(await dutyTick(d)).toContainEqual({ lane: "remote-lane", action: "remote-ready" });
+    expect(d.store.lane("remote-lane")!.final?.text).toContain("second thought");
+    expect(lead.received.filter((m) => m.startsWith("[READY remote-lane] (update)"))).toHaveLength(1);
+  });
+
+  test("a lost or done lane's report file is never pulled", async () => {
+    for (const status of ["lost", "done"] as const) {
+      const key = `remote-${status}`;
+      const { w, d, lead } = await remoteLane(key);
+      w.hc.knobs.execStdout = reader(READY);
+      await dutyTick(d);
+      const closed = d.store.lane(key)!;
+      closed.status = status;
+      d.store.saveLane(closed);
+      const lines = lead.received.length;
+      w.hc.knobs.execStdout = reader(`${READY}\n\nlate edit`);
+      const events = await dutyTick(d);
+      expect(events.some((e) => e.lane === key && e.action.startsWith("remote-"))).toBe(false);
+      expect(d.store.lane(key)!.status).toBe(status);
+      expect(d.store.lane(key)!.final?.text).toBe(ANSWER);
+      expect(lead.received.slice(lines).filter((m) => m.includes("late edit"))).toHaveLength(0);
+    }
+  });
+
+  test("a recorded report file is removed from the machine", async () => {
+    const { w, d } = await remoteLane();
+    const files = remoteFile(READY);
+    w.hc.knobs.execStdout = files.exec;
+    expect(await dutyTick(d)).toContainEqual({ lane: "remote-lane", action: "remote-ready" });
+    expect(d.store.lane("remote-lane")!.status).toBe("ready");
+    expect(files.state.file).toBeUndefined();
+    expect(d.store.lane("remote-lane")!.log.some((e) => e.text.includes("not removed"))).toBe(false);
+  });
+
+  test("a removal that fails keeps the record and logs one warning line", async () => {
+    const { w, d, lead } = await remoteLane();
+    w.hc.knobs.execStdout = (args) => {
+      const joined = args.join(" ");
+      if (joined.includes('printf %s "$HOME"')) return HOME;
+      if (joined.includes("rm -f")) throw new Error("connection reset");
+      if (joined.includes(`${HOME}/dori-reports/`)) return Buffer.from(READY).toString("base64");
+      return "";
+    };
+    const events = await dutyTick(d);
+    expect(events).toContainEqual({ lane: "remote-lane", action: "remote-ready" });
+    expect(events).toContainEqual({ lane: "remote-lane", action: "remote-report-kept", detail: expect.any(String) });
+    const record = d.store.lane("remote-lane")!;
+    expect(record.status).toBe("ready");
+    expect(record.remoteReport).toBeDefined();
+    expect(record.log.filter((e) => e.text.includes("not removed"))).toHaveLength(1);
+    expect(lead.received.filter((m) => m.startsWith("[READY remote-lane]"))).toHaveLength(1);
+  });
+
+  test("done removes a report file the lane still has", async () => {
+    const { w, d } = await remoteLane();
+    const files = remoteFile(READY);
+    w.hc.knobs.execStdout = files.exec;
+    await dutyTick(d);
+    files.state.file = `status: ready\nevidence: file:///x\n\nleft behind`;
+    await done(d, "remote-lane", { drop: "superseded" });
+    expect(files.state.file).toBeUndefined();
+    expect(d.store.lane("remote-lane")!.status).toBe("dropped");
   });
 
   test("an unreachable machine is no report: the lane is untouched and the pass goes on", async () => {

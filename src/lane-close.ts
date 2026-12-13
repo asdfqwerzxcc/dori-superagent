@@ -15,10 +15,18 @@ import {
   teardownTolerated,
 } from "./lane-worktree.ts";
 import { Refusal } from "./refusal.ts";
+import { removeRemoteReport } from "./remote-report.ts";
 import type { ExecResult } from "./runtime/exec.ts";
 import type { Lane } from "./store-types.ts";
 
 const gitWhy = (r: ExecResult): string => (r.stderr || r.stdout).trim() || `git exited ${r.code}`;
+
+/** Best effort at close: one log line when the lane's remote report file stays, never a refusal. */
+async function remoteReportNote(d: Deps, lane: Lane): Promise<string | undefined> {
+  if (lane.machine === undefined) return undefined;
+  const kept = await removeRemoteReport(d, lane.machine, lane.key);
+  return kept === undefined ? undefined : `remote report file not removed: ${kept}`;
+}
 
 type Landed = { readonly repo: string; readonly sha: string; readonly via: string };
 
@@ -65,6 +73,12 @@ export async function done(d: Deps, key: string, opts: DoneOptions = {}): Promis
     const live = lane.status === "working" || lane.status === "waiting" || lane.status === "ready";
     const result = await dropLane(d, lane, opts.drop);
     if (live) closeItemForLane(d, lane, "dropped", `lane ${key} dropped: ${opts.drop.trim()}`);
+    const left = await remoteReportNote(d, lane);
+    if (left !== undefined) {
+      const closed = d.store.lane(key) ?? lane;
+      closed.log.push({ at: d.now(), kind: "dropped", text: left });
+      d.store.saveLane(closed);
+    }
     return result;
   }
   if (lane.status !== "ready") throw new Refusal(`lane ${key} is ${lane.status}, not ready: no final answer recorded`);
@@ -139,6 +153,8 @@ export async function done(d: Deps, key: string, opts: DoneOptions = {}): Promis
   const latest = d.store.lane(key) ?? lane;
   latest.status = "done";
   latest.log.push({ at: d.now(), kind: "done", text: landing === undefined ? closed : `${closed}; ${landing}` });
+  const left = await remoteReportNote(d, latest);
+  if (left !== undefined) latest.log.push({ at: d.now(), kind: "done", text: left });
   d.store.saveLane(latest);
   if (tip !== undefined) {
     const covered =
@@ -186,6 +202,8 @@ async function closeMissingWorktree(d: Deps, lane: Lane): Promise<string> {
   const closed = `closed by lead (worktree ${path} is gone; ${proof.via}${pane})`;
   latest.status = "done";
   latest.log.push({ at: d.now(), kind: "done", text: closed });
+  const left = await remoteReportNote(d, latest);
+  if (left !== undefined) latest.log.push({ at: d.now(), kind: "done", text: left });
   d.store.saveLane(latest);
   closeItemForLane(d, latest, "done", `lane ${lane.key} done at ${proof.sha.slice(0, 12)} (already landed)`);
   return closed;

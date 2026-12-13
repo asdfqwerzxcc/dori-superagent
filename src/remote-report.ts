@@ -1,6 +1,7 @@
 // The result a remote lane leaves for the hub: it writes <its home>/dori-reports/<key>.md, because no `dori` CLI is on
-// that machine, and the duty pass pulls that one file over hc into the lane record. The header is machine-read, the
-// body is the lane's own words, and a digest on the record stops the same report from being recorded twice.
+// that machine, and the duty pass pulls that one file over hc into the lane record and removes it there. The header is
+// machine-read, the body is the lane's own words, and a digest on the record stops the same report from being recorded
+// twice.
 
 import { createHash } from "node:crypto";
 import type { DutyEvent } from "./duty.ts";
@@ -8,7 +9,7 @@ import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { ready, report } from "./lane-report.ts";
-import { readRemoteFile } from "./remote-fs.ts";
+import { readRemoteFile, removeRemoteFile } from "./remote-fs.ts";
 import { Refusal } from "./refusal.ts";
 
 /** Where a remote lane writes its report, under its own home on its own machine. */
@@ -70,14 +71,30 @@ const markSeen = (d: Deps, key: string, digest: string, line?: string): void => 
 };
 
 /**
+ * Best effort: the lane's report file on its machine, once recorded, or once the lane closes. `undefined` means gone;
+ * otherwise the reason it stayed, which the caller logs in one line and never turns into a refusal.
+ */
+export async function removeRemoteReport(d: Deps, machine: string, key: string): Promise<string | undefined> {
+  try {
+    const home = await d.runtimes.runtime("hc").remoteHome?.(machine);
+    if (home === undefined) return `no home on ${machine}`;
+    return (await removeRemoteFile(d, machine, remoteReportPath(home, key))) ? undefined : "the file is still there";
+  } catch (e) {
+    return failureDetail(e);
+  }
+}
+
+/**
  * Pulls every remote lane's report file and records it through the same `ready`/`report` the hub CLI uses, so the lead
- * inbox gets its `[READY <key>]` line and the lane record keeps the final answer. A file that cannot be read is no
- * report; a report the record refuses (messages the lane has not read) is left in place and retried next pass.
+ * inbox gets its `[READY <key>]` line and the lane record keeps the final answer; the recorded file is then removed on
+ * its machine. A file that cannot be read is no report; a report the record refuses (messages the lane has not read) is
+ * left in place and retried next pass.
  */
 export async function collectRemoteReports(d: Deps, events: DutyEvent[]): Promise<void> {
   for (const listed of d.store.lanes()) {
     if (listed.machine === undefined || listed.migration === true) continue;
-    if (listed.status !== "working" && listed.status !== "waiting") continue;
+    // A READY lane's file is still watched: a lane that fixed its answer after its first READY rewrites the same file.
+    if (listed.status !== "working" && listed.status !== "waiting" && listed.status !== "ready") continue;
     try {
       const home = await d.runtimes.runtime("hc").remoteHome?.(listed.machine);
       if (home === undefined) continue;
@@ -100,6 +117,12 @@ export async function collectRemoteReports(d: Deps, events: DutyEvent[]): Promis
         if (!(e instanceof DeliveryUncertain)) throw e;
       }
       markSeen(d, listed.key, digest);
+      // The file's only job is the record just written: it is removed best effort, and one log line says why when it stays.
+      const kept = await removeRemoteReport(d, listed.machine, listed.key);
+      if (kept !== undefined) {
+        markSeen(d, listed.key, digest, `remote report file not removed: ${kept}`);
+        events.push({ lane: listed.key, action: "remote-report-kept", detail: kept });
+      }
       events.push({ lane: listed.key, action: `remote-${parsed.kind}` });
     } catch (e) {
       // One unreachable machine or one unreadable lane must not stop the pass for the others, and is retried next time.

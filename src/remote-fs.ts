@@ -60,6 +60,19 @@ export async function readRemoteFile(d: Deps, machine: string, path: string): Pr
   return Buffer.from(answer, "base64").toString("utf8");
 }
 
+/**
+ * Deletes `path` on `machine`; true once it is gone (an absent path counts). The caller only needs to know whether the
+ * file is still there, so any other answer is false and costs nothing.
+ */
+export async function removeRemoteFile(d: Deps, machine: string, path: string): Promise<boolean> {
+  const shell = await shellOn(d, machine);
+  const script =
+    shell === "powershell"
+      ? `$p=${quoteFor(path, shell)}; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $p) { [Console]::Out.Write('STILL') } else { [Console]::Out.Write('GONE') }`
+      : `p=$1; rm -f -- "$p" 2>/dev/null; if [ -e "$p" ]; then printf %s STILL; else printf %s GONE; fi`;
+  return (await runOn(d, machine, program(shell, script, path))).trim() === "GONE";
+}
+
 /** The stamp program: how many files `root` holds and its newest mtime in ms, skipping what the local walk skips. */
 function stampProgram(shell: RemoteShell, root: string): readonly string[] {
   if (shell === "powershell") {
