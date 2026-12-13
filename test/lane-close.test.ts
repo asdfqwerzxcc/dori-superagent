@@ -1,5 +1,5 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { done } from "../src/lanes.ts";
 import { Refusal } from "../src/refusal.ts";
@@ -19,7 +19,7 @@ const git = async (...args: string[]): Promise<string> => {
 const gitCode = async (...args: string[]): Promise<number> => (await spawnExec("git", args)).code;
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-type FixtureOptions = { readonly commit?: boolean; readonly branch?: boolean };
+type FixtureOptions = { readonly commit?: boolean; readonly branch?: boolean; readonly keepWorktree?: boolean };
 
 /** A real repo with a READY lane whose recorded tip is `base` (on main) and whose branch may hold newer commits. */
 async function fixture(opts: FixtureOptions = {}) {
@@ -58,7 +58,7 @@ async function fixture(opts: FixtureOptions = {}) {
   };
   const store = new Store(home);
   store.saveLane(lane);
-  rmSync(worktree, { recursive: true, force: true });
+  if (opts.keepWorktree !== true) rmSync(worktree, { recursive: true, force: true });
   if (opts.branch === false) {
     await git("-C", repo, "worktree", "prune");
     await git("-C", repo, "branch", "-D", "lane/scenario");
@@ -75,6 +75,64 @@ const refusalOf = async (d: Fixture["d"]): Promise<Error> => {
   expect(failure).toBeInstanceOf(Refusal);
   return failure as Error;
 };
+
+describe("done with uncommitted drift", () => {
+  test("whitespace-only changes warn, are restored, and the lane closes", async () => {
+    const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
+    writeFileSync(join(worktree, "base.txt"), "\tbase\n");
+    const warnings: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+      warnings.push(String(chunk));
+      return true;
+    });
+    try {
+      await done(d, "scenario");
+    } finally {
+      spy.mockRestore();
+    }
+    const warning = warnings.join("");
+    expect(warning).toContain("whitespace-only");
+    expect(warning).toContain("base.txt");
+    expect(store.lane("scenario")!.status).toBe("done");
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  test("a content change still refuses the close and keeps the worktree", async () => {
+    const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
+    writeFileSync(join(worktree, "base.txt"), "changed\n");
+
+    const failure = await refusalOf(d);
+    expect(failure.message).toContain("uncommitted changes");
+    expect(failure.message).toContain("base.txt");
+    expect(store.lane("scenario")!.status).toBe("ready");
+    expect(existsSync(worktree)).toBe(true);
+  });
+
+  test("a staged edit whose worktree change was undone refuses and keeps the index", async () => {
+    const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
+    writeFileSync(join(worktree, "base.txt"), "changed\n");
+    await git("-C", worktree, "add", "base.txt");
+    writeFileSync(join(worktree, "base.txt"), "base\n");
+    expect(await git("-C", worktree, "status", "--porcelain")).toBe("MM base.txt");
+
+    const failure = await refusalOf(d);
+    expect(failure.message).toContain("staged change in base.txt");
+    expect(store.lane("scenario")!.status).toBe("ready");
+    expect(existsSync(worktree)).toBe(true);
+    expect(await git("-C", worktree, "diff", "--cached", "--name-only")).toBe("base.txt");
+  });
+
+  test("a staged-only edit refuses and keeps the index", async () => {
+    const { d, store, worktree } = await fixture({ commit: false, keepWorktree: true });
+    writeFileSync(join(worktree, "base.txt"), "\tbase\n");
+    await git("-C", worktree, "add", "base.txt");
+
+    const failure = await refusalOf(d);
+    expect(failure.message).toContain("staged change in base.txt");
+    expect(store.lane("scenario")!.status).toBe("ready");
+    expect(await git("-C", worktree, "diff", "--cached", "--name-only")).toBe("base.txt");
+  });
+});
 
 describe("done without a worktree", () => {
   test("a surviving branch with post-review commits refuses even when the recorded tip is on main", async () => {
