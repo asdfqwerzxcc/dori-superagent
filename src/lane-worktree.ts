@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
+import { discardWhitespaceOnlyDrift } from "./lane-drift.ts";
 import { repoHead } from "./lane-repo.ts";
 import { Refusal } from "./refusal.ts";
 import type { ExecResult } from "./runtime/exec.ts";
@@ -102,9 +103,10 @@ export async function assertCleanWorktree(d: Deps, lane: Lane): Promise<void> {
   if (path === undefined) return;
   const st = await d.exec("git", ["-C", path, "status", "--porcelain"]);
   if (st.code !== 0) throw new Refusal(`cannot read lane ${lane.key} worktree ${path}: ${gitWhy(st)}`);
-  const dirty = st.stdout.trim();
-  if (dirty !== "")
-    throw new Refusal(`lane ${lane.key} worktree has uncommitted changes; commit or drop them first:\n${dirty}`);
+  const dirty = st.stdout.replace(/\s+$/, "");
+  if (dirty === "") return;
+  if (await discardWhitespaceOnlyDrift(d, lane, path, dirty)) return;
+  throw new Refusal(`lane ${lane.key} worktree has uncommitted changes; commit or drop them first:\n${dirty}`);
 }
 
 /** `unlock` on a tree that was never locked, or `remove` on one already gone, is success rather than a refusal. */
