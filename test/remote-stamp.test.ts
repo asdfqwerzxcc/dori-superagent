@@ -83,8 +83,8 @@ describe("duty on a remote lane whose screen is still", () => {
     expect(d.store.lane("remote-lane")!.status).toBe("waiting");
   });
 
-  test("a pane the hub cannot read never demotes on the still file stamp alone", async () => {
-    const { w, d, lane } = await remoteLane();
+  test("a still file stamp under an unreadable pane is no progress: the lane is not demoted but the lead hears BLIND once", async () => {
+    const { w, d, lane, lead } = await remoteLane();
     w.hc.knobs.execStdout = reader(() => "12:1760000000000");
     w.hc.knobs.readError = "unavailable";
     w.clock = lane.createdAt;
@@ -93,10 +93,17 @@ describe("duty on a remote lane whose screen is still", () => {
     clearRemoteFileCache();
     expect(await dutyTick(d)).toEqual([]);
     expect(d.store.lane("remote-lane")!.status).toBe("working");
+    const blind = lead.received.filter((m) => m.startsWith("[BLIND remote-lane]"));
+    expect(blind).toHaveLength(1);
+    expect(blind[0]).toContain("no moving file evidence");
+    w.clock = lane.createdAt + 3 * WORKING_STALE_MS;
+    clearRemoteFileCache();
+    await dutyTick(d);
+    expect(lead.received.filter((m) => m.startsWith("[BLIND remote-lane]"))).toHaveLength(1);
   });
 
   test("a pane the hub cannot read is not demoted while the file stamp still moves", async () => {
-    const { w, d, lane } = await remoteLane();
+    const { w, d, lane, lead } = await remoteLane();
     let stamp = "12:1760000000000";
     w.hc.knobs.execStdout = reader(() => stamp);
     w.hc.knobs.readError = "unavailable";
@@ -108,6 +115,7 @@ describe("duty on a remote lane whose screen is still", () => {
     expect(await dutyTick(d)).toEqual([]);
     expect(d.store.lane("remote-lane")!.status).toBe("working");
     expect(d.store.lane("remote-lane")!.watch?.files).toBe("14:1760001200000");
+    expect(lead.received.filter((m) => m.startsWith("[BLIND remote-lane]"))).toEqual([]);
   });
 
   test("a lane blind for the whole stale window tells the lead once instead of sitting silently", async () => {
@@ -122,7 +130,7 @@ describe("duty on a remote lane whose screen is still", () => {
     await dutyTick(d);
     const blind = lead.received.filter((m) => m.startsWith("[BLIND remote-lane]"));
     expect(blind).toHaveLength(1);
-    expect(blind[0]).toContain("no readable pane and no file evidence");
+    expect(blind[0]).toContain("no moving file evidence");
     expect(d.store.lane("remote-lane")!.status).toBe("working");
     w.clock = lane.createdAt + 3 * WORKING_STALE_MS;
     clearRemoteFileCache();

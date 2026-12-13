@@ -109,7 +109,7 @@ least one). LOW notes on a CLEAR review make the `CLEAR/NOTES` outcome; the merg
 never blocks and a HIGH or MEDIUM finding never clears. `prompts/review.md` and `prompts/review-lane.md` are the source
 of truth.
 
-The collector reads only the answer's last non-empty line, inside the last 80 lines of output: a reviewer that quotes
+The collector reads only the answer's last non-empty line: a reviewer that quotes
 its prompt or repeats an earlier verdict higher up is not read as answering with it, and a verdict with anything still
 under it is no answer at all (the reviewer is restarted once, then recorded failed). Both prompts end in
 `VERDICT: <CLEAR|BLOCK>` — a placeholder, never a finished verdict line — so an echo of the instructions cannot be

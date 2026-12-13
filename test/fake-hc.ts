@@ -3,7 +3,7 @@ import type { Exec, ExecResult } from "../src/runtime/exec.ts";
 import { echoTurn, omoPane } from "./fake-panes.ts";
 import { type FakeKnobs, type FakeTerminal, terminal } from "./fake-hc-terminal.ts";
 
-export type { FakeKnobs, FakeStatus, FakeTerminal } from "./fake-hc-terminal.ts";
+export type { FakeKnobs, FakeTerminal } from "./fake-hc-terminal.ts";
 export { terminal } from "./fake-hc-terminal.ts";
 
 const EXIT: Readonly<Record<string, number>> = {

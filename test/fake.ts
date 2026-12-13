@@ -10,7 +10,7 @@ import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
 import { isSandboxGit } from "./fake-sandbox-git.ts";
-import { echoTurn, omoPane, type Pane, paneScreen } from "./fake-panes.ts";
+import { echoTurn, omoPane, type Pane } from "./fake-panes.ts";
 import { herdrCall } from "./fake-herdr-exec.ts";
 import { recorderFor } from "./fake-usage.ts";
 import { tempDir } from "./temp-registry.ts";
@@ -18,7 +18,7 @@ import { tempDir } from "./temp-registry.ts";
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
 export type { Pane };
-export { echoTurn, omoPane, paneScreen };
+export { echoTurn, omoPane };
 
 export class World {
   panes = new Map<string, Pane>();

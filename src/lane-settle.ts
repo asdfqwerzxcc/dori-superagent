@@ -10,7 +10,8 @@ import type { Lane } from "./store-types.ts";
  * and an idle one is left alone, so its idle minutes still accumulate for the nudges. A pane whose screen could not be
  * read is doubt, not stillness: a still file stamp alone never demotes it, because the lane may be printing into a pane
  * the hub cannot read. `demotedAt` keeps the lane on the nudge/escalation path: only an agent that reported `waiting`
- * itself is left alone. A lane with neither a readable pane nor a file stamp is blind; one that stays blind for a whole
+ * itself is left alone. A lane with no evidence of movement is blind: either no readable pane and no file stamp at all,
+ * or an unreadable pane over a file stamp that stopped moving (a static stamp is not progress). One blind for a whole
  * stale window is a ghost a person has to look at, so the lead hears about it once.
  */
 export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, now: number): Promise<boolean> {
@@ -27,33 +28,39 @@ export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, n
   )
     return false;
   const next = nextWatch(current, seen, now);
-  if (next === undefined) {
-    // Nothing readable at all: no pane and no file stamp. Doubt is not stillness, but doubt forever cannot mask a ghost.
-    if (current.blindSince === undefined) {
-      current.blindSince = now;
+  // The stamp may be readable and still: under an unreadable pane that is no evidence of progress, so it opens the blind
+  // clock at the last movement rather than at the first blind pass.
+  const blind = seen.paneUnreadable === true && (next === undefined || !next.moved);
+  if (!blind) {
+    if (current.blindSince !== undefined) {
+      delete current.blindSince;
+      delete current.blindAlerted;
       d.store.saveLane(current);
-    } else if (current.blindAlerted !== true && now - current.blindSince >= WORKING_STALE_MS) {
-      const minutes = Math.floor((now - current.blindSince) / 60_000);
+    }
+  } else {
+    const since = current.blindSince ?? next?.watch.at ?? current.lastActivityAt;
+    if (current.blindSince === undefined) {
+      current.blindSince = since;
+      d.store.saveLane(current);
+    }
+    if (current.blindAlerted !== true && now - since >= WORKING_STALE_MS) {
+      const minutes = Math.floor((now - since) / 60_000);
       current.blindAlerted = true;
-      current.log.push({ at: now, kind: "stuck", text: `no readable pane or file evidence for ${minutes} min` });
+      current.log.push({ at: now, kind: "stuck", text: `no readable pane and no file move for ${minutes} min` });
       d.store.saveLane(current);
       await tellLead(
         d,
-        `[BLIND ${current.key}] no readable pane and no file evidence for ${minutes} min: the lane may be a ghost. ` +
-          `Check it, or drop it: dori done --drop ${current.key} --reason <text>`,
+        `[BLIND ${current.key}] no readable pane and no moving file evidence for ${minutes} min: the lane may be a ` +
+          `ghost. Check it, or drop it: dori done --drop ${current.key} --reason <text>`,
         "duty",
       );
     }
+  }
+  if (next === undefined) {
     if (!paneWorking) return false;
     current.lastActivityAt = now;
     d.store.saveLane(current);
     return false;
-  }
-  // Evidence is back: the blind clock starts over.
-  if (current.blindSince !== undefined) {
-    delete current.blindSince;
-    delete current.blindAlerted;
-    d.store.saveLane(current);
   }
   if (next.moved || current.watch === undefined) {
     current.watch = next.watch;

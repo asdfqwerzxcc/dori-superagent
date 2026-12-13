@@ -25,7 +25,7 @@ import {
   sweepReviewSandboxOrphans,
 } from "./review-sandbox.ts";
 import { summarizeReview } from "./review-text.ts";
-import { scanVerdicts, VERDICT_TAIL_LINES } from "./verdict.ts";
+import { scanVerdicts } from "./verdict.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
 import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
 import { saveReviewOutput, saveReviewReceiptText } from "./review-pr-receipt.ts";
@@ -181,7 +181,7 @@ export async function review(
     if (primary.kind === "timeout") throw timeoutError("primary reviewer", primary);
     const res = primary.result;
     keep("primary reviewer", [res.stdout, res.stderr].filter((text) => text.trim() !== "").join("\n"));
-    const scanFirst = scanVerdicts(res.stdout, VERDICT_TAIL_LINES);
+    const scanFirst = scanVerdicts(res.stdout);
     // A reviewer that cannot answer is a provider problem, not a verdict: retry once on the configured fallback so a
     // disabled or saturated primary never turns into a silent "no receipt" failure.
     const fallback = hook === undefined ? loadReviewSettings(d.store.root).fallbackModel : undefined;
@@ -199,7 +199,7 @@ export async function review(
     const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;
     const answered = retry ?? res;
     const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;
-    const scan = scanVerdicts(answered.stdout, VERDICT_TAIL_LINES);
+    const scan = scanVerdicts(answered.stdout);
     if (answered.code !== 0 || scan.kind !== "verdict") {
       const diagnostic = saveReviewOutput(d, pr.id, sha, out, "noverdict");
       const reason =

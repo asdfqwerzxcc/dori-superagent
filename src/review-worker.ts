@@ -10,7 +10,6 @@ import { Refusal } from "./refusal.ts";
 import { reviewIdleFromEnv, reviewTimeoutFromEnv } from "./review-exec.ts";
 import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
 import { ReviewNoVerdictError } from "./review-stopped.ts";
-import { VERDICT_TAIL_LINES } from "./verdict.ts";
 import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
@@ -144,7 +143,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
       if (!(e instanceof ReviewNoVerdictError)) throw e;
       // A reviewer that ends its turn without a verdict is restarted once, in a fresh process: a silence the first
       // pane never answered may be the pane, not the diff. A second silence is a failed review, never a pass.
-      onProgress(`dori: no verdict in the reviewer's last ${VERDICT_TAIL_LINES} lines; restarting the reviewer once`);
+      onProgress("dori: no verdict as the answer's last line; restarting the reviewer once");
       persist({ attempts: 2 });
       return run().catch((again: unknown) => {
         if (!(again instanceof ReviewNoVerdictError)) throw again;
