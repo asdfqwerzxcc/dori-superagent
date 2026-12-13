@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
+import { registerLiveSandbox, unregisterLiveSandbox } from "./review-sandbox-live.ts";
 import { linkNodeModules } from "./review-sandbox-link.ts";
 import { recordOrphan } from "./review-sandbox-orphans.ts";
 export { sweepReviewSandboxOrphans, unrecordedSandboxes } from "./review-sandbox-orphan-sweep.ts";
@@ -132,6 +133,7 @@ export function cleanupReviewSandbox(
   job: string,
   opts: ReviewSandboxCleanupOptions = {},
 ): ReviewSandboxCleanup {
+  unregisterLiveSandbox(root, dir);
   const link = join(dir, "repo", "node_modules");
   try {
     if (lstatSync(link).isSymbolicLink()) unlinkSync(link);
@@ -175,6 +177,7 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
   const parent = join(d.store.root, "review-sandbox");
   mkdirSync(parent, { recursive: true });
   const dir = mkdtempSync(join(parent, `${repo.replace("/", "__")}_${number}-`));
+  registerLiveSandbox(d.store.root, dir);
   const run = async (cmd: string, argv: readonly string[]): Promise<string> => {
     const r = await d.exec(cmd, argv);
     if (r.code !== 0) throw new Error(`${cmd} ${argv.join(" ")} failed: ${(r.stderr || r.stdout).trim()}`);

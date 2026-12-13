@@ -14,6 +14,7 @@ import {
   type ReviewTimeout,
 } from "./review-exec.ts";
 import { laneReview } from "./review-source.ts";
+import { unregisterLiveSandbox } from "./review-sandbox-live.ts";
 import { recordStoppedReview, ReviewNoVerdictError, ReviewTimeoutError } from "./review-stopped.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import {
@@ -225,6 +226,7 @@ export async function review(
   } finally {
     await waitForReviewerExit(d, reviewerPid);
     if (sandbox !== undefined) {
+      unregisterLiveSandbox(d.store.root, sandbox.dir);
       let cleanup: ReviewSandboxCleanup;
       try {
         cleanup =

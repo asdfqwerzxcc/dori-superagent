@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
+import { HOSTNAME } from "../src/process-identity.ts";
+import { liveSandboxes, registerLiveSandbox, unregisterLiveSandbox } from "../src/review-sandbox-live.ts";
+import { review } from "../src/review-pr.ts";
 import { writeRunJob } from "../src/review-run.ts";
 import { cleanupReviewSandbox, type ReviewSandboxCleanup } from "../src/review-sandbox.ts";
 import { runReviewJob } from "../src/review-worker.ts";
@@ -60,6 +63,61 @@ describe("background gate review sandbox cleanup", () => {
     const result = await captureIo(() => main(["review", "--sweep-sandboxes"], d));
     expect(result.out).toContain("unrecorded=0");
     expect(existsSync(live)).toBe(true);
+  });
+
+  test("a foreground review's sandbox survives --apply while its reviewer runs", async () => {
+    const { w, d } = setup();
+    gh(w);
+    let checked = false;
+    w.reviewer = async () => {
+      const dir = w.calls.at(-1)!.cwd!;
+      const applied = await captureIo(() => main(["review", "--sweep-sandboxes", "--apply"], d));
+      expect(applied.out).toContain("unrecorded=0");
+      expect(existsSync(dir)).toBe(true);
+      checked = true;
+      return { code: 0, stdout: "VERDICT: CLEAR" };
+    };
+    expect((await review(d, "o/r#9")).verdict).toBe("CLEAR");
+    expect(checked).toBe(true);
+    expect(liveSandboxes(d.store.root).size).toBe(0);
+  });
+
+  test("a released sandbox is sweepable again while a registered one is protected", async () => {
+    const { d } = setup();
+    const live = join(d.store.root, "review-sandbox", "o__r_8-live");
+    const leftover = join(d.store.root, "review-sandbox", "o__r_9-leftover");
+    mkdirSync(live, { recursive: true });
+    mkdirSync(leftover, { recursive: true });
+    registerLiveSandbox(d.store.root, live);
+
+    const dry = await captureIo(() => main(["review", "--sweep-sandboxes"], d));
+    expect(dry.out).toContain("unrecorded=1");
+    expect(dry.out).not.toContain(live);
+    expect(existsSync(live)).toBe(true);
+
+    unregisterLiveSandbox(d.store.root, live);
+    const applied = await captureIo(() => main(["review", "--sweep-sandboxes", "--apply"], d));
+    expect(applied.out).toContain("unrecorded=0");
+    expect(existsSync(live)).toBe(false);
+    expect(existsSync(leftover)).toBe(false);
+  });
+
+  test("a stale marker is noise: a missing sandbox or a dead owner stops protecting", async () => {
+    const { d } = setup();
+    const gone = join(d.store.root, "review-sandbox", "o__r_6-gone");
+    const dead = join(d.store.root, "review-sandbox", "o__r_7-dead");
+    const leftover = join(d.store.root, "review-sandbox", "o__r_9-leftover");
+    mkdirSync(dead, { recursive: true });
+    mkdirSync(leftover, { recursive: true });
+    registerLiveSandbox(d.store.root, gone);
+    registerLiveSandbox(d.store.root, dead, { pid: 999_999, host: HOSTNAME, startTime: null });
+
+    const dry = await captureIo(() => main(["review", "--sweep-sandboxes"], d));
+    expect(dry.code).toBe(1);
+    expect(dry.out).toContain("unrecorded=2");
+    expect(dry.out).toContain(dead);
+    expect(dry.out).not.toContain(gone);
+    expect(liveSandboxes(d.store.root).size).toBe(0);
   });
 
   test("cleanup failure leaves the verdict and job done, with a warning in the log", async () => {
