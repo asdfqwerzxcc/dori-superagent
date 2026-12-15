@@ -6,7 +6,9 @@ returns at once, and the worker records a PR receipt; its verdict is recorded as
 <key> --attest ...`. The foreground `dori review <owner/repo#N>` still runs one reviewer in the caller's process for a
 manual check. Both paths run the reviewer under the review ceiling's wall clock (2 hours; `DORI_REVIEW_TIMEOUT_MS`
 overrides it for one run) and stop a reviewer that emits no output for 30 minutes as `stalled` (`DORI_REVIEW_IDLE_MS`
-overrides it), while the reviewer itself keeps the review ceiling (2 hours or 250000 tokens, whichever comes first; the
+overrides it); a background review's worker acts sooner: 5 minutes of silence restarts the reviewer once, and a second
+silence fails the job with reason `silent`, so a live process that stopped printing is never waited on until the
+ceiling. The reviewer itself keeps the review ceiling (2 hours or 250000 tokens, whichever comes first; the
 constants live in `src/worker-limits.ts`): at the ceiling the reviewer stops at a safe point, lists what stayed
 unverified, and prints `VERDICT: BLOCK` when that could hide a HIGH or MEDIUM finding. The lane receipt schema is
 additive: `patchId`,

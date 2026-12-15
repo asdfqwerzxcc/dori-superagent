@@ -18,8 +18,11 @@ export class ReviewTimeoutError extends Error {
   }
 }
 
-/** A reviewer that finished a turn without a usable verdict: the one failure a restart may cure, so it is named. */
+/** A reviewer that finished a turn without a usable verdict: one of the two failures a restart may cure. */
 export class ReviewNoVerdictError extends Error {}
+
+/** A reviewer process that ended with a non-zero code: an abnormal exit, never a verdict and never a restart. */
+export class ReviewExitError extends Error {}
 
 export function stopSummary(name: string, out: ReviewTimeout, diagnostic: string | undefined): string {
   return [

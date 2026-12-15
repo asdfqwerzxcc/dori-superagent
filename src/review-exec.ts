@@ -18,6 +18,8 @@ const KILL_GRACE_MS = 250;
 export const REVIEW_CEILING_MS = REVIEW_CEILING.wallMinutes * 60_000;
 /** A reviewer that emits nothing for this long is stalled, not merely slow. */
 export const REVIEW_IDLE_MS = 30 * 60_000;
+/** A background reviewer's idle guard is capped here: its worker restarts one silent process instead of waiting. */
+export const REVIEW_SILENCE_MS = 5 * 60_000;
 /** setTimeout's ceiling: a larger delay is clamped to about 1 ms by the platform. */
 export const MAX_REVIEW_TIMEOUT_MS = 2_147_483_647;
 

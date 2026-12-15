@@ -34,6 +34,7 @@ describe("a reviewer that ends its turn without a verdict", () => {
     expect(done.attempts).toBe(2);
     expect(done.error).toContain("no verdict after 2 attempts");
     expect(done.error).toContain("no VERDICT line");
+    expect(done.failureReason).toBe("noverdict");
     expect(d.store.receipt("o/r#7", head)).toBeUndefined();
     expect(readFileSync(done.log, "utf8")).toContain("restarting the reviewer once");
   });
@@ -70,6 +71,7 @@ describe("a reviewer that ends its turn without a verdict", () => {
     expect(runs).toBe(1);
     expect(done.state).toBe("failed");
     expect(done.error).toContain("reviewer exited 9");
+    expect(done.failureReason).toBe("exit");
     expect(done.attempts).toBeUndefined();
   });
 });
