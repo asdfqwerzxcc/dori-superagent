@@ -117,7 +117,7 @@ nothing starts while free memory is under 10% or the 1-minute load is above the 
 
 ```
 RUNTIME herdr (from config)
-lead=w9:p1 duty=- home=C:\Users\USER\.dori
+lead=w9:p1 duty=supervised(pid=18000) home=C:\Users\USER\.dori
 STALE <role>=<ref>: pane not found          # only when roles.json names a dead pane
 SUPERVISED supervisor up pid=12836 hb=1s units=discord-gateway:4528@w9:p3,duty:18000@w9:p4,loop:19416@w9:p5,ensure-up:8368@w9:p6
 WATCHDOG up pid=5204 hb=0s
@@ -125,6 +125,12 @@ PLUGIN ensure-up up pid=8368 hb=2s
 PLUGIN update-check up pid=3140 hb=3s (next 04:00)
 PLUGIN discord-supervision up pid=9977 hb=4s
 ```
+
+`roles.json` holds fan refs only, so a home whose duty runs as a supervisor unit records no `duty` role. The duty
+column then names the unit that carries it: `duty=supervised(pid=18000)`, the same wording `dori up` prints, with the
+same pid the `SUPERVISED` line's `duty:` unit carries. A pane-mode home prints the recorded ref (`duty=w9:p4`), and
+`duty=-` means no supervisor is up, the duty unit's pid is dead, or no duty role and no duty unit exist — a duty that
+is genuinely not running, not a headless one.
 
 The supervisor is `up` only when its recorded pid is alive **and** its heartbeat is inside the 90 s window; the liveness
 read is kernel32 `OpenProcess` on Windows, so a status command never opens a console window. The watchdog

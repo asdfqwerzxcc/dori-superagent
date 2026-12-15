@@ -203,6 +203,19 @@ function runtimeLine(d: Deps): string {
 }
 
 /**
+ * The `duty` column. roles.json holds fan refs only, so a home whose duty runs as a supervisor unit records no duty
+ * role; printing `-` then reads as "duty is down" beside a SUPERVISED line that shows it up. The unit's live pid is
+ * printed in the same wording `dori up` uses; no supervisor, a dead unit or a missing unit record keeps `-`.
+ */
+const dutyText = (root: string, ref: SessionRef | undefined): string => {
+  if (ref !== undefined) return refText(ref);
+  const supervisor = supervisorHealth(root).find((h) => h.name === "supervisor");
+  if (supervisor?.alive !== true) return "-";
+  const unit = supervisor.units.find((u) => u.name === "duty");
+  return unit?.alive === true && unit.pid !== undefined ? `supervised(pid=${unit.pid})` : "-";
+};
+
+/**
  * Runtime, roles with their liveness, the supervised processes and their heartbeats, then the lanes. A role whose pane
  * is gone is printed as STALE, never silently accepted by the next send.
  */
@@ -210,7 +223,7 @@ export async function status(d: Deps, opts: LaneStatusOptions = {}): Promise<voi
   console.log(runtimeLine(d));
   const roles = d.store.roles();
   const show = (ref: SessionRef | undefined) => (ref ? refText(ref) : "-");
-  console.log(`lead=${show(roles.lead)} duty=${show(roles.duty)} home=${d.store.root}`);
+  console.log(`lead=${show(roles.lead)} duty=${dutyText(d.store.root, roles.duty)} home=${d.store.root}`);
   for (const [role, ref] of Object.entries(roles)) {
     if (ref === undefined) continue;
     try {
