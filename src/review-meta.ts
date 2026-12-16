@@ -98,7 +98,8 @@ export async function announceRun(d: Deps, job: ReviewRunJob): Promise<boolean> 
         `(job ${current.job}, ${elapsed}); record the lane receipt with dori review <lane-key> --attest --verdict ` +
         `CLEAR|BLOCK --reviewer <reviewer> --evidence <report>, then dori merge <lane-key>`
       : `[REVIEW ${current.pr}] failed after ${elapsed} (job ${current.job}` +
-        `${current.failureReason === undefined ? "" : `, reason ${current.failureReason}`}): ` +
+        `${current.failureReason === undefined ? "" : `, reason ${current.failureReason}`}` +
+        `${current.previousError === undefined ? "" : `, first attempt: ${current.previousError}`}): ` +
         `${current.error ?? "no reason given"}; ` +
         `${progressOf(current, d.now())}; ` +
         (current.diagnostic === undefined

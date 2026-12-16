@@ -60,6 +60,8 @@ export type ReviewRunJob = {
   readonly attempts?: number;
   readonly verdict?: "CLEAR" | "BLOCK";
   readonly error?: string;
+  /** The first attempt's error when a silent or verdict-less reviewer was restarted once. */
+  readonly previousError?: string;
   /** The kept partial-output file of a timeout, so a truncated row error still names it. */
   readonly diagnostic?: string;
   /** The reviewer process the worker started: a detached child the dead-worker drain can still stop. */
@@ -96,6 +98,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.lastLine) &&
     optionalString(job.sha) &&
     optionalString(job.error) &&
+    optionalString(job.previousError) &&
     optionalString(job.diagnostic) &&
     optionalNumber(job.reviewerPid) &&
     optionalNumber(job.attempts) &&

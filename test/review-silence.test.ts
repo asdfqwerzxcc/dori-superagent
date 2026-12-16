@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { REVIEW_SILENCE_MS } from "../src/review-exec.ts";
 import { readRunJob } from "../src/review-run.ts";
 import { startBackgroundReview } from "../src/review-start.ts";
 import { runReviewJob } from "../src/review-worker.ts";
@@ -133,5 +134,102 @@ describe("a reviewer whose output stops while its process stays alive", () => {
     expect(silent?.lastOutputAt).toBe(first?.lastOutputAt);
     release();
     expect((await running).state).toBe("done");
+  });
+});
+
+describe("the background silence window and the restart's edges", () => {
+  test("the idle guard defaults to 5 minutes, caps a longer DORI_REVIEW_IDLE_MS and honours a shorter one", async () => {
+    const { w, d } = setup();
+    gh(w);
+    w.reviewer = () => ({ code: 0, stdout: "VERDICT: CLEAR" });
+    const previous = process.env["DORI_REVIEW_IDLE_MS"];
+    try {
+      delete process.env["DORI_REVIEW_IDLE_MS"];
+      const byDefault = await runReviewJob(d, (await startBackgroundReview(d, "o/r#140")).job.job);
+      expect(byDefault.idleMs).toBe(REVIEW_SILENCE_MS);
+
+      process.env["DORI_REVIEW_IDLE_MS"] = String(30 * 60_000);
+      const longer = await runReviewJob(d, (await startBackgroundReview(d, "o/r#141")).job.job);
+      expect(longer.idleMs).toBe(REVIEW_SILENCE_MS);
+
+      process.env["DORI_REVIEW_IDLE_MS"] = "120000";
+      const shorter = await runReviewJob(d, (await startBackgroundReview(d, "o/r#142")).job.job);
+      expect(shorter.idleMs).toBe(120_000);
+    } finally {
+      if (previous === undefined) delete process.env["DORI_REVIEW_IDLE_MS"];
+      else process.env["DORI_REVIEW_IDLE_MS"] = previous;
+    }
+  });
+
+  test("a deadline on the restart keeps the timeout wording and the first attempt's error", async () => {
+    const { w, d } = setup();
+    gh(w);
+    let runs = 0;
+    w.reviewer = (_argv, options) => {
+      runs += 1;
+      if (runs === 1) {
+        options?.onStdout?.("review sandbox: no node_modules linked\n");
+        return stalled();
+      }
+      const beat = setInterval(() => options?.onStdout?.("working "), 15);
+      beat.unref?.();
+      return new Promise(() => {});
+    };
+    const started = await startBackgroundReview(d, "o/r#143");
+    const done = await runReviewJob(d, started.job.job, { timeoutMs: 700, idleMs: 60, progressMs: 10 });
+    expect(runs).toBe(2);
+    expect(done.state).toBe("failed");
+    expect(done.stopReason).toBe("timeout");
+    expect(done.failureReason).toBeUndefined();
+    expect(done.error).not.toContain("still silent");
+    expect(done.error).toMatch(/timed out|deadline/);
+    expect(done.previousError).toContain("stalled");
+    expect(done.previousError).toContain("no new output");
+    expect(done.attempts).toBe(2);
+  });
+
+  test("a verdict-less first attempt that then goes silent keeps both causes on the row", async () => {
+    const { w, d } = setup();
+    gh(w);
+    let runs = 0;
+    w.reviewer = (_argv, options) => {
+      runs += 1;
+      if (runs === 1) return { code: 0, stdout: "## Checklist\n- diff read" };
+      options?.onStdout?.("thinking\n");
+      return stalled();
+    };
+    const started = await startBackgroundReview(d, "o/r#144");
+    const done = await runReviewJob(d, started.job.job, { timeoutMs: 5_000, idleMs: 60, progressMs: 10 });
+    expect(runs).toBe(2);
+    expect(done.failureReason).toBe("silent");
+    expect(done.error).toContain("still silent after 2 attempts");
+    expect(done.previousError).toContain("no VERDICT line");
+    expect(done.attempts).toBe(2);
+  });
+
+  test("a stalled reviewer whose kill failed is not restarted", async () => {
+    const { w, d } = setup();
+    gh(w);
+    let runs = 0;
+    const deps: Deps = {
+      ...d,
+      exec: (cmd, argv, options) => {
+        if (cmd !== d.agentCmd) return d.exec(cmd, argv, options);
+        runs += 1;
+        options?.onSpawn?.({
+          kill: () => {
+            throw new Error("kill failed");
+          },
+        });
+        options?.onStdout?.("review sandbox: no node_modules linked\n");
+        return new Promise<never>(() => {});
+      },
+    };
+    const started = await startBackgroundReview(deps, "o/r#145");
+    const done = await runReviewJob(deps, started.job.job, { timeoutMs: 5_000, idleMs: 60, progressMs: 10 });
+    expect(runs).toBe(1);
+    expect(done.state).toBe("stopping");
+    expect(done.error).toContain("stalled");
+    expect(done.error).toContain("the kill failed");
   });
 });

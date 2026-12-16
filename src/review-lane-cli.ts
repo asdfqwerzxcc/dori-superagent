@@ -69,6 +69,7 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
         `${job.stopReason === undefined ? "" : ` stopReason=${job.stopReason}`}` +
         `${job.failureReason === undefined ? "" : ` reason=${job.failureReason}`}` +
         `${job.error === undefined ? "" : ` error=${job.error}`}` +
+        `${job.previousError === undefined ? "" : ` previous=${job.previousError}`}` +
         `${job.diagnostic === undefined ? "" : ` transcript=${job.diagnostic}`}`,
     );
     return job.state === "done" && job.verdict === "CLEAR" ? 0 : 1;

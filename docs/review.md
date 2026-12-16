@@ -117,13 +117,18 @@ under it is no answer at all (the reviewer is restarted once, then recorded fail
 `VERDICT: <CLEAR|BLOCK>` — a placeholder, never a finished verdict line — so an echo of the instructions cannot be
 mistaken for one, and the prompt says nothing may follow the verdict. When a reviewer finishes a turn with no usable
 verdict, the background worker restarts it once in a fresh process and reads the bottom of that run too; a second
-silence records the job as `failed` with `no verdict after 2 attempts` and writes no receipt, and `attempts: 2` stays on
-the job row. A reviewer that exits non-zero or is stopped at its deadline is not restarted: those are provider and guard
-failures, and they already have their own error.
+verdict-less turn records the job as `failed` with `no verdict after 2 attempts` and writes no receipt. A background
+reviewer whose output stops growing for 5 minutes is silent: the worker stops that process and restarts it once the
+same way, and a second silence records the job as `failed` with `still silent after 2 attempts` and a BLOCK receipt.
+Either restart leaves `attempts: 2` on the job row, with the first attempt's error in `previousError`. A reviewer that
+exits non-zero or is stopped at its deadline is not restarted: those are provider and guard failures, and they already
+have their own error. A failed row also carries `failureReason`: `silent` for a second silence, `exit` for a non-zero
+exit, `noverdict` for a second verdict-less turn; a deadline stop stays in `stopReason`.
 
 `state/reviews/jobs/<job>.json` holds the job (`starting`, `running`, `done`, `failed`), the worker pid and start time,
-the last output line, the bytes captured, the total deadline (`deadlineMs`, `deadlineAt`), the 30-minute idle guard, the
-heartbeat, the verdict or failure and the final `stopReason` (`verdict`, `timeout`, `stalled` or `killed`); the tab is
+the last output line, the bytes captured, the total deadline (`deadlineMs`, `deadlineAt`), the idle guard (`idleMs`, at
+most 5 minutes for a background job), the heartbeat, the verdict or failure, `failureReason` and `previousError` on a
+failed row, and the final `stopReason` (`verdict`, `timeout`, `stalled` or `killed`); the tab is
 recorded separately in `<job>.session`, so the start cannot overwrite the worker's first row. The worker rewrites the row every 30 seconds and
 on every output burst; `state/reviews/<job>.log` keeps the full output and is created `0600`. `dori review --list`
 prints the active and recent rows (with its deadline, remaining budget, bytes, last-output age and `stopReason`) and
@@ -139,8 +144,10 @@ a HIGH at the top of a long transcript is not lost.
 
 The reviewer process is bounded: `dori review` (foreground and background alike) kills it at the review ceiling's wall
 clock, 2 hours (`DORI_REVIEW_TIMEOUT_MS` raises or lowers it for one run), stops it as `stalled` when it emits no output
-for 30 minutes (`DORI_REVIEW_IDLE_MS` overrides that), and writes one progress line every 30 seconds naming the total
-deadline, the remaining budget, the bytes captured and the age of the last output. A stopped background job is `failed`
+for 30 minutes in the foreground (`DORI_REVIEW_IDLE_MS` overrides that) or for 5 minutes in the background (a shorter
+`DORI_REVIEW_IDLE_MS` still wins, and the worker restarts the reviewer once instead of waiting), and writes one progress
+line every 30 seconds naming the total deadline, the remaining budget, the bytes captured and the age of the last
+output. A background job stopped for good is `failed`
 with its `stopReason` (`timeout`, `stalled` or `killed`) and the progress line stays in its row and log; `dori review
 --list` shows the same fields for a live row and the failure notice carries them. The foreground command exits non-zero
 with the same reason. A stop is never a verdict and never CLEAR: the captured output is kept in

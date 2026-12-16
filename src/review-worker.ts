@@ -37,15 +37,23 @@ export type RunReviewOptions = {
   readonly cleanupSandbox?: (root: string, dir: string, job: string) => ReviewSandboxCleanup;
 };
 
-/** The two failures a fresh process can cure: a reviewer that went silent, and a turn that ended without a verdict. */
+/**
+ * The two failures a fresh process can cure: a reviewer that went silent, and a turn that ended without a verdict. A
+ * silent reviewer is restarted only once its process is confirmed stopped (killed, exited, or never reported), so a
+ * kill that failed stays on the stopping path instead of starting a second reviewer beside a live one.
+ */
 const restartable = (e: unknown): boolean =>
-  e instanceof ReviewNoVerdictError || (e instanceof ReviewTimeoutError && e.outcome.stopReason === "stalled");
+  e instanceof ReviewNoVerdictError ||
+  (e instanceof ReviewTimeoutError &&
+    e.outcome.stopReason === "stalled" &&
+    (e.outcome.killed || e.outcome.exited || !e.outcome.reported));
 
-/** The second failure keeps the first attempt in its message, so the row explains why the reviewer was restarted. */
+/** A second failure keeps the "2 attempts" wording only for the two failures a restart cures; the first attempt is
+ * kept on the row as `previousError`. A deadline timeout on attempt 2 keeps its own wording. */
 const afterRestart = (e: unknown): unknown =>
   e instanceof ReviewNoVerdictError
     ? new ReviewNoVerdictError(`no verdict after 2 attempts: ${firstLine(e)}`)
-    : e instanceof ReviewTimeoutError
+    : e instanceof ReviewTimeoutError && e.outcome.stopReason === "stalled"
       ? new ReviewTimeoutError(`still silent after 2 attempts: ${firstLine(e)}`, e.diagnostic, e.outcome)
       : e;
 
@@ -163,8 +171,9 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
         ...(opts.cleanupSandbox === undefined ? {} : { cleanupSandbox: opts.cleanupSandbox }),
       });
     // One restart, in a fresh process, for a reviewer that went silent or ended without a verdict: the first pane may
-    // be the problem, not the diff. A second failure of either kind is a failed review, never a pass. The restart runs
-    // on what is left of the whole deadline, so two attempts never outlive the ceiling one attempt was given.
+    // be the problem, not the diff. A second failure of either kind is a failed review, never a pass; its error keeps
+    // the second attempt and the row's previousError keeps the first. The restart runs on what is left of the whole
+    // deadline, so two attempts never outlive the ceiling one attempt was given.
     const runWithRestart = async (attempt: number): Promise<{ verdict: "CLEAR" | "BLOCK"; sha: string }> => {
       try {
         return await run(Math.max(0, deadlineAtReal - Date.now()));
@@ -176,7 +185,7 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
             ? `no new output for ${duration(e.outcome.lastOutputAgeMs)}`
             : "no verdict as the answer's last line";
         onProgress(`dori: ${silence}; restarting the reviewer once`);
-        persist({ attempts: 2 });
+        persist({ attempts: 2, previousError: firstLine(e) });
         return runWithRestart(2);
       }
     };
