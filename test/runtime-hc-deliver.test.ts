@@ -131,4 +131,18 @@ describe("deliver", () => {
     expect(out.detail).not.toContain("secret text");
     expect(String(out.failure instanceof Error ? out.failure.message : out.failure)).not.toContain("secret text");
   });
+
+  test("doubt: an unreadable tree refuses delivery without typing", async () => {
+    const { fake, rt } = rig({ t1: terminal() }, {}, "linux", async () => undefined);
+    expect(await rt.deliver(T1, "secret text")).toEqual({ kind: "no-agent" });
+    expect(fake.calls.some((c) => c[0] === "send")).toBe(false);
+  });
+
+  test("remote terminal: a local childless shell at its pid never rewrites the remote probe", async () => {
+    const { fake, rt } = rig({ "mac/t1": terminal() }, {}, "linux", async () => [{ pid: 900, exe: "powershell.exe" }]);
+    const remote = { runtime: "hc", id: "mac/t1" } as const;
+    expect((await rt.probe(remote)).liveness).toBeUndefined();
+    expect((await rt.deliver(remote, "x")).kind).toBe("delivered");
+    expect(fake.calls.some((c) => c[0] === "send")).toBe(true);
+  });
 });

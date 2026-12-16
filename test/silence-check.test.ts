@@ -5,6 +5,7 @@ import {
   alertText,
   checkSilence,
   decide,
+  leadProbeAlive,
   readSilenceState,
   rungFor,
   silenceStatePath,
@@ -184,5 +185,59 @@ describe("silence-check tick", () => {
     });
     expect(delivered).toEqual([]);
     expect(logs[0]).toContain("SILENCE_CHECK state unreadable");
+  });
+});
+
+describe("silence-check while the lead is unproven", () => {
+  test("a dead lead holds at most one alert per channel and never advances the rung", async () => {
+    const home = homeWithState();
+    const delivered: string[] = [];
+    const messages = [human("100", "2026-11-15T16:00:00.000Z")];
+    const dead: SilenceIo = { ...ioWith(messages, delivered), leadAlive: async () => false };
+    const ctx = { home, now: () => NOW, log: () => {} };
+    expect(await checkSilence(ctx, dead)).toMatchObject({ alerts: 0, held: 1, cleared: 0 });
+    expect(delivered).toEqual([]);
+    expect(readSilenceState(home)).toEqual({ c1: { messageId: "100", rung: 41, held: true } });
+    expect(await checkSilence(ctx, dead)).toMatchObject({ alerts: 0, held: 0 });
+    expect(delivered).toEqual([]);
+    const alive: SilenceIo = { ...ioWith(messages, delivered), leadAlive: async () => true };
+    expect(await checkSilence(ctx, alive)).toMatchObject({ alerts: 1, held: 0 });
+    expect(delivered).toHaveLength(1);
+    expect(readSilenceState(home)).toEqual({ c1: { messageId: "100", rung: 41 } });
+    expect(await checkSilence(ctx, alive)).toMatchObject({ alerts: 0 });
+    expect(delivered).toHaveLength(1);
+    messages.push(bot("200", "2026-11-16T12:05:00.000Z"));
+    expect(await checkSilence(ctx, alive)).toMatchObject({ cleared: 1 });
+    expect(readSilenceState(home)).toEqual({});
+  });
+
+  test("a revived lead resumes the 5/15/30 ladder", async () => {
+    const home = homeWithState();
+    const delivered: string[] = [];
+    const messages = [human("100", "2026-11-16T11:54:00.000Z")];
+    let now = NOW;
+    const ctx = { home, now: () => now, log: () => {} };
+    const dead: SilenceIo = { ...ioWith(messages, delivered), leadAlive: async () => false };
+    const alive: SilenceIo = { ...ioWith(messages, delivered), leadAlive: async () => true };
+    expect(await checkSilence(ctx, dead)).toMatchObject({ held: 1 });
+    expect(await checkSilence(ctx, alive)).toMatchObject({ alerts: 1 });
+    expect(delivered).toHaveLength(1);
+    now += 10 * 60_000;
+    expect(await checkSilence(ctx, alive)).toMatchObject({ alerts: 1 });
+    expect(delivered).toHaveLength(2);
+    expect(readSilenceState(home)).toEqual({ c1: { messageId: "100", rung: 2 } });
+  });
+
+  test("absent, shell, gone, unknown and doubt are not alive; idle and working are", () => {
+    expect(
+      [
+        { status: "absent" },
+        { status: "shell" },
+        { status: "gone" },
+        { status: "unknown" },
+        { status: "idle", liveness: "doubt" },
+      ].map(leadProbeAlive),
+    ).toEqual([false, false, false, false, false]);
+    expect([{ status: "idle", liveness: "alive" }, { status: "working" }].map(leadProbeAlive)).toEqual([true, true]);
   });
 });

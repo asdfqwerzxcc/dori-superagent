@@ -1,24 +1,32 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shq } from "./delivery.ts";
+import { ensureDutyForUp, notifyDutyLead } from "./duty-agent.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { leadRestartBusy } from "./lead-restart-busy.ts";
+import {
+  clearLeadSession,
+  pointerSessionFor,
+  readLeadSession,
+  recordOpenedLeadSession,
+  resolveLeadSession,
+  resolveResumeSession,
+  writeLeadSession,
+} from "./lead-session.ts";
 import { LEAD_ENV, leadCheck, reviveLeadInPane } from "./lead-revive.ts";
 import { leadStarting, markLeadStarting, clearLeadStarting } from "./lead-starting.ts";
 import { loopArgs, readLoopCaps } from "./loop-caps.ts";
+import { buildLeadCommand } from "./lead-swap-target.ts";
 import { refText } from "./refs.ts";
-import { reviewRunLines } from "./review-drain.ts";
+import { adoptPointerLead } from "./lead-adopt.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
-import { RuntimeChoiceError } from "./runtime/select.ts";
-import { laneStatusLines, type LaneStatusOptions } from "./status-scan.ts";
 import { superviseHome, type SupervisedState } from "./supervise-home.ts";
-import { pluginLines, enabledPluginNames } from "./plugins/state.ts";
+import { enabledPluginNames } from "./plugins/state.ts";
 import { CORE_UNITS, formatEnsureUp, formatSupervised, supervisorHealth } from "./supervisors.ts";
 import { formatUnitPlacement } from "./unit-placement.ts";
 import { unitMode } from "./supervisors/unit-mode.ts";
 import { CEILING_VARS } from "./worker-limits.ts";
-import { scanWorktrees } from "./worktrees.ts";
 
 /** True when the supervisor itself is up; its units, and the loops, are then supervised. */
 const supervisorAlive = (root: string): boolean =>
@@ -77,7 +85,7 @@ const ensureLine = (state: SupervisedState): string =>
  * this home's group. When the loops are supervised, their panes are not opened and the stale loop roles are dropped.
  */
 export async function up(d: Deps, cwd: string, retireOld = false): Promise<void> {
-  const previous = d.store.roles().lead;
+  const previous = d.store.roles().lead ?? (await adoptPointerLead(d));
   if (leadRestartBusy(d.store.root)) {
     // The kill -> shell -> relaunch window is legitimate: a second lead here would split the conversation.
     await supervise(d, !supervisorsAlive(d.store.root));
@@ -87,12 +95,27 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   const units = unitMode(d.store.root);
   const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
   // A live lead owns the human conversation: opening a second workspace and duty would split it and orphan this one.
-  const check = !retireOld && previous !== undefined ? await leadCheck(d, previous) : undefined;
+  const check = previous !== undefined ? await leadCheck(d, previous) : undefined;
   const liveness = check?.liveness;
-  if (previous !== undefined && (liveness === "alive" || liveness === "unverified")) {
-    if (liveness === "alive") clearLeadStarting(d.store.root);
+  // r2/r5: an unreadable tree or a refused probe is unverified. The old agent may still be appending to its transcript,
+  // so no second lead is opened and no transcript is shared until the pane is proven shell/gone.
+  if (previous !== undefined && (liveness === "doubt" || liveness === "unverified")) {
+    const state = await supervise(d, !supervisorsAlive(d.store.root));
+    if (previous !== undefined && supervisorAlive(d.store.root)) {
+      await ensureDutyForUp(d, previous, cwd, agent, true);
+    }
+    const why = liveness === "doubt" ? "its pane's process tree is unreadable" : "its pane did not answer the probe";
+    console.log(`UP lead unverified (${why}); keeping ${refText(previous)} units=${units}`);
+    showUnitPlacement(d, state, units);
+    return;
+  }
+  if (!retireOld && previous !== undefined && liveness === "alive") {
+    clearLeadStarting(d.store.root);
     // A dead supervisor or watchdog is what this path must start; a live one is left exactly as it is.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
+    if (supervisorAlive(d.store.root)) {
+      await ensureDutyForUp(d, previous, cwd, agent, true);
+    }
     console.log(`UP lead ${liveness}; ensuring units only (lead=${refText(previous)}) units=${units}`);
     showUnitPlacement(d, state, units);
     return;
@@ -105,18 +128,42 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   }
   // D2: a pane whose TUI exited still exists, and herdr may keep calling it `working`. It is typed into only at a proven
   // empty prompt, once ever, with the snapshot confirmed 300 ms later; anything unproven is replaced below.
-  if (previous !== undefined && liveness === "shell" && (await reviveLeadInPane(d, previous, agent("lead.md"), cwd))) {
+  if (
+    !retireOld &&
+    previous !== undefined &&
+    liveness === "shell" &&
+    (await reviveLeadInPane(d, previous, agent("lead.md"), cwd))
+  ) {
     const state = await supervise(d, !supervisorsAlive(d.store.root));
+    if (supervisorAlive(d.store.root)) {
+      await ensureDutyForUp(d, previous, cwd, agent, true);
+    } else {
+      const duty = d.store.roles().duty;
+      if (duty !== undefined) notifyDutyLead(d, duty, previous, cwd, false);
+    }
     console.log(`UP lead revived in ${refText(previous)} (no agent in the pane); units=${units}`);
     showUnitPlacement(d, state, units);
     return;
   }
-  // Doubt (an unreadable snapshot) is never typed into either, and never reported as a live lead: the incident's own
-  // steady state was exactly that doubt, so it opens a new lead like a proven dead one.
-  if (liveness === "doubt") console.log("UP lead unproven (its pane's process tree is unreadable); opening a new lead");
+  // Doubt never reaches here: it kept the registered lead above.
   const caps = readLoopCaps(d.store.root);
   const rt = d.runtimes.default;
   const env = { DORI_HOME: d.store.root };
+  // r2: a replacement lead resumes the conversation whose transcript is known (-session), never a blank one. A live
+  // lead replaced with --retire-old is the one exception: two agents must not append to the same transcript.
+  const sharesLiveTranscript = retireOld && liveness === "alive";
+  const resume = sharesLiveTranscript ? undefined : resolveResumeSession(d.store.root, previous, cwd, { now: d.now() });
+  const exclude = sharesLiveTranscript
+    ? [
+        readLeadSession(d.store.root)?.session,
+        previous === undefined ? undefined : resolveLeadSession(d.store.root, previous, cwd, { now: d.now() }),
+      ].filter((path): path is string => path !== undefined)
+    : [];
+  const openedAt = d.now();
+  const leadCommand =
+    resume === undefined
+      ? agent("lead.md")
+      : buildLeadCommand(d.agentCmd, resume, renderPrompt(d, "lead.md"), process.platform);
   markLeadStarting(d.store.root);
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
   let lead: SessionRef;
@@ -124,13 +171,24 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     lead = await openSession(
       rt,
       { name: "dori", role: "lead", container: "workspace-root", cwd, env: LEAD_ENV, group: groupId(d.store.root) },
-      agent("lead.md"),
+      leadCommand,
     );
     d.store.setRole("lead", lead);
   } catch (e) {
     clearLeadStarting(d.store.root);
     throw e;
   }
+  if (resume === undefined) {
+    const recorded = await recordOpenedLeadSession(d.store.root, lead, cwd, openedAt, {
+      now: d.now(),
+      ...(d.sleep === undefined ? {} : { sleep: d.sleep }),
+      ...(exclude.length === 0 ? {} : { exclude }),
+    });
+    if (recorded === undefined && sharesLiveTranscript) clearLeadSession(d.store.root);
+  } else {
+    writeLeadSession(d.store.root, lead, resume, d.now());
+  }
+  const dutyLeadSession = sharesLiveTranscript ? (pointerSessionFor(d.store.root, lead) ?? null) : undefined;
   const group = lead.group;
   const inGroup = group === undefined ? {} : { group };
   const retire = async () => {
@@ -150,11 +208,12 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     const supervisor = supervisorHealth(d.store.root).find((h) => h.name === "supervisor");
     const unit = supervisor?.units.find((u) => u.name === "duty");
     const dutyUnit = unit === undefined ? "restarting" : `pid=${unit.pid}${unit.alive ? "" : "(dead)"}`;
-    console.log(`UP loops are supervised; not opening a second duty (duty=${dutyUnit})`);
+    const duty = await ensureDutyForUp(d, lead, cwd, agent, true, true, dutyLeadSession);
+    console.log(`UP loops are supervised; duty=${refText(duty.ref)} (duty-loop=supervised(${dutyUnit}))`);
     // The supervisor runs the loops; a dead watchdog beside it is still this path's to start.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
     console.log(
-      `UP runtime=${rt.kind} lead=${refText(lead)} duty=supervised(${dutyUnit}) loops=supervised ensure-up=${ensureLine(state)} units=${units}`,
+      `UP runtime=${rt.kind} lead=${refText(lead)} duty=${refText(duty.ref)} duty-loop=supervised(${dutyUnit}) loops=supervised ensure-up=${ensureLine(state)} units=${units}`,
     );
     for (const line of formatSupervised(state.health)) console.log(line);
     showUnitPlacement(d, state, units);
@@ -162,15 +221,10 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     await retire();
     return;
   }
-  const duty = await openSession(
-    rt,
-    { name: "duty", role: "duty", container: "tab", cwd, env, ...inGroup },
-    agent("duty.md"),
-  );
-  d.store.setRole("duty", duty);
+  const duty = await ensureDutyForUp(d, lead, cwd, agent, false, false, dutyLeadSession);
   const loop = await openSession(
     rt,
-    { name: "duty-loop", role: "duty-loop", container: "split-below", near: duty, cwd, env, ...inGroup },
+    { name: "duty-loop", role: "duty-loop", container: "split-below", near: duty.ref, cwd, env, ...inGroup },
     `${d.doriCmd} duty --interval 60`,
   );
   d.store.setRole("duty-loop", loop);
@@ -185,62 +239,10 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   // Pane mode: the loops are this command's children, so a supervisor must not be started beside them.
   const state = await supervise(d, false);
   console.log(
-    `UP runtime=${rt.kind} lead=${refText(lead)} duty=${refText(duty)} loop=${refText(loop)} hourly=${refText(hourly)} home=${d.store.root} units=${units}`,
+    `UP runtime=${rt.kind} lead=${refText(lead)} duty=${refText(duty.ref)} loop=${refText(loop)} hourly=${refText(hourly)} home=${d.store.root} units=${units}`,
   );
   console.log(formatEnsureUp(state.ensureUp, state.off));
   await retire();
 }
 
-/** The runtime line first (a runtime that cannot be chosen is shown, not thrown; a bad setting still throws). */
-function runtimeLine(d: Deps): string {
-  try {
-    const c = d.choice();
-    return `RUNTIME ${c.kind} (from ${c.source})`;
-  } catch (e) {
-    if (e instanceof RuntimeChoiceError) return `RUNTIME unset: ${e.message}`;
-    throw e;
-  }
-}
-
-/**
- * The `duty` column. roles.json holds fan refs only, so a home whose duty runs as a supervisor unit records no duty
- * role; printing `-` then reads as "duty is down" beside a SUPERVISED line that shows it up. The unit's live pid is
- * printed in the same wording `dori up` uses; no supervisor, a dead unit or a missing unit record keeps `-`.
- */
-const dutyText = (root: string, ref: SessionRef | undefined): string => {
-  if (ref !== undefined) return refText(ref);
-  const supervisor = supervisorHealth(root).find((h) => h.name === "supervisor");
-  if (supervisor?.alive !== true) return "-";
-  const unit = supervisor.units.find((u) => u.name === "duty");
-  return unit?.alive === true && unit.pid !== undefined ? `supervised(pid=${unit.pid})` : "-";
-};
-
-/**
- * Runtime, roles with their liveness, the supervised processes and their heartbeats, then the lanes. A role whose pane
- * is gone is printed as STALE, never silently accepted by the next send.
- */
-export async function status(d: Deps, opts: LaneStatusOptions = {}): Promise<void> {
-  console.log(runtimeLine(d));
-  const roles = d.store.roles();
-  const show = (ref: SessionRef | undefined) => (ref ? refText(ref) : "-");
-  console.log(`lead=${show(roles.lead)} duty=${dutyText(d.store.root, roles.duty)} home=${d.store.root}`);
-  for (const [role, ref] of Object.entries(roles)) {
-    if (ref === undefined) continue;
-    try {
-      const { status: st } = await d.runtimes.for(ref).probe(ref);
-      if (st === "gone") console.log(`STALE ${role}=${refText(ref)}: pane not found`);
-    } catch {
-      console.log(`UNVERIFIED ${role}=${refText(ref)}: its runtime did not answer`);
-    }
-  }
-  for (const line of formatSupervised(supervisorHealth(d.store.root))) console.log(line);
-  for (const line of pluginLines(d.store.root)) console.log(line);
-  for (const line of await laneStatusLines(d, d.store.lanes(), opts)) console.log(line);
-  for (const line of reviewRunLines(d)) console.log(line);
-  try {
-    const { orphans } = await scanWorktrees(d, { dirty: false });
-    if (orphans > 0) console.log(`WORKTREES ${orphans} orphan`);
-  } catch {
-    // The lane table has already printed; a broken worktree root must not hide it.
-  }
-}
+export { status } from "./cli-status.ts";

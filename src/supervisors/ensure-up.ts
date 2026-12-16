@@ -27,7 +27,7 @@ export function leadRef(home: string): SessionRef | undefined {
 }
 
 /**
- * One read of the registered lead: its status word and, on herdr, the process-tree verdict behind it (D2). A thrown
+ * One read of the registered lead: its status word and the process-tree verdict behind it (D2). A thrown
  * probe is the caller's doubt, never evidence that the lead is down. `tree` is the snapshot the probe reads; tests pass
  * their own.
  */
@@ -47,7 +47,9 @@ export async function leadStatus(
   const ref = leadRef(home);
   if (ref === undefined) return { status: "absent" };
   const rt =
-    ref.runtime === "hc" ? new HcRuntime(exec) : new HerdrRuntime(exec, session, tree === undefined ? {} : { tree });
+    ref.runtime === "hc"
+      ? new HcRuntime(exec, tree === undefined ? {} : { tree })
+      : new HerdrRuntime(exec, session, tree === undefined ? {} : { tree });
   const probe = await settleProbe(() => rt.probe(ref), sleep);
   return { status: probe.status, ...(probe.liveness === undefined ? {} : { liveness: probe.liveness }) };
 }

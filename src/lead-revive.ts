@@ -6,6 +6,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, writeSync }
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { clearLeadStarting, markLeadStarting } from "./lead-starting.ts";
+import { clearLeadSession, resolveLeadSession, writeLeadSession } from "./lead-session.ts";
 import { quoteArg } from "./lead-swap-target.ts";
 import { emptyPrompt, type PaneLiveness } from "./runtime/pane-liveness.ts";
 import { SCREEN_LINES } from "./runtime/screen.ts";
@@ -108,13 +109,26 @@ export async function settleProbe<T extends { readonly liveness?: PaneLiveness }
  * keeps its cwd, so a revived pane would otherwise start where the human last moved it, without the non-blocking-turn
  * default the original `dori up` set; PowerShell is herdr's shell on Windows, and POSIX shells take `env`.
  */
-export function reviveCommand(agent: string, cwd: string, platform: NodeJS.Platform = process.platform): string {
+function withSession(agent: string, session: string | undefined, platform: NodeJS.Platform): string {
+  if (session === undefined) return agent;
+  const flag = `--session ${quoteArg(session, platform)}`;
+  const at = agent.indexOf(" --append-system-prompt");
+  return at < 0 ? `${agent} ${flag}` : `${agent.slice(0, at)} ${flag}${agent.slice(at)}`;
+}
+
+export function reviveCommand(
+  agent: string,
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+  session?: string,
+): string {
+  const command = withSession(agent, session, platform);
   const env = Object.entries(LEAD_ENV);
   if (platform === "win32") {
     const sets = env.map(([k, v]) => `$env:${k} = '${v}'`).join("; ");
-    return `Set-Location -LiteralPath ${quoteArg(cwd, platform)}; ${sets}; ${agent}`;
+    return `Set-Location -LiteralPath ${quoteArg(cwd, platform)}; ${sets}; ${command}`;
   }
-  return `cd ${quoteArg(cwd, platform)} && env ${env.map(([k, v]) => `${k}=${v}`).join(" ")} ${agent}`;
+  return `cd ${quoteArg(cwd, platform)} && env ${env.map(([k, v]) => `${k}=${v}`).join(" ")} ${command}`;
 }
 
 /**
@@ -151,13 +165,17 @@ export async function reviveLeadInPane(d: Deps, ref: SessionRef, agent: string, 
   const proven = await provenPane(d, ref);
   if (proven === undefined) return false;
   if (!claimLeadRevive(d.store.root, pane)) return false;
+  const cwd = proven.cwd ?? fallbackCwd;
+  const session = resolveLeadSession(d.store.root, ref, cwd, { now: d.now() });
   markLeadStarting(d.store.root);
   try {
-    await d.runtimes.for(ref).start(ref, reviveCommand(agent, proven.cwd ?? fallbackCwd));
+    await d.runtimes.for(ref).start(ref, reviveCommand(agent, cwd, process.platform, session));
   } catch (e) {
     clearLeadStarting(d.store.root);
     throw e;
   }
+  if (session === undefined) clearLeadSession(d.store.root);
+  else writeLeadSession(d.store.root, ref, session, d.now());
   return true;
 }
 

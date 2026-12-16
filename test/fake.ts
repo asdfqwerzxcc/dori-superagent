@@ -38,12 +38,15 @@ export class World {
   /** Every `pane read` fails (exit 1): a pane whose screen cannot be read at all. */
   readFails = false;
   /**
-   * The OS process tree a herdr probe reads (D2). The default is a live pane — a shell (100) with one agent child (101),
-   * matching the default process-info — so a test that models a dead TUI or an unreadable host sets this explicitly.
+   * The OS process tree a probe reads (D2). The default is live: a herdr pane shell (100) with its agent child (101),
+   * plus the fake hc terminal's root (900) and child (901), so one World serves both runtimes. A test that models a
+   * dead TUI or an unreadable host sets this explicitly.
    */
   tree: ProcNode[] | undefined = [
     { pid: 100, exe: "powershell.exe" },
     { pid: 101, parent: 100, exe: "omo.exe" },
+    { pid: 900, exe: "powershell.exe" },
+    { pid: 901, parent: 900, exe: "omo.exe" },
   ];
   /** The provider the probe takes; it reads `tree` at call time, so a test can switch it inside one case. */
   treeProvider = async (): Promise<readonly ProcNode[] | undefined> => this.tree;
@@ -139,7 +142,7 @@ export class World {
       store: new Store(tempDir("dori-test-")),
       runtimes: new Runtimes(kind, (k) =>
         k === "hc"
-          ? new HcRuntime(this.exec, { ...quiet, log: () => {} })
+          ? new HcRuntime(this.exec, { ...quiet, log: () => {}, tree: this.treeProvider })
           : new HerdrRuntime(this.exec, "", { ...quiet, tree: this.treeProvider }),
       ),
       choice: () => ({ kind, source: "config" }),

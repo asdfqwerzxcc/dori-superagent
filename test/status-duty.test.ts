@@ -16,14 +16,15 @@ const roleLine = async (d: ReturnType<World["deps"]>): Promise<string> => {
 };
 
 describe("dori status: the duty column", () => {
-  test("no duty role and a live supervised duty unit: supervised(pid=), never `-`", async () => {
+  test("no duty agent and a live supervised duty loop: duty=- and duty-loop=supervised(pid=)", async () => {
     const w = new World();
     const d = w.deps();
     beat(d.store.root, "supervisor-heartbeat");
     supervisorRecord(d.store.root, ["duty"]);
     const line = await roleLine(d);
-    expect(line).toContain(`duty=supervised(pid=${process.pid})`);
-    expect(line).not.toContain("duty=-");
+    expect(line).toContain("duty=-");
+    expect(line).toContain(`duty-loop=supervised(pid=${process.pid})`);
+    expect(line).not.toContain("duty=supervised");
     const { out } = await captureIo(async () => {
       await status(d);
       return 0;
@@ -67,5 +68,20 @@ describe("dori status: the duty column", () => {
       return 0;
     });
     expect(out).not.toContain("STALE duty=");
+  });
+
+  test("a stale duty agent is cleared while its supervised loop stays named", async () => {
+    const w = new World();
+    const d = w.deps();
+    beat(d.store.root, "supervisor-heartbeat");
+    supervisorRecord(d.store.root, ["duty"]);
+    d.store.setRole("duty", href("w1:p9"));
+    const { out } = await captureIo(async () => {
+      await status(d);
+      return 0;
+    });
+    expect(out).toContain("STALE duty=w1:p9: pane not found; cleared role");
+    expect(out).toContain("duty=-");
+    expect(out).toContain(`duty-loop=supervised(pid=${process.pid})`);
   });
 });

@@ -32,7 +32,7 @@ export type SessionRef = {
 export type AgentStatus = "idle" | "working" | "blocked" | "error" | "done" | "unknown" | "shell" | "gone";
 export type AgentIdentity = { readonly agent?: string; readonly pgid?: number };
 export type ForegroundProcess = { readonly name: string; readonly argv: readonly string[]; readonly pid?: number };
-/** One snapshot: status, identity, foreground and discovery data together (submitTyped compares all of them; deliver re-reads them). `rootPid`: the session's root process (herdr process_info.shell_pid, hc terminal pid). `liveness`: the runtime's own process-tree verdict (D2, herdr only); only `alive` lets text be typed. */
+/** One snapshot: status, identity, foreground and discovery data together (submitTyped compares all of them; deliver re-reads them). `rootPid`: the session's root process (herdr process_info.shell_pid, hc terminal pid). `liveness`: the runtime's own process-tree verdict (D2); only `alive` lets text be typed. */
 export type Probe = {
   readonly status: AgentStatus;
   readonly agent?: string;
@@ -109,6 +109,8 @@ export interface SessionRuntime {
   create(spec: CreateSpec): Promise<SessionRef>;
   /** herdr: `pane run <id> <command>`. hc: `send <id> <command>` into the shell (no --if: a shell reports no status). */
   start(ref: SessionRef, command: string): Promise<void>;
+  /** herdr: rename the tab/pane title so a lost role can adopt the live session; hc labels are fixed at creation. */
+  rename?(ref: SessionRef, name: string): Promise<void>;
   list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]>;
   /** hc only: every terminal the core records, finished ones included (a sweep tells a finished terminal's shell from a live one). */
   terminals?(): Promise<readonly TerminalRecord[]>;

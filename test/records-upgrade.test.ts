@@ -63,7 +63,10 @@ describe("records written before runtimes existed (IS-3)", () => {
   });
 
   test("dori status shows the old lane as w1:p3 beside a herdr runtime column, the way it prints roles", async () => {
-    const { d } = oldHome();
+    const { w, d } = oldHome();
+    // r4 makes status reconcile stale roles; live panes keep this test about the old lane records.
+    w.addPane("w1:p1", "idle");
+    w.addPane("w1:p2", "idle");
     const { out } = await captureIo(async () => {
       await status(d);
       return 0;

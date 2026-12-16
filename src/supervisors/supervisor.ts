@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -10,21 +9,19 @@ import { isPluginEnabled, removePluginRecord, writePluginRecord } from "../plugi
 import { waitDutyFree } from "../duty-instance.ts";
 import { claimSupervisor, killTree } from "../supervisor-run.ts";
 import { processStartTimeMs } from "../process-liveness.ts";
-import { pidAlive, stateDir, writeSupervisorRecord, type UnitRecord } from "../supervisors.ts";
+import { cliOutsideInstalled, pidAlive, stateDir, writeSupervisorRecord, type UnitRecord } from "../supervisors.ts";
 import { CORE_UNITS, unitSpecs, type Unit } from "./core-units.ts";
+import { runHeadlessUnit } from "./headless-unit.ts";
+import { placementNotes } from "./placement-notes.ts";
 import { unitPaneLayer } from "./unit-mode.ts";
 import type { PaneUnit, PlacedUnit } from "./panes.ts";
 import { runPluginUnit } from "./plugins.ts";
 import { spawnPluginChild } from "./plugin-spawn.ts";
 import { paneCommand, runUnitInPane } from "./units.ts";
 import { DEFAULT_MAX_LANES, DEFAULT_MAX_STARTS, readLoopCaps, type LoopCaps } from "../loop-caps.ts";
-const RESTART_MS = 5_000;
 const BEAT_MS = 30_000;
-
 const ORDER: readonly string[] = [...CORE_UNITS, ...PLUGINS.map((p) => p.name)];
-
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /**
  * One supervisor for every long-lived child, each a separate process: a pane in `dori-ops` when a runtime answers, else
  * the same headless child. Output: `SUPERVISED <event>` lines and a record plus beat every 30 s.
@@ -40,26 +37,46 @@ export async function runSupervisor(): Promise<never> {
     loops: createWriteStream(join(state, "loops.log"), { flags: "a" }),
     supervisor: createWriteStream(join(state, "supervisor.log"), { flags: "a" }),
   };
+  let writeNow: () => void = () => {};
+  const notes = placementNotes(() => writeNow());
   const stamp = () => new Date().toISOString().slice(11, 19);
   const log = (line: string) => {
+    notes.log(line);
     const text = `${stamp()} ${line}\n`;
     logs.supervisor.write(text);
     process.stdout.write(text);
   };
-
   const refusal = claimSupervisor(home, state);
   if (refusal !== undefined) {
     log(`SUPERVISOR_EXIT ${refusal}`);
     process.exit(0);
   }
+  const warning = cliOutsideInstalled(cli);
+  if (warning !== undefined) log(warning);
   await startLegacyCleanup(home, log);
   const units = new Map<string, UnitRecord>();
   const pluginStarted = new Map<string, number>();
   const startedOf = (pid: number): number => processStartTimeMs(pid) ?? Date.now();
-  const list = (): UnitRecord[] => ORDER.map((name) => units.get(name)).filter((u): u is UnitRecord => u !== undefined);
+  const list = (): UnitRecord[] =>
+    ORDER.map((name) => units.get(name))
+      .filter((u): u is UnitRecord => u !== undefined)
+      .map((u) => {
+        const fallback = notes.fallback(u.name);
+        return fallback === undefined ? u : { ...u, fallback };
+      });
   const startedAt = Date.now();
-  const write = () =>
-    writeSupervisorRecord(home, { name: "supervisor", pid: process.pid, startedAt, units: list(), at: Date.now() });
+  const write = () => {
+    const panesUnavailable = notes.panesUnavailable();
+    writeSupervisorRecord(home, {
+      name: "supervisor",
+      pid: process.pid,
+      startedAt,
+      units: list(),
+      ...(panesUnavailable === undefined ? {} : { panesUnavailable }),
+      at: Date.now(),
+    });
+  };
+  writeNow = write;
   const beat = () => {
     const at = new Date().toISOString();
     try {
@@ -76,7 +93,6 @@ export async function runSupervisor(): Promise<never> {
   };
   beat();
   setInterval(beat, BEAT_MS).unref();
-
   let loopCaps: LoopCaps = {};
   try {
     loopCaps = readLoopCaps(home);
@@ -86,7 +102,6 @@ export async function runSupervisor(): Promise<never> {
       `SUPERVISED loop_caps_invalid reason=${e.message.split("\n")[0] ?? ""} defaults=${DEFAULT_MAX_LANES}/${DEFAULT_MAX_STARTS}`,
     );
   }
-
   const panes = await unitPaneLayer({ home, env: process.env, log, sleep });
   const paneUnit = (name: string, entry: string, args: readonly string[]): PaneUnit => ({
     name,
@@ -94,36 +109,24 @@ export async function runSupervisor(): Promise<never> {
     marker: [entry, ...args],
     program: process.execPath,
   });
-
   const specs: readonly Unit[] = unitSpecs(cli, loopCaps);
-
-  const runHeadless = async (spec: Unit): Promise<never> => {
-    for (;;) {
-      const child = spawn(process.execPath, [spec.entry(home, cli), ...spec.args], {
-        stdio: ["ignore", "pipe", "pipe"],
-        cwd: home,
-        windowsHide: true,
-        env: { ...process.env, DORI_HOME: home, DORI_VERIFY_PROMPT: "1" },
-      });
-      const pid = child.pid;
-      if (pid !== undefined) {
+  const runHeadless = (spec: Unit): Promise<never> =>
+    runHeadlessUnit({
+      home,
+      cli,
+      spec,
+      logStream: logs[spec.log],
+      onStart: (pid) => {
         units.set(spec.name, { name: spec.name, pid, at: Date.now(), startedAt: startedOf(pid) });
         write();
-      }
-      const emit = (chunk: Buffer) => logs[spec.log].write(chunk);
-      child.stdout?.on("data", emit);
-      child.stderr?.on("data", emit);
-      const code = await new Promise<number | null>((resolve) => {
-        child.on("exit", (c) => resolve(c));
-        child.on("error", () => resolve(null));
-      });
-      units.delete(spec.name);
-      write();
-      log(`SUPERVISED ${spec.name}_exit code=${code}`);
-      await sleep(RESTART_MS);
-    }
-  };
-
+      },
+      onExit: () => {
+        units.delete(spec.name);
+        write();
+      },
+      log,
+      sleep,
+    });
   const unplace =
     (name: string) =>
     (placed: PlacedUnit | undefined): void => {
@@ -145,10 +148,10 @@ export async function runSupervisor(): Promise<never> {
   const pluginStart =
     (name: string) =>
     (pid: number, pane?: string): void => {
-      const at = Date.now();
-      const began = startedOf(pid);
+      const [at, began] = [Date.now(), startedOf(pid)];
       pluginStarted.set(name, began);
       units.set(name, { name, pid, at, startedAt: began, ...(pane === undefined ? {} : { pane }) });
+      if (pane !== undefined) notes.clear(name);
       writePluginRecord(home, { name, pid, startedAt: began, at });
       write();
     };
@@ -158,7 +161,6 @@ export async function runSupervisor(): Promise<never> {
     removePluginRecord(home, name);
     write();
   };
-
   for (const plugin of PLUGINS) {
     const enabled = () => isPluginEnabled(home, plugin.name);
     const headless = () =>
@@ -191,7 +193,6 @@ export async function runSupervisor(): Promise<never> {
       sleep,
     });
   }
-
   const startCore = (spec: Unit): void => {
     const headless = () => runHeadless(spec);
     if (panes === undefined) {
@@ -211,6 +212,7 @@ export async function runSupervisor(): Promise<never> {
       close: (pane) => panes.units.close(pane),
       headless,
       onStart: (placed) => {
+        notes.clear(spec.name);
         units.set(spec.name, {
           name: spec.name,
           pid: placed.pid,
@@ -230,7 +232,6 @@ export async function runSupervisor(): Promise<never> {
       sleep,
     });
   };
-
   log(`SUPERVISED ready units=${ORDER.join(",")} cli=${cli} ppid=${process.ppid}`);
   for (const spec of specs) {
     if (spec.name !== "duty") {
@@ -246,5 +247,4 @@ export async function runSupervisor(): Promise<never> {
   await new Promise<never>(() => {});
   throw new Error("unreachable");
 }
-
 if (import.meta.main) await runSupervisor();

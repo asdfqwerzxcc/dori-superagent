@@ -14,7 +14,7 @@ const oneLine = (e: unknown): string =>
     .slice(0, 160);
 
 const NO_CAUGHT: CatchUpCounts = { channels: 0, fetched: 0, delivered: 0, skipped: 0 };
-const NO_SILENCE: SilenceCounts = { channels: 0, alerts: 0, cleared: 0, errors: 0 };
+const NO_SILENCE: SilenceCounts = { channels: 0, alerts: 0, cleared: 0, held: 0, errors: 0 };
 
 /** A step that outlives one heartbeat is hung: the tick reports it and runs the next one instead of waiting forever. */
 export const STEP_TIMEOUT_MS = 30_000;

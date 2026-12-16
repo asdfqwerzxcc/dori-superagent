@@ -1,6 +1,6 @@
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { readJson, writeJson } from "../json-file.ts";
+import { readSilenceState, writeSilenceState, type RungMark, type SilenceState } from "./silence-state.ts";
+export { readSilenceState, silenceStatePath } from "./silence-state.ts";
 import {
   discordGet,
   newerSnowflake,
@@ -10,6 +10,7 @@ import {
   type DiscordMessage,
 } from "./discord.ts";
 import type { PluginCtx } from "./plugin.ts";
+import { leadStatus } from "../supervisors/ensure-up.ts";
 
 // A person's Discord message that no bot has answered is a lead problem, not a chat problem: the lead's turn may be
 // held by a child, its child may be stuck, its prompt may never have arrived, or the socket catch-up may have missed the
@@ -20,9 +21,6 @@ const LIMIT = 20;
 const FIRST_MINUTES = 5;
 const SECOND_MINUTES = 15;
 const REPEAT_MINUTES = 30;
-
-export type RungMark = { readonly messageId: string; readonly rung: number };
-export type SilenceState = Record<string, RungMark>;
 
 export type SilenceDecision =
   | { readonly kind: "none" }
@@ -68,7 +66,7 @@ export function decide(messages: readonly DiscordMessage[], now: number, alerted
   if (!Number.isFinite(at)) return { kind: "none" };
   const minutes = (now - at) / 60_000;
   const rung = rungFor(minutes);
-  const already = alerted?.messageId === human.id ? alerted.rung : 0;
+  const already = alerted?.messageId === human.id && alerted.held !== true ? alerted.rung : 0;
   if (rung === 0 || rung <= already) return { kind: "none" };
   return {
     kind: "alert",
@@ -93,34 +91,23 @@ export const alertText = (channel: string, decision: Extract<SilenceDecision, { 
     "check now: 1) turn blocked on a child 2) child stuck 3) prompt never delivered 4) gateway catch-up missed it",
   ].join("\n");
 
-export const silenceStatePath = (home: string): string => join(home, "state", "silence-check.json");
-
-/** Throws on an unreadable file so the tick can log it and skip, instead of silently repeating an alert. */
-export function readSilenceState(home: string): SilenceState {
-  const raw = readJson<unknown>(silenceStatePath(home));
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const state: SilenceState = {};
-  for (const [channel, value] of Object.entries(raw as Record<string, unknown>)) {
-    const mark = value as { messageId?: unknown; rung?: unknown };
-    if (typeof mark.messageId === "string" && Number.isInteger(mark.rung) && (mark.rung as number) > 0)
-      state[channel] = { messageId: mark.messageId, rung: mark.rung as number };
-  }
-  return state;
-}
-
-export function writeSilenceState(home: string, state: SilenceState): void {
-  mkdirSync(join(home, "state"), { recursive: true });
-  writeJson(silenceStatePath(home), state);
-}
-
 export type SilenceIo = {
   readonly token: (home: string) => string | undefined;
   readonly channels: (home: string) => readonly string[];
   readonly fetchMessages: (channel: string, token: string) => Promise<readonly DiscordMessage[] | null>;
   readonly deliver: (home: string, text: string) => Promise<void>;
+  readonly leadAlive?: (home: string) => Promise<boolean>;
 };
 
 const cliPath = (): string => join(import.meta.dir, "..", "cli.ts");
+
+/** r5: only a probe that proves an agent in front counts as alive; absent, shell, gone and doubt are unproven. */
+export const leadProbeAlive = (probe: { readonly status: string; readonly liveness?: string }): boolean =>
+  probe.status !== "absent" &&
+  probe.status !== "gone" &&
+  probe.status !== "shell" &&
+  probe.status !== "unknown" &&
+  probe.liveness !== "doubt";
 
 /**
  * `dori send lead` is the same inbox duty flushes: a blocked lead keeps the alert in its queue, and a lead that is
@@ -145,6 +132,13 @@ const liveIo: SilenceIo = {
   fetchMessages: (channel, token) =>
     discordGet<DiscordMessage[]>(`/channels/${channel}/messages?limit=${LIMIT}`, token),
   deliver: deliverLead,
+  leadAlive: async (home) => {
+    try {
+      return leadProbeAlive(await leadStatus(home));
+    } catch {
+      return false;
+    }
+  },
 };
 
 const oneLine = (e: unknown): string =>
@@ -156,6 +150,7 @@ export type SilenceCounts = {
   readonly channels: number;
   readonly alerts: number;
   readonly cleared: number;
+  readonly held: number;
   readonly errors: number;
 };
 
@@ -164,7 +159,7 @@ export async function checkSilence(
   ctx: Pick<PluginCtx, "home" | "now" | "log">,
   io: SilenceIo = liveIo,
 ): Promise<SilenceCounts> {
-  const counts = { channels: 0, alerts: 0, cleared: 0, errors: 0 };
+  const counts = { channels: 0, alerts: 0, cleared: 0, held: 0, errors: 0 };
   const token = io.token(ctx.home);
   if (token === undefined || token === "") {
     ctx.log("SILENCE_CHECK no token");
@@ -182,6 +177,12 @@ export async function checkSilence(
   counts.channels = channels.length;
   const watched = new Set(channels);
   let dirty = false;
+  let alive = true;
+  try {
+    alive = await (io.leadAlive ?? (async () => true))(ctx.home);
+  } catch {
+    alive = false;
+  }
   for (const channel of Object.keys(state)) {
     if (!watched.has(channel)) {
       delete state[channel];
@@ -206,6 +207,15 @@ export async function checkSilence(
         continue;
       }
       if (decision.kind !== "alert") continue;
+      if (!alive) {
+        const mark = state[channel];
+        if (mark?.messageId === decision.messageId && mark.held === true) continue;
+        state[channel] = { messageId: decision.messageId, rung: decision.rung, held: true };
+        dirty = true;
+        counts.held += 1;
+        ctx.log(`SILENCE_CHECK held ch=${channel} msg=${decision.messageId} rung=${decision.rung} lead=unproven`);
+        continue;
+      }
       await io.deliver(ctx.home, alertText(channel, decision));
       state[channel] = { messageId: decision.messageId, rung: decision.rung };
       dirty = true;

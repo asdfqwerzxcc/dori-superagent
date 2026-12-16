@@ -1,4 +1,5 @@
 import type { Exec } from "../exec.ts";
+import type { PaneTree } from "../pane-liveness.ts";
 import type { AgentStatus, DeliverOptions, DeliverOutcome, Key } from "../types.ts";
 import { hcCall, isKind } from "./exec.ts";
 import { type HcProbe, probe, probeWithWord } from "./probe.ts";
@@ -9,9 +10,9 @@ const scrub = (message: string, text: string): string => (text === "" ? message 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The status after hc refused a compare-and-send; a failed re-read is reported as unknown. */
-async function statusNow(exec: Exec, id: string): Promise<AgentStatus> {
+async function statusNow(exec: Exec, id: string, tree?: PaneTree): Promise<AgentStatus> {
   try {
-    return (await probe(exec, id)).status;
+    return (await probe(exec, id, tree === undefined ? {} : { tree })).status;
   } catch {
     return "unknown";
   }
@@ -29,17 +30,21 @@ export async function deliver(
   id: string,
   text: string,
   opts: DeliverOptions = {},
+  tree?: PaneTree,
 ): Promise<DeliverOutcome> {
   const { when = "idle", force = false } = opts;
   let probed: HcProbe;
   try {
-    probed = await probeWithWord(exec, id);
+    probed = await probeWithWord(exec, id, tree === undefined ? {} : { tree });
   } catch (e) {
     process.stderr.write(`dori: hc get ${id} failed (${messageOf(e)}); holding delivery\n`);
     return { kind: "not-ready", status: "unknown" };
   }
   const before = probed.probe;
   if (before.status === "gone" || before.shellInFront) return { kind: "no-agent" };
+  // A remote hc terminal's pid is not in this host's process tree, so its liveness is unprovable here; keep the
+  // status/screen gate for it and enforce the tree gate only where the snapshot can name the pane's root.
+  if (!id.includes("/") && before.liveness !== undefined && before.liveness !== "alive") return { kind: "no-agent" };
   if (!force && (before.status === "blocked" || before.status === "error"))
     return { kind: "not-ready", status: before.status };
   // A terminal that has never reported a usable word (status null: an editor, a program without OSC 7501) used to get
@@ -65,7 +70,7 @@ export async function deliver(
     result = await hcCall(exec, argv, { redact: text });
   } catch (e) {
     if (isKind(e, "blocked")) return { kind: "not-ready", status: "blocked" };
-    if (isKind(e, "status_mismatch")) return { kind: "not-ready", status: await statusNow(exec, id) };
+    if (isKind(e, "status_mismatch")) return { kind: "not-ready", status: await statusNow(exec, id, tree) };
     if (isKind(e, "not_found", "finished")) return { kind: "no-agent" };
     const detail = scrub(
       e instanceof Error && "reason" in e && typeof e.reason === "string" ? e.reason : messageOf(e),

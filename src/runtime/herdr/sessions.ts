@@ -82,6 +82,12 @@ export async function start(cli: HerdrCli, paneId: string, command: string): Pro
   await cli.call(["pane", "run", paneId, command]);
 }
 
+/** The tab label is cosmetic; the pane title is what a later duplicate check can match. */
+export async function rename(cli: HerdrCli, ref: SessionRef, name: string): Promise<void> {
+  if (ref.container !== undefined) await cli.call(["tab", "rename", ref.container, name]).catch(() => undefined);
+  await cli.call(["pane", "rename", ref.id, name]);
+}
+
 /** `pane list`, keeping only the panes of one workspace when a group is given. */
 export async function list(cli: HerdrCli, group: string | undefined): Promise<readonly SessionInfo[]> {
   const panes = (await cli.call(["pane", "list"]))["panes"];

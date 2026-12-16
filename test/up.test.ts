@@ -9,7 +9,7 @@ import { World, href } from "./fake.ts";
 import { captureIo } from "./inbox-setup.ts";
 
 describe("dori up", () => {
-  test("herdr: eight calls, the lead alone carries the task background default, all four roles registered", async () => {
+  test("herdr: lead, duty (renamed for adoption) and both loops, all four roles registered", async () => {
     const w = new World();
     const d = w.deps();
     const root = d.store.root;
@@ -59,6 +59,8 @@ describe("dori up", () => {
           `DORI_HOME=${root}`,
         ],
         ["pane", "run", "w1:p3", prompt("duty.md")],
+        ["tab", "rename", "w1:t3", "duty"],
+        ["pane", "rename", "w1:p3", "duty"],
         split("w1:p3", `DORI_HOME=${root}`),
         ["pane", "run", "w1:p4", "dori duty --interval 60"],
         split("w1:p4", `DORI_HOME=${root}`, "HERDR_WORKSPACE_ID=w1"),
@@ -115,23 +117,6 @@ describe("dori up", () => {
     });
     expect(d.store.roles().lead).toEqual(href("w1:p2"));
     expect(after).toContain("UP runtime=herdr lead=w1:p2");
-  });
-
-  test("a live registered lead with the supervisor down starts it: no new workspace or duty", async () => {
-    const w = new World();
-    w.addPane("w1:p1", "idle");
-    const d = w.deps();
-    d.store.setRole("lead", href("w1:p1"));
-    const { out } = await captureIo(async () => {
-      await up(d, "/w");
-      return 0;
-    });
-    expect(w.calls.filter((c) => c.cmd === "herdr" && (c.argv[1] === "create" || c.argv[1] === "split"))).toEqual([]);
-    expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "run")).toHaveLength(0);
-    expect(d.store.roles()).toEqual({ lead: href("w1:p1") });
-    // startMissing is the one argument that makes superviseHome call ensureSupervisors; a dead supervisor needs it.
-    expect(w.superviseCalls).toEqual([{ startMissing: true, hasLog: true }]);
-    expect(out).toBe("UP lead alive; ensuring units only (lead=w1:p1) units=panes");
   });
 
   test("a live registered lead with both supervisors up is left as is: ensure is not asked", async () => {

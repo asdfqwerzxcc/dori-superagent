@@ -5,12 +5,14 @@ import { type Args, one, parse } from "./cli-args.ts";
 import { defaultDeps, type Deps } from "./harness.ts";
 import { clearLeadRestartBusy, leadRestartTtl, markLeadRestartBusy } from "./lead-restart-busy.ts";
 import { clearLeadStarting } from "./lead-starting.ts";
+import { pointerSessionFor, writeLeadSession } from "./lead-session.ts";
 import { listAllProcesses } from "./lead-process-list.ts";
 import { launchOutOfTree, type LeadSwapPlan, swapWorkerArgv, swapWorkerEnv } from "./lead-swap-detach.ts";
 import { readRuntimeBuild } from "./lead-swap-target.ts";
 import { runLeadSwap, type LeadSwapResult } from "./lead-swap.ts";
 import { pidAlive } from "./process-liveness.ts";
 import { refFromText, refText } from "./refs.ts";
+import type { SessionRef } from "./runtime/types.ts";
 import { Refusal } from "./refusal.ts";
 
 function appendLog(path: string, line: string): void {
@@ -51,6 +53,13 @@ async function waitForGo(
   } catch {
     return { result: "go", warning: "LEADSWAP WARN go file not removed" };
   }
+}
+
+/** A restarted lead owns the transcript the swap resumed; a failed or dry run writes nothing. */
+export function recordLeadRestart(home: string, lead: SessionRef, result: LeadSwapResult): void {
+  if (result.outcome !== "restarted") return;
+  clearLeadStarting(home);
+  if (result.session !== undefined) writeLeadSession(home, lead, result.session, Date.now());
 }
 
 export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promise<number> {
@@ -151,11 +160,13 @@ export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promis
             });
           };
     let result: LeadSwapResult | undefined;
+    const pointer = pointerSessionFor(home, lead);
     try {
       result = await runLeadSwap({
         pane: lead,
         agentCmd: d.agentCmd,
         ...(session === undefined ? {} : { session }),
+        ...(pointer === undefined ? {} : { pointer }),
         ...(promptPath === undefined ? {} : { promptPath }),
         sessionsRoot,
         dryRun,
@@ -199,7 +210,7 @@ export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promis
         clearLeadRestartBusy(home, parentBusyToken);
       } else if (result?.outcome !== "delegated") clearLeadRestartBusy(home, busyToken);
     }
-    if (result.outcome === "restarted") clearLeadStarting(home);
+    if (result.outcome === "restarted") recordLeadRestart(home, lead, result);
     return result.code;
   } catch (e) {
     if (worker && parentBusyToken !== undefined) clearLeadRestartBusy(home, parentBusyToken);

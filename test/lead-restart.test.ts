@@ -5,11 +5,12 @@ import { main } from "../src/cli.ts";
 import { runLeadSwap } from "../src/lead-swap.ts";
 import type { LeadSwapPlan } from "../src/lead-swap-detach.ts";
 import { buildLeadCommand } from "../src/lead-swap-target.ts";
+import { writeLeadSession } from "../src/lead-session.ts";
 import { World, href } from "./fake.ts";
 import { captureStdout, engineLine, options, promptText, rowsFor, scratch } from "./lead-restart-setup.ts";
 
 describe("dori lead-restart", () => {
-  test("dry-run finds the ensure-up lead by the pane's process tree and kills nothing", async () => {
+  test("dry-run uses the lead-session pointer when no --session or argv session exists", async () => {
     const w = new World();
     const d = w.deps();
     const pane = w.addPane("w1:p1", "idle");
@@ -21,6 +22,7 @@ describe("dori lead-restart", () => {
     writeFileSync(prompt, promptText);
     const session = join(d.store.root, "lead-session.jsonl");
     writeFileSync(session, '{"type":"session"}\n');
+    writeLeadSession(d.store.root, href("w1:p1"), session);
     const rows = rowsFor(prompt);
     w.reviewer = async (argv) => {
       if (argv[0] === "--version") return { code: 0, stdout: `${engineLine}\n`, stderr: "" };
@@ -38,7 +40,7 @@ describe("dori lead-restart", () => {
       }
       return { code: 1, stdout: "", stderr: `unexpected ${argv.join(" ")}` };
     };
-    const r = await captureStdout(() => main(["lead-restart", "--dry-run", "--session", session], d));
+    const r = await captureStdout(() => main(["lead-restart", "--dry-run"], d));
     expect(r.code).toBe(0);
     expect(r.out).toContain("LEADSWAP dry-run pane=w1:p1");
     expect(r.out).toContain("target=26976");

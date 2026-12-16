@@ -17,7 +17,7 @@ import type {
 import { deliver, keys, type Sleep, submitTyped, typeIntoShell } from "./deliver.ts";
 import { HerdrCli } from "./exec.ts";
 import { probe } from "./probe.ts";
-import { close, create, createGroup, type Env, list, self, start } from "./sessions.ts";
+import { close, create, createGroup, type Env, list, rename, self, start } from "./sessions.ts";
 
 export type { Sleep } from "./deliver.ts";
 export { HerdrError } from "./exec.ts";
@@ -58,6 +58,10 @@ export class HerdrRuntime implements SessionRuntime {
 
   start(ref: SessionRef, command: string): Promise<void> {
     return start(this.cli, ref.id, command);
+  }
+
+  rename(ref: SessionRef, name: string): Promise<void> {
+    return rename(this.cli, ref, name);
   }
 
   list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]> {
