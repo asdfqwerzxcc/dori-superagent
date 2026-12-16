@@ -152,4 +152,18 @@ describe("a replacement lead follows the session pointer", () => {
     expect(leadRun(w)).toBe("");
     expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p1", session });
   });
+
+  test("a pointer-named live pane is adopted when roles.lead is absent", async () => {
+    const w = new World();
+    w.addPane("w1:p5", "idle");
+    const d = w.deps();
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    writeLeadSession(d.store.root, href("w1:p5"), session);
+    d.store.clearRole("lead");
+    const { out } = await run(d);
+    expect(out).toContain("UP lead adopted w1:p5 from the session pointer");
+    expect(d.store.roles().lead).toEqual(href("w1:p5"));
+    expect(leadRun(w)).toBe("");
+  });
 });

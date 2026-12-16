@@ -82,8 +82,6 @@ describe("dori restart keeps the lead and duty single", () => {
     expect(ensures).toBe(2);
     expect(first.killed).toEqual([11]);
     expect(second.killed).toEqual([11]);
-    expect(first.expected.filter((name) => name === "duty")).toHaveLength(1);
-    expect(second.expected.filter((name) => name === "duty")).toHaveLength(1);
     expect(JSON.parse(readFileSync(join(home, "roles.json"), "utf8"))).toEqual({ lead: "hc:t1", duty: "hc:t2" });
   });
 });

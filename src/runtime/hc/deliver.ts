@@ -10,9 +10,9 @@ const scrub = (message: string, text: string): string => (text === "" ? message 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The status after hc refused a compare-and-send; a failed re-read is reported as unknown. */
-async function statusNow(exec: Exec, id: string): Promise<AgentStatus> {
+async function statusNow(exec: Exec, id: string, tree?: PaneTree): Promise<AgentStatus> {
   try {
-    return (await probe(exec, id)).status;
+    return (await probe(exec, id, tree === undefined ? {} : { tree })).status;
   } catch {
     return "unknown";
   }
@@ -70,7 +70,7 @@ export async function deliver(
     result = await hcCall(exec, argv, { redact: text });
   } catch (e) {
     if (isKind(e, "blocked")) return { kind: "not-ready", status: "blocked" };
-    if (isKind(e, "status_mismatch")) return { kind: "not-ready", status: await statusNow(exec, id) };
+    if (isKind(e, "status_mismatch")) return { kind: "not-ready", status: await statusNow(exec, id, tree) };
     if (isKind(e, "not_found", "finished")) return { kind: "no-agent" };
     const detail = scrub(
       e instanceof Error && "reason" in e && typeof e.reason === "string" ? e.reason : messageOf(e),

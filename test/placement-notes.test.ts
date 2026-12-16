@@ -20,4 +20,9 @@ describe("supervisor placement notes", () => {
     notes.clear("duty");
     expect(writes).toBe(3);
   });
+  test("a token in the raw fallback line is scrubbed", () => {
+    const notes = placementNotes(() => {});
+    notes.log("SUPERVISED duty_pane_fallback reason=DORI_DISCORD_TOKEN=secret-value timeout");
+    expect(notes.fallback("duty")).toBe("DORI_DISCORD_TOKEN=<redacted> timeout");
+  });
 });

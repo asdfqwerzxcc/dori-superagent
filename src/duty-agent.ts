@@ -1,7 +1,7 @@
 import { refText } from "./refs.ts";
 import { resolveLeadSession } from "./lead-session.ts";
 import { quoteArg } from "./lead-swap-target.ts";
-import { markDutyStarting } from "./duty-starting.ts";
+import { dutyStarting, markDutyStarting } from "./duty-starting.ts";
 import { readJson, writeJson } from "./json-file.ts";
 import { join } from "node:path";
 import { openSession, type SessionRef } from "./runtime/types.ts";
@@ -77,6 +77,7 @@ export async function ensureDutyAgent(
   const root = d.store.root;
   const existing = d.store.roles().duty;
   if (existing !== undefined) {
+    if (dutyStarting(root).starting) return { ref: existing, reused: true };
     let stale = false;
     try {
       const probe = await d.runtimes.for(existing).probe(existing);

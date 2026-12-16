@@ -18,6 +18,7 @@ import { leadStarting, markLeadStarting, clearLeadStarting } from "./lead-starti
 import { loopArgs, readLoopCaps } from "./loop-caps.ts";
 import { buildLeadCommand } from "./lead-swap-target.ts";
 import { refText } from "./refs.ts";
+import { adoptPointerLead } from "./lead-adopt.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { superviseHome, type SupervisedState } from "./supervise-home.ts";
@@ -84,7 +85,7 @@ const ensureLine = (state: SupervisedState): string =>
  * this home's group. When the loops are supervised, their panes are not opened and the stale loop roles are dropped.
  */
 export async function up(d: Deps, cwd: string, retireOld = false): Promise<void> {
-  const previous = d.store.roles().lead;
+  const previous = d.store.roles().lead ?? (await adoptPointerLead(d));
   if (leadRestartBusy(d.store.root)) {
     // The kill -> shell -> relaunch window is legitimate: a second lead here would split the conversation.
     await supervise(d, !supervisorsAlive(d.store.root));
@@ -133,14 +134,13 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     liveness === "shell" &&
     (await reviveLeadInPane(d, previous, agent("lead.md"), cwd))
   ) {
-    const supervised = supervisorAlive(d.store.root);
-    if (supervised) {
+    const state = await supervise(d, !supervisorsAlive(d.store.root));
+    if (supervisorAlive(d.store.root)) {
       await ensureDutyForUp(d, previous, cwd, agent, true);
     } else {
       const duty = d.store.roles().duty;
       if (duty !== undefined) notifyDutyLead(d, duty, previous, cwd, false);
     }
-    const state = await supervise(d, !supervisorsAlive(d.store.root));
     console.log(`UP lead revived in ${refText(previous)} (no agent in the pane); units=${units}`);
     showUnitPlacement(d, state, units);
     return;

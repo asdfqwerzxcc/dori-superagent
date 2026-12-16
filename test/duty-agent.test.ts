@@ -58,12 +58,22 @@ describe("the supervised duty agent", () => {
     expect(runs[0]).not.toContain("duty --interval");
   });
 
-  test("a repeated up reuses the one duty agent instead of opening a second", async () => {
+  test("a repeated up reuses the one duty agent while it is still starting", async () => {
     const w = new World();
     const d = w.deps();
     supervised(d);
     await run(d);
-    await run(d);
+    clearLeadStarting(d.store.root);
+    const leadPane = w.panes.get("w1:p2")!;
+    leadPane.status = "idle";
+    leadPane.shellPid = 900;
+    w.tree = [
+      { pid: 100, exe: "powershell.exe" },
+      { pid: 900, exe: "powershell.exe" },
+      { pid: 901, parent: 900, exe: "omo.exe" },
+    ];
+    const second = await run(d);
+    expect(second.out).not.toContain("UP lead starting");
     expect(dutyRuns(w)).toHaveLength(1);
     expect(d.store.roles().duty).toEqual(href("w1:p3"));
   });
