@@ -31,12 +31,14 @@ describe("lead session pointer", () => {
     expect(leadSessionPointerPath(h)).toBe(join(h, "state", "lead-session.json"));
   });
 
-  test("a matching pointer wins; another lead's pointer falls back to the cwd's newest session", () => {
+  test("a matching pointer wins; another lead's pointer does not fall back", () => {
     const h = home();
     const root = sessionRoot();
     const newer = sessionFile(root, "/w", "new.jsonl", 2_000);
     writeLeadSession(h, { runtime: "herdr", id: "w1:p1" }, "/s/other.jsonl", 1);
-    expect(resolveLeadSession(h, { runtime: "hc", id: "t1" }, "/w", { sessionsRoot: root, now: 100_000 })).toBe(newer);
+    expect(
+      resolveLeadSession(h, { runtime: "hc", id: "t1" }, "/w", { sessionsRoot: root, now: 100_000 }),
+    ).toBeUndefined();
     writeLeadSession(h, { runtime: "hc", id: "t1" }, newer, 1);
     expect(resolveLeadSession(h, { runtime: "hc", id: "t1" }, "/w", { sessionsRoot: root, now: 100_000 })).toBe(newer);
   });

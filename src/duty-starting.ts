@@ -10,7 +10,8 @@ const pathOf = (home: string): string => join(home, "state", DUTY_STARTING);
 
 function readRecord(home: string): DutyStartingRecord | undefined {
   try {
-    return JSON.parse(readFileSync(pathOf(home), "utf8")) as DutyStartingRecord;
+    const raw = JSON.parse(readFileSync(pathOf(home), "utf8")) as { at?: unknown };
+    return typeof raw?.at === "number" && Number.isFinite(raw.at) ? { at: raw.at } : undefined;
   } catch {
     return undefined;
   }

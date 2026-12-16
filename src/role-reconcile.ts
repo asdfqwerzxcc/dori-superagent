@@ -17,7 +17,13 @@ export async function repairStaleRoles(d: Deps): Promise<string[]> {
     if (role === "duty" && dutyGrace) continue;
     try {
       const probe = await d.runtimes.for(ref).probe(ref);
-      const dead = probe.status === "gone" || probe.status === "shell" || probe.liveness === "exited";
+      const agentRole = role === "lead" || role === "duty";
+      // Only lead/duty must hold an agent. A pane-mode loop pane is a deliberate shell (dori duty/loop), so its shell
+      // word is healthy. For an agent role, a shell word is stale only when the tree does not prove the pane alive.
+      const dead =
+        probe.status === "gone" ||
+        (agentRole && probe.liveness === "exited") ||
+        (agentRole && probe.status === "shell" && probe.liveness !== "alive");
       if (!dead) continue;
       const why = probe.status === "gone" ? "pane not found" : "pane has no agent (shell/exited)";
       if (role === "lead") {
@@ -26,7 +32,10 @@ export async function repairStaleRoles(d: Deps): Promise<string[]> {
         if (candidate !== undefined) {
           try {
             const next = await d.runtimes.for(candidate).probe(candidate);
-            const nextDead = next.status === "gone" || next.status === "shell" || next.liveness === "exited";
+            const nextDead =
+              next.status === "gone" ||
+              next.liveness === "exited" ||
+              (next.status === "shell" && next.liveness !== "alive");
             if (!nextDead) {
               d.store.setRole("lead", candidate);
               notices.push(`STALE lead=${refText(ref)}: ${why}; rebound to ${refText(candidate)}`);

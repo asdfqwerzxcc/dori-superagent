@@ -55,7 +55,10 @@ export function resolveLeadSession(
   opts: ResolveLeadSessionOptions = {},
 ): string | undefined {
   const pointer = readLeadSession(home);
-  if (pointer !== undefined && pointer.ref === refText(ref) && existsSync(pointer.session)) return pointer.session;
+  if (pointer !== undefined) {
+    if (pointer.ref !== refText(ref)) return undefined;
+    if (existsSync(pointer.session)) return pointer.session;
+  }
   return newestSession(opts.sessionsRoot ?? leadSessionsRoot(), cwd, opts.now ?? Date.now());
 }
 
