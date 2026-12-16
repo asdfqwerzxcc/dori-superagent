@@ -21,7 +21,7 @@ const recordedTree = () => {
 };
 
 describe("restart kill-set scope", () => {
-  test("the restart kill set never contains a lead or duty-agent ref", async () => {
+  test("the restart kill set is exactly the recorded supervisor, unit, plugin and ensure-up pids", async () => {
     const home = recordedTree();
     writeFileSync(join(home, "roles.json"), JSON.stringify({ lead: "hc:t1", duty: "hc:t2" }));
     const killed: number[] = [];
@@ -33,7 +33,5 @@ describe("restart kill-set scope", () => {
       },
     });
     expect(killed).toEqual([4242, 4343, 4444, 4545]);
-    expect(killed).not.toContain(1);
-    expect(killed).not.toContain(2);
   });
 });

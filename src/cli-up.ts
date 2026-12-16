@@ -6,6 +6,7 @@ import { prompt, type Deps } from "./harness.ts";
 import { leadRestartBusy } from "./lead-restart-busy.ts";
 import {
   clearLeadSession,
+  pointerSessionFor,
   readLeadSession,
   recordOpenedLeadSession,
   resolveLeadSession,
@@ -187,6 +188,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   } else {
     writeLeadSession(d.store.root, lead, resume, d.now());
   }
+  const dutyLeadSession = sharesLiveTranscript ? (pointerSessionFor(d.store.root, lead) ?? null) : undefined;
   const group = lead.group;
   const inGroup = group === undefined ? {} : { group };
   const retire = async () => {
@@ -206,7 +208,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     const supervisor = supervisorHealth(d.store.root).find((h) => h.name === "supervisor");
     const unit = supervisor?.units.find((u) => u.name === "duty");
     const dutyUnit = unit === undefined ? "restarting" : `pid=${unit.pid}${unit.alive ? "" : "(dead)"}`;
-    const duty = await ensureDutyForUp(d, lead, cwd, agent, true);
+    const duty = await ensureDutyForUp(d, lead, cwd, agent, true, true, dutyLeadSession);
     console.log(`UP loops are supervised; duty=${refText(duty.ref)} (duty-loop=supervised(${dutyUnit}))`);
     // The supervisor runs the loops; a dead watchdog beside it is still this path's to start.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
@@ -219,7 +221,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     await retire();
     return;
   }
-  const duty = await ensureDutyForUp(d, lead, cwd, agent, false, false);
+  const duty = await ensureDutyForUp(d, lead, cwd, agent, false, false, dutyLeadSession);
   const loop = await openSession(
     rt,
     { name: "duty-loop", role: "duty-loop", container: "split-below", near: duty.ref, cwd, env, ...inGroup },

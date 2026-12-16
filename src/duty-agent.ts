@@ -44,6 +44,7 @@ export async function ensureDutyForUp(
   agent: (name: string) => string,
   supervised: boolean,
   scan = true,
+  leadSession?: string | null,
 ): Promise<DutyAgent> {
   const duty = await ensureDutyAgent(
     d,
@@ -52,8 +53,9 @@ export async function ensureDutyForUp(
     dutyCommand(agent, lead, d.store.root, supervised),
     scan,
     supervised,
+    leadSession,
   );
-  if (duty.reused) notifyDutyLead(d, duty.ref, lead, cwd, supervised);
+  if (duty.reused) notifyDutyLead(d, duty.ref, lead, cwd, supervised, leadSession);
   return duty;
 }
 
@@ -70,6 +72,7 @@ export async function ensureDutyAgent(
   command: (session: string | undefined) => string,
   scan: boolean,
   supervised = false,
+  leadSession?: string | null,
 ): Promise<DutyAgent> {
   const root = d.store.root;
   const existing = d.store.roles().duty;
@@ -103,7 +106,8 @@ export async function ensureDutyAgent(
       }
     } catch {}
   }
-  const session = resolveLeadSession(root, lead, cwd, { now: d.now() });
+  const session =
+    leadSession === null ? undefined : (leadSession ?? resolveLeadSession(root, lead, cwd, { now: d.now() }));
   const group = sessionScopeGroup(lead, root);
   const created = await openSession(
     rt,
@@ -133,12 +137,24 @@ function recordDutyNotify(home: string, lead: SessionRef, session: string | unde
   writeJson(notifyPath(home), { key: notifyKey(lead, session, supervised) });
 }
 function lastDutyNotify(home: string): string | undefined {
-  const raw = readJson<{ key?: unknown }>(notifyPath(home));
-  return typeof raw?.key === "string" ? raw.key : undefined;
+  try {
+    const raw = readJson<{ key?: unknown }>(notifyPath(home));
+    return typeof raw?.key === "string" ? raw.key : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-export function notifyDutyLead(d: Deps, duty: SessionRef, lead: SessionRef, cwd: string, supervised: boolean): void {
-  const session = resolveLeadSession(d.store.root, lead, cwd, { now: d.now() });
+export function notifyDutyLead(
+  d: Deps,
+  duty: SessionRef,
+  lead: SessionRef,
+  cwd: string,
+  supervised: boolean,
+  leadSession?: string | null,
+): void {
+  const session =
+    leadSession === null ? undefined : (leadSession ?? resolveLeadSession(d.store.root, lead, cwd, { now: d.now() }));
   const key = notifyKey(lead, session, supervised);
   if (lastDutyNotify(d.store.root) === key) return;
   const parts = [
