@@ -124,4 +124,20 @@ describe("recording a session after a lead pane opens", () => {
     expect(got).toBeUndefined();
     expect(readLeadSession(h)).toBeUndefined();
   });
+
+  test("an excluded newest file yields the next attributable transcript", async () => {
+    const h = home();
+    const root = sessionRoot();
+    const old = sessionFile(root, "/w", "old.jsonl", 5_000);
+    const fresh = sessionFile(root, "/w", "fresh.jsonl", 4_000);
+    const got = await recordOpenedLeadSession(h, { runtime: "herdr", id: "w1:p2" }, "/w", 3_000, {
+      sessionsRoot: root,
+      now: 6_000,
+      attempts: 1,
+      exclude: [old],
+      sleep: async () => {},
+    });
+    expect(got).toBe(fresh);
+    expect(readLeadSession(h)).toMatchObject({ ref: "w1:p2", session: fresh });
+  });
 });

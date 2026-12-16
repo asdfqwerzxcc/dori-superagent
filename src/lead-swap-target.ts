@@ -114,14 +114,14 @@ function headerCwd(path: string): string | undefined {
  * one written in the last day. A file whose header names a different cwd is skipped; a file with no readable header is
  * accepted, because a session that is being written must not be discarded over one malformed line.
  */
-export function newestSession(sessionsRoot: string, cwd: string, now = Date.now()): string | undefined {
-  if (cwd === "") return undefined;
+export function sessionCandidates(sessionsRoot: string, cwd: string, now = Date.now()): string[] {
+  if (cwd === "") return [];
   const dir = join(sessionsRoot, projectDirName(cwd));
   let names: string[];
   try {
     names = readdirSync(dir).filter((name) => name.endsWith(".jsonl"));
   } catch {
-    return undefined;
+    return [];
   }
   const files = names
     .flatMap((name) => {
@@ -135,11 +135,15 @@ export function newestSession(sessionsRoot: string, cwd: string, now = Date.now(
     .sort((a, b) => b.mtime - a.mtime);
   const recent = files.filter((f) => now - f.mtime <= DAY_MS);
   const ordered = [...recent, ...files.filter((f) => now - f.mtime > DAY_MS)];
-  for (const file of ordered) {
+  return ordered.flatMap((file) => {
     const recorded = headerCwd(file.path);
-    if (recorded === undefined || norm(recorded) === norm(cwd)) return file.path;
-  }
-  return undefined;
+    return recorded === undefined || norm(recorded) === norm(cwd) ? [file.path] : [];
+  });
+}
+
+/** The session file the lead is currently writing: the newest `.jsonl` under the cwd's project directory. */
+export function newestSession(sessionsRoot: string, cwd: string, now = Date.now()): string | undefined {
+  return sessionCandidates(sessionsRoot, cwd, now)[0];
 }
 
 /** The build id of the newest materialized engine runtime (`<home>/.omo/agent/runtime/<build>/runtime-snapshot.json`). */

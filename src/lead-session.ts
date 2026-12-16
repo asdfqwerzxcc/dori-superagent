@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { newestSession, projectDirName } from "./lead-swap-target.ts";
+import { newestSession, projectDirName, sessionCandidates } from "./lead-swap-target.ts";
 import { refText } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
 
@@ -117,11 +117,12 @@ export async function recordOpenedLeadSession(
   const dir = join(root, projectDirName(cwd));
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (existsSync(dir)) {
-      const session = newestSession(root, cwd, opts.now ?? Date.now());
-      const mtime = session === undefined ? undefined : mtimeOf(session);
-      if (session !== undefined && !excluded.has(session) && mtime !== undefined && mtime >= since) {
-        writeLeadSession(home, ref, session, opts.now ?? Date.now());
-        return session;
+      for (const session of sessionCandidates(root, cwd, opts.now ?? Date.now())) {
+        const mtime = mtimeOf(session);
+        if (!excluded.has(session) && mtime !== undefined && mtime >= since) {
+          writeLeadSession(home, ref, session, opts.now ?? Date.now());
+          return session;
+        }
       }
     }
     if (attempt + 1 < attempts) await sleep(250);

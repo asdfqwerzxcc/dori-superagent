@@ -87,7 +87,7 @@ describe("a replacement lead follows the session pointer", () => {
     expect(w.panes.has("w1:p1")).toBe(false);
   });
 
-  test("retire-old on a live lead opens a fresh conversation instead of sharing its transcript", async () => {
+  test("retire-old on a live lead leaves no pointer to the retired session", async () => {
     const w = new World();
     w.addPane("w1:p1", "idle");
     const d = w.deps();
@@ -105,7 +105,7 @@ describe("a replacement lead follows the session pointer", () => {
     });
     expect(leadRun(w)).not.toContain("--session");
     expect(d.store.roles().lead).toEqual(href("w1:p2"));
-    expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p1", session });
+    expect(readLeadSession(d.store.root)).toBeUndefined();
     expect(w.panes.has("w1:p1")).toBe(false);
   });
 

@@ -5,6 +5,7 @@ import { ensureDutyForUp, notifyDutyLead } from "./duty-agent.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { leadRestartBusy } from "./lead-restart-busy.ts";
 import {
+  clearLeadSession,
   readLeadSession,
   recordOpenedLeadSession,
   resolveLeadSession,
@@ -177,11 +178,12 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     throw e;
   }
   if (resume === undefined) {
-    await recordOpenedLeadSession(d.store.root, lead, cwd, openedAt, {
+    const recorded = await recordOpenedLeadSession(d.store.root, lead, cwd, openedAt, {
       now: d.now(),
       ...(d.sleep === undefined ? {} : { sleep: d.sleep }),
       ...(exclude.length === 0 ? {} : { exclude }),
     });
+    if (recorded === undefined && sharesLiveTranscript) clearLeadSession(d.store.root);
   } else {
     writeLeadSession(d.store.root, lead, resume, d.now());
   }

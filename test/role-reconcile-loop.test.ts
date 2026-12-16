@@ -51,4 +51,15 @@ describe("loop panes and role-reconcile edges", () => {
     expect(out).toContain("STALE duty=w1:p9: pane not found; cleared role");
     expect(d.store.roles().duty).toBeUndefined();
   });
+
+  test("a shell+doubt lead is kept like up keeps it", async () => {
+    const w = new World();
+    w.addPane("w1:p1", "shell");
+    w.tree = undefined;
+    const d = w.deps();
+    d.store.setRole("lead", href("w1:p1"));
+    const { out } = await runStatus(d);
+    expect(out).not.toContain("STALE lead=");
+    expect(d.store.roles().lead).toEqual(href("w1:p1"));
+  });
 });

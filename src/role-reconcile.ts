@@ -23,7 +23,7 @@ export async function repairStaleRoles(d: Deps): Promise<string[]> {
       const dead =
         probe.status === "gone" ||
         (agentRole && probe.liveness === "exited") ||
-        (agentRole && probe.status === "shell" && probe.liveness !== "alive");
+        (agentRole && probe.status === "shell" && probe.liveness !== "alive" && probe.liveness !== "doubt");
       if (!dead) continue;
       const why = probe.status === "gone" ? "pane not found" : "pane has no agent (shell/exited)";
       if (role === "lead") {
@@ -35,7 +35,7 @@ export async function repairStaleRoles(d: Deps): Promise<string[]> {
             const nextDead =
               next.status === "gone" ||
               next.liveness === "exited" ||
-              (next.status === "shell" && next.liveness !== "alive");
+              (next.status === "shell" && next.liveness !== "alive" && next.liveness !== "doubt");
             if (!nextDead) {
               d.store.setRole("lead", candidate);
               notices.push(`STALE lead=${refText(ref)}: ${why}; rebound to ${refText(candidate)}`);
