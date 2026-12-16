@@ -25,16 +25,16 @@ if [ "${#biome[@]}" -eq 0 ]; then
   biome=(bunx biome)
 fi
 
-snapshot=$(mktemp -d)
-trap 'rm -rf -- "$snapshot"' EXIT
+snapshot=$(mktemp -d "${TMPDIR:-/tmp}/dori-pre-commit.XXXXXX")
+trap 'rm -rf "$snapshot"' EXIT
 
 while IFS= read -r -d '' path; do
   case "$path" in
     biome.json | biome.jsonc | */biome.json | */biome.jsonc | .gitignore | */.gitignore)
       if [ -f "$path" ]; then
         dir=${path%/*}
-        if [ "$dir" != "$path" ]; then mkdir -p -- "$snapshot/$dir"; fi
-        cp -- "$path" "$snapshot/$path"
+        if [ "$dir" != "$path" ]; then mkdir -p "$snapshot/$dir"; fi
+        cp "$path" "$snapshot/$path"
       fi
       ;;
   esac
@@ -42,7 +42,7 @@ done < <(git ls-files -z)
 
 for file in "${files[@]}"; do
   dir=${file%/*}
-  if [ "$dir" != "$file" ]; then mkdir -p -- "$snapshot/$dir"; fi
+  if [ "$dir" != "$file" ]; then mkdir -p "$snapshot/$dir"; fi
   git cat-file blob ":$file" > "$snapshot/$file"
 done
 
