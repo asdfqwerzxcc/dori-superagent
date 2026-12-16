@@ -1,12 +1,20 @@
 import type { Deps } from "./harness.ts";
+import { dutyStarting } from "./duty-starting.ts";
+import { leadRestartBusy } from "./lead-restart-busy.ts";
+import { leadStarting } from "./lead-starting.ts";
 import { readLeadSession } from "./lead-session.ts";
 import { refFromText, refText } from "./refs.ts";
 
 export async function repairStaleRoles(d: Deps): Promise<string[]> {
   const roles = d.store.roles();
   const notices: string[] = [];
+  const root = d.store.root;
+  const leadGrace = leadStarting(root).starting || leadRestartBusy(root);
+  const dutyGrace = dutyStarting(root).starting;
   for (const [role, ref] of Object.entries(roles)) {
     if (ref === undefined) continue;
+    if (role === "lead" && leadGrace) continue;
+    if (role === "duty" && dutyGrace) continue;
     try {
       const probe = await d.runtimes.for(ref).probe(ref);
       const dead = probe.status === "gone" || probe.status === "shell" || probe.liveness === "exited";

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shq } from "./delivery.ts";
-import { dutyCommand, ensureDutyAgent, notifyDutyLead } from "./duty-agent.ts";
+import { ensureDutyForUp, notifyDutyLead } from "./duty-agent.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { leadRestartBusy } from "./lead-restart-busy.ts";
 import {
@@ -98,6 +98,9 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   // so no second lead is opened and no transcript is shared until the pane is proven shell/gone.
   if (previous !== undefined && (liveness === "doubt" || liveness === "unverified")) {
     const state = await supervise(d, !supervisorsAlive(d.store.root));
+    if (previous !== undefined && supervisorAlive(d.store.root)) {
+      await ensureDutyForUp(d, previous, cwd, agent, true);
+    }
     const why = liveness === "doubt" ? "its pane's process tree is unreadable" : "its pane did not answer the probe";
     console.log(`UP lead unverified (${why}); keeping ${refText(previous)} units=${units}`);
     showUnitPlacement(d, state, units);
@@ -105,12 +108,11 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   }
   if (!retireOld && previous !== undefined && liveness === "alive") {
     clearLeadStarting(d.store.root);
-    if (supervisorAlive(d.store.root)) {
-      const duty = await ensureDutyAgent(d, previous, cwd, dutyCommand(agent, previous, d.store.root, true), true);
-      if (duty.reused) notifyDutyLead(d, duty.ref, previous, cwd, true);
-    }
     // A dead supervisor or watchdog is what this path must start; a live one is left exactly as it is.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
+    if (supervisorAlive(d.store.root)) {
+      await ensureDutyForUp(d, previous, cwd, agent, true);
+    }
     console.log(`UP lead ${liveness}; ensuring units only (lead=${refText(previous)}) units=${units}`);
     showUnitPlacement(d, state, units);
     return;
@@ -131,8 +133,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   ) {
     const supervised = supervisorAlive(d.store.root);
     if (supervised) {
-      const duty = await ensureDutyAgent(d, previous, cwd, dutyCommand(agent, previous, d.store.root, true), true);
-      if (duty.reused) notifyDutyLead(d, duty.ref, previous, cwd, true);
+      await ensureDutyForUp(d, previous, cwd, agent, true);
     } else {
       const duty = d.store.roles().duty;
       if (duty !== undefined) notifyDutyLead(d, duty, previous, cwd, false);
@@ -203,8 +204,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     const supervisor = supervisorHealth(d.store.root).find((h) => h.name === "supervisor");
     const unit = supervisor?.units.find((u) => u.name === "duty");
     const dutyUnit = unit === undefined ? "restarting" : `pid=${unit.pid}${unit.alive ? "" : "(dead)"}`;
-    const duty = await ensureDutyAgent(d, lead, cwd, dutyCommand(agent, lead, d.store.root, true), true);
-    if (duty.reused) notifyDutyLead(d, duty.ref, lead, cwd, true);
+    const duty = await ensureDutyForUp(d, lead, cwd, agent, true);
     console.log(`UP loops are supervised; duty=${refText(duty.ref)} (duty-loop=supervised(${dutyUnit}))`);
     // The supervisor runs the loops; a dead watchdog beside it is still this path's to start.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
@@ -217,8 +217,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     await retire();
     return;
   }
-  const duty = await ensureDutyAgent(d, lead, cwd, dutyCommand(agent, lead, d.store.root, false), false);
-  if (duty.reused) notifyDutyLead(d, duty.ref, lead, cwd, false);
+  const duty = await ensureDutyForUp(d, lead, cwd, agent, false, false);
   const loop = await openSession(
     rt,
     { name: "duty-loop", role: "duty-loop", container: "split-below", near: duty.ref, cwd, env, ...inGroup },

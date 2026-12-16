@@ -19,17 +19,16 @@ export type LeadSwapOptions = {
   readonly pane: SessionRef;
   readonly agentCmd: string;
   readonly session?: string;
+  readonly pointer?: string;
   readonly promptPath?: string;
   readonly sessionsRoot: string;
   readonly dryRun: boolean;
   readonly force: boolean;
-  /** Wait this long for the live lead to reach idle/done before killing it; `force` skips the wait. */
   readonly drainMs: number;
   readonly deathMs: number;
   readonly launchMs: number;
   readonly pollMs: number;
   readonly platform: NodeJS.Platform;
-  /** Test seams for the in-tree decision; `delegate` starts the swap outside the tree when it is inside. */
   readonly selfPid?: number;
   readonly delegate?: (plan: LeadSwapPlan) => Promise<{ readonly pid: number; readonly go: () => void }>;
   readonly selfInPane?: boolean;
@@ -83,7 +82,8 @@ export async function runLeadSwap(opts: LeadSwapOptions): Promise<LeadSwapResult
   }
 
   const oldPids = new Set(stack.matched.map((p) => p.pid));
-  const session = opts.session ?? stack.session ?? newestSession(opts.sessionsRoot, first.cwd ?? "", opts.now());
+  const session =
+    opts.session ?? stack.session ?? opts.pointer ?? newestSession(opts.sessionsRoot, first.cwd ?? "", opts.now());
   if (session === undefined) return fail("no session file to resume; pass --session <file>");
   if (/\.jsonl$/i.test(session) && !existsSync(session)) return fail(`session file not found: ${session}`);
   const prompt = stack.prompt ?? opts.promptPath;

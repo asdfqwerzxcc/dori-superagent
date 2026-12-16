@@ -123,12 +123,13 @@ export async function probeWithWord(exec: Exec, id: string, opts: HcProbeOptions
   }
   const word = parsed.status;
   if (word === "gone") return { probe: parsed, word };
-  const liveness = await paneLiveness(opts.tree ?? paneTree, parsed.rootPid);
+  // A remote terminal's pid belongs to that machine; this host's tree cannot prove anything about it.
+  const liveness = id.includes("/") ? undefined : await paneLiveness(opts.tree ?? paneTree, parsed.rootPid);
   if (liveness === "exited") {
     const { agent: _staleAgent, ...rest } = parsed;
     return { probe: { ...rest, status: "shell", liveness, shellInFront: true }, word };
   }
-  const live: Probe = { ...parsed, liveness };
+  const live: Probe = liveness === undefined ? parsed : { ...parsed, liveness };
   // Never reported (status null, no shell in front): the screen is the only evidence, as on herdr.
   if (word === "unknown" && !live.shellInFront) {
     const seen = await screenStatus(exec, id);

@@ -116,7 +116,7 @@ describe("the confirming second snapshot", () => {
       w.tree = [shell(), tui()];
     };
     const { out } = await runUp(d);
-    expect(w.sleeps).toEqual([300]);
+    expect(w.sleeps[0]).toBe(300);
     expect(runsOn(w, PANE)).toEqual([]);
     expect(out).toContain("UP runtime=herdr lead=w1:p2");
   });

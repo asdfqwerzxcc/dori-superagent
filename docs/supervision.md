@@ -130,9 +130,9 @@ PLUGIN discord-supervision up pid=9977 hb=4s
 `duty=` is the recorded duty **agent** session (an omo session with `prompts/duty.md`), so a stale agent is cleared and
 printed as `duty=-`. The supervisor's `cli.ts duty` loop is a different process; when it is alive the same line carries
 `duty-loop=supervised(pid=18000)`, the pid the `SUPERVISED` line's `duty:` unit carries. A pane-mode home prints the
-recorded ref (`duty=w9:p4`) and no `duty-loop=`. A role whose pane is a bare shell or an exited TUI is printed as
+recorded ref (`duty=w9:p4`) and no `duty-loop=`. A lead or duty-agent role whose pane is a bare shell or an exited TUI is printed as
 `STALE` and cleared (lead: rebound first when the session pointer names a live candidate), never accepted by the next
-send. The supervisor is `up` only when its recorded pid is alive **and** its heartbeat is inside the 90 s window; the liveness
+send; `duty-loop`/`hourly-loop` are printed only. `prompts/duty.md` still describes keeping a `dori duty --interval 60` pane; in supervisor mode the kickoff user message explicitly overrides it and forbids a second `cli.ts duty`. The supervisor is `up` only when its recorded pid is alive **and** its heartbeat is inside the 90 s window; the liveness
 read is kernel32 `OpenProcess` on Windows, so a status command never opens a console window. The watchdog
 line is separate: its own heartbeat and record, one stale threshold, one grace window. Plugin lines come from
 `state/plugins/<name>.json` plus the child's own `.tick` beat; a disabled plugin leaves no line, and

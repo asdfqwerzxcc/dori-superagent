@@ -103,7 +103,11 @@ const cliPath = (): string => join(import.meta.dir, "..", "cli.ts");
 
 /** r5: only a probe that proves an agent in front counts as alive; absent, shell, gone and doubt are unproven. */
 export const leadProbeAlive = (probe: { readonly status: string; readonly liveness?: string }): boolean =>
-  probe.status !== "absent" && probe.status !== "gone" && probe.status !== "shell" && probe.liveness !== "doubt";
+  probe.status !== "absent" &&
+  probe.status !== "gone" &&
+  probe.status !== "shell" &&
+  probe.status !== "unknown" &&
+  probe.liveness !== "doubt";
 
 /**
  * `dori send lead` is the same inbox duty flushes: a blocked lead keeps the alert in its queue, and a lead that is

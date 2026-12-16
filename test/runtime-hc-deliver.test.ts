@@ -138,9 +138,11 @@ describe("deliver", () => {
     expect(fake.calls.some((c) => c[0] === "send")).toBe(false);
   });
 
-  test("remote terminal: an unreadable local tree keeps the status gate instead of blocking", async () => {
-    const { fake, rt } = rig({ "mac/t1": terminal() }, {}, "linux", async () => undefined);
-    expect((await rt.deliver({ runtime: "hc", id: "mac/t1" }, "x")).kind).toBe("delivered");
+  test("remote terminal: a local childless shell at its pid never rewrites the remote probe", async () => {
+    const { fake, rt } = rig({ "mac/t1": terminal() }, {}, "linux", async () => [{ pid: 900, exe: "powershell.exe" }]);
+    const remote = { runtime: "hc", id: "mac/t1" } as const;
+    expect((await rt.probe(remote)).liveness).toBeUndefined();
+    expect((await rt.deliver(remote, "x")).kind).toBe("delivered");
     expect(fake.calls.some((c) => c[0] === "send")).toBe(true);
   });
 });

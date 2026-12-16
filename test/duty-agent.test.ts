@@ -219,4 +219,16 @@ describe("a new lead hands the duty agent the session path", () => {
       expect(queued[0]?.text).toContain("supervisor 유닛에서");
     });
   });
+
+  test("repeated up does not enqueue the same duty notification twice", async () => {
+    const w = new World();
+    const d = w.deps();
+    supervised(d);
+    await run(d);
+    d.store.saveInbox(d.store.roles().duty!, []);
+    clearLeadStarting(d.store.root);
+    w.panes.get("w1:p2")!.status = "idle";
+    await run(d);
+    expect(d.store.queued(d.store.roles().duty!)).toEqual([]);
+  });
 });

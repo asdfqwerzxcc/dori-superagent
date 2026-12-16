@@ -1,6 +1,9 @@
 import { refText } from "./refs.ts";
 import { resolveLeadSession } from "./lead-session.ts";
 import { quoteArg } from "./lead-swap-target.ts";
+import { markDutyStarting } from "./duty-starting.ts";
+import { readJson, writeJson } from "./json-file.ts";
+import { join } from "node:path";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { groupId } from "./runtime/group.ts";
 import type { Deps } from "./harness.ts";
@@ -34,6 +37,26 @@ export const dutyCommand = (
     ? (session) => `${agent("duty.md")} ${quoteArg(dutyKickoff(lead, session, root), process.platform)}`
     : () => agent("duty.md");
 
+export async function ensureDutyForUp(
+  d: Deps,
+  lead: SessionRef,
+  cwd: string,
+  agent: (name: string) => string,
+  supervised: boolean,
+  scan = true,
+): Promise<DutyAgent> {
+  const duty = await ensureDutyAgent(
+    d,
+    lead,
+    cwd,
+    dutyCommand(agent, lead, d.store.root, supervised),
+    scan,
+    supervised,
+  );
+  if (duty.reused) notifyDutyLead(d, duty.ref, lead, cwd, supervised);
+  return duty;
+}
+
 export type DutyAgent = { readonly ref: SessionRef; readonly reused: boolean };
 
 /** The scope this home's sessions live in: the ref may have lost its group in roles.json. */
@@ -46,6 +69,7 @@ export async function ensureDutyAgent(
   cwd: string,
   command: (session: string | undefined) => string,
   scan: boolean,
+  supervised = false,
 ): Promise<DutyAgent> {
   const root = d.store.root;
   const existing = d.store.roles().duty;
@@ -96,16 +120,32 @@ export async function ensureDutyAgent(
   try {
     await rt.rename?.(created, "duty");
   } catch {}
+  markDutyStarting(root);
+  recordDutyNotify(root, lead, session, supervised);
   d.store.setRole("duty", created);
   return { ref: created, reused: false };
 }
 
+const notifyPath = (home: string): string => join(home, "state", "duty-notify.json");
+const notifyKey = (lead: SessionRef, session: string | undefined, supervised: boolean): string =>
+  `${refText(lead)}|${session ?? ""}|${supervised ? "supervised" : "pane"}`;
+function recordDutyNotify(home: string, lead: SessionRef, session: string | undefined, supervised: boolean): void {
+  writeJson(notifyPath(home), { key: notifyKey(lead, session, supervised) });
+}
+function lastDutyNotify(home: string): string | undefined {
+  const raw = readJson<{ key?: unknown }>(notifyPath(home));
+  return typeof raw?.key === "string" ? raw.key : undefined;
+}
+
 export function notifyDutyLead(d: Deps, duty: SessionRef, lead: SessionRef, cwd: string, supervised: boolean): void {
   const session = resolveLeadSession(d.store.root, lead, cwd, { now: d.now() });
+  const key = notifyKey(lead, session, supervised);
+  if (lastDutyNotify(d.store.root) === key) return;
   const parts = [
     `lead=${refText(lead)}`,
     ...(session === undefined ? [] : [`lead-session=${session}`]),
     ...(supervised ? ["duty 루프는 supervisor 유닛에서 계속 돈다. 새 `cli.ts duty`를 띄우지 마라."] : []),
   ];
   d.store.enqueue(duty, { at: d.now(), from: "up", text: parts.join(" ") });
+  recordDutyNotify(d.store.root, lead, session, supervised);
 }

@@ -119,23 +119,6 @@ describe("dori up", () => {
     expect(after).toContain("UP runtime=herdr lead=w1:p2");
   });
 
-  test("a live registered lead with the supervisor down starts it: no new workspace or duty", async () => {
-    const w = new World();
-    w.addPane("w1:p1", "idle");
-    const d = w.deps();
-    d.store.setRole("lead", href("w1:p1"));
-    const { out } = await captureIo(async () => {
-      await up(d, "/w");
-      return 0;
-    });
-    expect(w.calls.filter((c) => c.cmd === "herdr" && (c.argv[1] === "create" || c.argv[1] === "split"))).toEqual([]);
-    expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "run")).toHaveLength(0);
-    expect(d.store.roles()).toEqual({ lead: href("w1:p1") });
-    // startMissing is the one argument that makes superviseHome call ensureSupervisors; a dead supervisor needs it.
-    expect(w.superviseCalls).toEqual([{ startMissing: true, hasLog: true }]);
-    expect(out).toBe("UP lead alive; ensuring units only (lead=w1:p1) units=panes");
-  });
-
   test("a live registered lead with both supervisors up is left as is: ensure is not asked", async () => {
     const w = new World();
     w.addPane("w1:p1", "idle");

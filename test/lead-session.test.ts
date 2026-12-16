@@ -91,18 +91,22 @@ describe("recording a session after a lead pane opens", () => {
     expect(sleeps).toBe(1);
   });
 
-  test("a cwd with no transcript directory returns without sleeping", async () => {
+  test("a missing transcript directory is polled until it appears", async () => {
     const h = home();
+    const root = sessionRoot();
     let sleeps = 0;
-    expect(
-      await recordOpenedLeadSession(h, { runtime: "hc", id: "t1" }, "/nowhere", 1, {
-        sessionsRoot: sessionRoot(),
-        sleep: async () => {
-          sleeps += 1;
-        },
-      }),
-    ).toBeUndefined();
-    expect(sleeps).toBe(0);
+    let session: string | undefined;
+    const got = await recordOpenedLeadSession(h, { runtime: "hc", id: "t1" }, "/w", 1, {
+      sessionsRoot: root,
+      attempts: 3,
+      sleep: async () => {
+        sleeps += 1;
+        session = sessionFile(root, "/w", "late.jsonl", 2_000);
+      },
+    });
+    expect(got).toBe(session);
+    expect(readLeadSession(h)).toMatchObject({ ref: "hc:t1", session });
+    expect(sleeps).toBe(1);
   });
 
   test("a file even slightly older than openedAt is never recorded", async () => {

@@ -228,12 +228,16 @@ describe("silence-check while the lead is unproven", () => {
     expect(readSilenceState(home)).toEqual({ c1: { messageId: "100", rung: 2 } });
   });
 
-  test("absent, shell, gone and doubt are not alive; idle and working are", () => {
+  test("absent, shell, gone, unknown and doubt are not alive; idle and working are", () => {
     expect(
-      [{ status: "absent" }, { status: "shell" }, { status: "gone" }, { status: "idle", liveness: "doubt" }].map(
-        leadProbeAlive,
-      ),
-    ).toEqual([false, false, false, false]);
+      [
+        { status: "absent" },
+        { status: "shell" },
+        { status: "gone" },
+        { status: "unknown" },
+        { status: "idle", liveness: "doubt" },
+      ].map(leadProbeAlive),
+    ).toEqual([false, false, false, false, false]);
     expect([{ status: "idle", liveness: "alive" }, { status: "working" }].map(leadProbeAlive)).toEqual([true, true]);
   });
 });

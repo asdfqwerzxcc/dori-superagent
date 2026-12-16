@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { status } from "../src/cli-up.ts";
 import { writeLeadSession } from "../src/lead-session.ts";
+import { markDutyStarting } from "../src/duty-starting.ts";
+import { markLeadRestartBusy } from "../src/lead-restart-busy.ts";
+import { markLeadStarting } from "../src/lead-starting.ts";
 import { processStartTimeMs } from "../src/process-liveness.ts";
 import { cliOutsideInstalled, writeSupervisorRecord } from "../src/supervisors.ts";
 import { World, href } from "./fake.ts";
@@ -104,5 +107,40 @@ describe("dori status reconciles stale roles", () => {
     const d = w.deps();
     const { out } = await run(d);
     expect(out).not.toContain("UNITS ");
+  });
+
+  describe("status during a legitimate start or restart window", () => {
+    test("a lead that is still starting is not cleared", async () => {
+      const w = new World();
+      const d = w.deps();
+      w.addPane("w1:p1", "shell");
+      d.store.setRole("lead", href("w1:p1"));
+      markLeadStarting(d.store.root);
+      const { out } = await run(d);
+      expect(out).not.toContain("STALE lead=");
+      expect(d.store.roles().lead).toEqual(href("w1:p1"));
+    });
+
+    test("a lead restart window keeps the role", async () => {
+      const w = new World();
+      const d = w.deps();
+      w.addPane("w1:p1", "shell");
+      d.store.setRole("lead", href("w1:p1"));
+      markLeadRestartBusy(d.store.root, "w1:p1");
+      const { out } = await run(d);
+      expect(out).not.toContain("STALE lead=");
+      expect(d.store.roles().lead).toEqual(href("w1:p1"));
+    });
+
+    test("a freshly opened duty role has its own start grace", async () => {
+      const w = new World();
+      const d = w.deps();
+      w.addPane("w1:p3", "shell");
+      d.store.setRole("duty", href("w1:p3"));
+      markDutyStarting(d.store.root);
+      const { out } = await run(d);
+      expect(out).not.toContain("STALE duty=");
+      expect(d.store.roles().duty).toEqual(href("w1:p3"));
+    });
   });
 });

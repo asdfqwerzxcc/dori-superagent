@@ -5,7 +5,7 @@ import { type Args, one, parse } from "./cli-args.ts";
 import { defaultDeps, type Deps } from "./harness.ts";
 import { clearLeadRestartBusy, leadRestartTtl, markLeadRestartBusy } from "./lead-restart-busy.ts";
 import { clearLeadStarting } from "./lead-starting.ts";
-import { writeLeadSession } from "./lead-session.ts";
+import { pointerSessionFor, writeLeadSession } from "./lead-session.ts";
 import { listAllProcesses } from "./lead-process-list.ts";
 import { launchOutOfTree, type LeadSwapPlan, swapWorkerArgv, swapWorkerEnv } from "./lead-swap-detach.ts";
 import { readRuntimeBuild } from "./lead-swap-target.ts";
@@ -160,11 +160,13 @@ export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promis
             });
           };
     let result: LeadSwapResult | undefined;
+    const pointer = pointerSessionFor(home, lead);
     try {
       result = await runLeadSwap({
         pane: lead,
         agentCmd: d.agentCmd,
         ...(session === undefined ? {} : { session }),
+        ...(pointer === undefined ? {} : { pointer }),
         ...(promptPath === undefined ? {} : { promptPath }),
         sessionsRoot,
         dryRun,

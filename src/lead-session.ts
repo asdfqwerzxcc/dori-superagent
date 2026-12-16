@@ -59,6 +59,14 @@ export function resolveLeadSession(
   return newestSession(opts.sessionsRoot ?? leadSessionsRoot(), cwd, opts.now ?? Date.now());
 }
 
+/** The transcript pointer for this exact lead, only when its file still exists. */
+export function pointerSessionFor(home: string, ref: SessionRef): string | undefined {
+  const pointer = readLeadSession(home);
+  return pointer !== undefined && pointer.ref === refText(ref) && existsSync(pointer.session)
+    ? pointer.session
+    : undefined;
+}
+
 /** The session a new lead pane should resume: the registered lead's own pointer first, then the newest in this cwd. */
 export function resolveResumeSession(
   home: string,
@@ -103,13 +111,15 @@ export async function recordOpenedLeadSession(
   const attempts = opts.attempts ?? 4;
   const root = opts.sessionsRoot ?? leadSessionsRoot();
   const excluded = new Set(opts.exclude ?? []);
-  if (!existsSync(join(root, projectDirName(cwd)))) return undefined;
+  const dir = join(root, projectDirName(cwd));
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const session = newestSession(root, cwd, opts.now ?? Date.now());
-    const mtime = session === undefined ? undefined : mtimeOf(session);
-    if (session !== undefined && !excluded.has(session) && mtime !== undefined && mtime >= since) {
-      writeLeadSession(home, ref, session, opts.now ?? Date.now());
-      return session;
+    if (existsSync(dir)) {
+      const session = newestSession(root, cwd, opts.now ?? Date.now());
+      const mtime = session === undefined ? undefined : mtimeOf(session);
+      if (session !== undefined && !excluded.has(session) && mtime !== undefined && mtime >= since) {
+        writeLeadSession(home, ref, session, opts.now ?? Date.now());
+        return session;
+      }
     }
     if (attempt + 1 < attempts) await sleep(250);
   }
