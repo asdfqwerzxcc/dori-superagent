@@ -52,12 +52,16 @@ export type ReviewRunJob = {
   readonly idleMs?: number;
   /** How the run ended: a verdict, the total deadline, the silence guard, or an external kill. */
   readonly stopReason?: "verdict" | "timeout" | "stalled" | "killed";
+  /** Why a failed review failed, in the row itself: silence, an abnormal exit, or a turn with no verdict. */
+  readonly failureReason?: "silent" | "exit" | "noverdict";
   readonly heartbeatAt?: number;
   readonly sha?: string;
-  /** How many reviewer runs this job asked for: 2 when a verdict-less turn was restarted once. */
+  /** How many reviewer runs this job asked for: 2 when a silent or verdict-less turn was restarted once. */
   readonly attempts?: number;
   readonly verdict?: "CLEAR" | "BLOCK";
   readonly error?: string;
+  /** The first attempt's error when a silent or verdict-less reviewer was restarted once. */
+  readonly previousError?: string;
   /** The kept partial-output file of a timeout, so a truncated row error still names it. */
   readonly diagnostic?: string;
   /** The reviewer process the worker started: a detached child the dead-worker drain can still stop. */
@@ -80,6 +84,7 @@ const optionalNumber = (value: unknown): boolean =>
   value === undefined || (typeof value === "number" && Number.isFinite(value));
 const optionalStartTime = (value: unknown): boolean => value === null || optionalNumber(value);
 const STOP_REASONS = new Set<NonNullable<ReviewRunJob["stopReason"]>>(["verdict", "timeout", "stalled", "killed"]);
+const FAILURE_REASONS = new Set<NonNullable<ReviewRunJob["failureReason"]>>(["silent", "exit", "noverdict"]);
 
 /** A record must hold a job this code may act on; anything else is dropped like a corrupt queue record. */
 function validRunJob(job: ReviewRunJob): boolean {
@@ -93,6 +98,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalString(job.lastLine) &&
     optionalString(job.sha) &&
     optionalString(job.error) &&
+    optionalString(job.previousError) &&
     optionalString(job.diagnostic) &&
     optionalNumber(job.reviewerPid) &&
     optionalNumber(job.attempts) &&
@@ -107,6 +113,7 @@ function validRunJob(job: ReviewRunJob): boolean {
     optionalNumber(job.deadlineAt) &&
     optionalNumber(job.idleMs) &&
     (job.stopReason === undefined || STOP_REASONS.has(job.stopReason)) &&
+    (job.failureReason === undefined || FAILURE_REASONS.has(job.failureReason)) &&
     optionalNumber(job.heartbeatAt) &&
     optionalNumber(job.finishedAt) &&
     optionalNumber(job.slowNotifiedAt) &&

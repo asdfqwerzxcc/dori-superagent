@@ -15,7 +15,7 @@ import {
 } from "./review-exec.ts";
 import { laneReview } from "./review-source.ts";
 import { unregisterLiveSandbox } from "./review-sandbox-live.ts";
-import { recordStoppedReview, ReviewNoVerdictError, ReviewTimeoutError } from "./review-stopped.ts";
+import { recordStoppedReview, ReviewExitError, ReviewNoVerdictError, ReviewTimeoutError } from "./review-stopped.ts";
 import type { ExecOptions } from "./runtime/exec.ts";
 import {
   REVIEWER_TOOLS,
@@ -208,7 +208,7 @@ export async function review(
           ? `reviewer exited ${answered.code}${answered.stderr.trim() ? `: ${answered.stderr.trim()}` : ""}`
           : "reviewer printed no VERDICT line as its last non-empty line";
       const message = `${reason}; no receipt written; reviewer output saved to ${diagnostic}`;
-      throw answered.code === 0 ? new ReviewNoVerdictError(message) : new Error(message);
+      throw answered.code === 0 ? new ReviewNoVerdictError(message) : new ReviewExitError(message);
     }
     const verdict = scan.verdict;
     const full = answered.stdout;

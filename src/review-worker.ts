@@ -7,12 +7,13 @@ import type { Deps } from "./harness.ts";
 import { loadReviewSettings } from "./hooks.ts";
 import { HOSTNAME, processStartTime } from "./process-identity.ts";
 import { Refusal } from "./refusal.ts";
-import { reviewIdleFromEnv, reviewTimeoutFromEnv } from "./review-exec.ts";
+import { reviewIdleFromEnv, reviewTimeoutFromEnv, REVIEW_SILENCE_MS } from "./review-exec.ts";
 import { review, ReviewTimeoutError, type ReviewOutput } from "./review-pr.ts";
-import { ReviewNoVerdictError } from "./review-stopped.ts";
+import { ReviewExitError, ReviewNoVerdictError } from "./review-stopped.ts";
 import type { ReviewSandboxCleanup } from "./review-sandbox.ts";
 import { announceRun, readSessionRef } from "./review-meta.ts";
 import {
+  duration,
   firstLine,
   JOB_RE,
   lastNonEmptyLine,
@@ -35,6 +36,34 @@ export type RunReviewOptions = {
   readonly idleMs?: number | undefined;
   readonly cleanupSandbox?: (root: string, dir: string, job: string) => ReviewSandboxCleanup;
 };
+
+/**
+ * The two failures a fresh process can cure: a reviewer that went silent, and a turn that ended without a verdict. A
+ * silent reviewer is restarted only once its process is confirmed stopped (killed, exited, or never reported), so a
+ * kill that failed stays on the stopping path instead of starting a second reviewer beside a live one.
+ */
+const restartable = (e: unknown): boolean =>
+  e instanceof ReviewNoVerdictError ||
+  (e instanceof ReviewTimeoutError &&
+    e.outcome.stopReason === "stalled" &&
+    (e.outcome.killed || e.outcome.exited || !e.outcome.reported));
+
+/** A second failure keeps the "2 attempts" wording only for the two failures a restart cures; the first attempt is
+ * kept on the row as `previousError`. A deadline timeout on attempt 2 keeps its own wording. */
+const afterRestart = (e: unknown): unknown =>
+  e instanceof ReviewNoVerdictError
+    ? new ReviewNoVerdictError(`no verdict after 2 attempts: ${firstLine(e)}`)
+    : e instanceof ReviewTimeoutError && e.outcome.stopReason === "stalled"
+      ? new ReviewTimeoutError(`still silent after 2 attempts: ${firstLine(e)}`, e.diagnostic, e.outcome)
+      : e;
+
+/** Why a failed review failed, in one word the lead can act on: silence, an abnormal exit, or a turn with no verdict. */
+function failureReasonOf(e: unknown): ReviewRunJob["failureReason"] {
+  if (e instanceof ReviewNoVerdictError) return "noverdict";
+  if (e instanceof ReviewExitError) return "exit";
+  if (e instanceof ReviewTimeoutError && e.outcome.stopReason === "stalled") return "silent";
+  return undefined;
+}
 
 /**
  * Reviews the PR, writes the receipt through the same `review()` the foreground command uses, keeps a progress row
@@ -122,9 +151,11 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
   };
   try {
     const limitMs = opts.timeoutMs ?? reviewTimeoutFromEnv();
-    const idleMs = opts.idleMs ?? reviewIdleFromEnv();
+    // This worker acts on silence, so its idle guard is the shorter of the operator's setting and the window above.
+    const idleMs = opts.idleMs ?? Math.min(reviewIdleFromEnv(), REVIEW_SILENCE_MS);
     persist({ deadlineMs: limitMs, deadlineAt: d.now() + limitMs, idleMs });
-    const run = () =>
+    const deadlineAtReal = Date.now() + limitMs;
+    const run = (budgetMs: number) =>
       review(d, initial.pr, initial.model ?? loadReviewSettings(d.store.root).model, {
         onOutput,
         onHead: (sha) => persist({ sha }),
@@ -134,22 +165,31 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
           persist({ reviewerStartTime: processStartTime(pid) });
         },
         onProgress,
-        timeoutMs: limitMs,
+        timeoutMs: budgetMs,
         idleMs,
         ...(opts.progressMs === undefined ? {} : { progressMs: opts.progressMs }),
         ...(opts.cleanupSandbox === undefined ? {} : { cleanupSandbox: opts.cleanupSandbox }),
       });
-    const result = await run().catch(async (e: unknown) => {
-      if (!(e instanceof ReviewNoVerdictError)) throw e;
-      // A reviewer that ends its turn without a verdict is restarted once, in a fresh process: a silence the first
-      // pane never answered may be the pane, not the diff. A second silence is a failed review, never a pass.
-      onProgress("dori: no verdict as the answer's last line; restarting the reviewer once");
-      persist({ attempts: 2 });
-      return run().catch((again: unknown) => {
-        if (!(again instanceof ReviewNoVerdictError)) throw again;
-        throw new ReviewNoVerdictError(`no verdict after 2 attempts: ${firstLine(again)}`);
-      });
-    });
+    // One restart, in a fresh process, for a reviewer that went silent or ended without a verdict: the first pane may
+    // be the problem, not the diff. A second failure of either kind is a failed review, never a pass; its error keeps
+    // the second attempt and the row's previousError keeps the first. The restart runs on what is left of the whole
+    // deadline, so two attempts never outlive the ceiling one attempt was given.
+    const runWithRestart = async (attempt: number): Promise<{ verdict: "CLEAR" | "BLOCK"; sha: string }> => {
+      try {
+        return await run(Math.max(0, deadlineAtReal - Date.now()));
+      } catch (e) {
+        if (attempt >= 2) throw afterRestart(e);
+        if (!restartable(e)) throw e;
+        const silence =
+          e instanceof ReviewTimeoutError
+            ? `no new output for ${duration(e.outcome.lastOutputAgeMs)}`
+            : "no verdict as the answer's last line";
+        onProgress(`dori: ${silence}; restarting the reviewer once`);
+        persist({ attempts: 2, previousError: firstLine(e) });
+        return runWithRestart(2);
+      }
+    };
+    const result = await runWithRestart(1);
     persist({
       state: "done",
       verdict: result.verdict,
@@ -165,9 +205,11 @@ export async function runReviewJob(d: Deps, id: string, opts: RunReviewOptions =
     const timeout = e instanceof ReviewTimeoutError ? e : undefined;
     const diagnostic = timeout?.diagnostic;
     const stopping = timeout?.outcome.reported === true && !timeout.outcome.killed && !timeout.outcome.exited;
+    const reason = failureReasonOf(e);
     persist({
       state: stopping ? "stopping" : "failed",
       error: firstLine(e),
+      ...(reason === undefined ? {} : { failureReason: reason }),
       ...(timeout === undefined ? {} : { stopReason: timeout.outcome.stopReason }),
       ...(diagnostic === undefined ? {} : { diagnostic }),
       ...progressFields(),
