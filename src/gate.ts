@@ -100,7 +100,12 @@ async function gateRefusal(d: Deps, pr: PrRef, sha: string): Promise<[MergeOutco
  * has no workflows, and no `pull_request` run at the exact head is outside green; any other uncertain answer is a
  * refusal. A green check list alone is not green while a `pull_request` workflow at the exact head is queued, waiting
  * for approval or cancelled. */
-export type CheckGate = { readonly none: boolean; readonly refusal?: [MergeOutcome, string] };
+export type CheckGate = {
+  readonly none: boolean;
+  readonly refusal?: [MergeOutcome, string];
+  /** The only blocking dimension: no check ran while the repository has workflows. A recorded waiver may land it. */
+  readonly noChecks?: { readonly workflows: number };
+};
 
 const checkRefusal = (why: string): CheckGate => ({ none: false, refusal: ["checks_red", why] });
 
@@ -193,5 +198,5 @@ const noChecksGate = async (
   if (runs !== undefined) return { none: false, refusal: runs };
   if (wf.count === undefined) return checkRefusal(`workflow count for ${pr.repo} is unknown`);
   if (wf.count === 0) return { none: true };
-  return checkRefusal(refusal(wf.count));
+  return { none: false, refusal: ["checks_red", refusal(wf.count)], noChecks: { workflows: wf.count } };
 };

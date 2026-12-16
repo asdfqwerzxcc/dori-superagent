@@ -3,11 +3,11 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { short } from "./lane-repo.ts";
+import { asSha, laneHead, laneRepo, short } from "./lane-repo.ts";
 import { checkGate } from "./gate.ts";
+import { landingOf, recordLanding } from "./lane-waiver.ts";
 import type { Deps } from "./harness.ts";
 import { laneReceiptFor } from "./lane-patch.ts";
-import { asSha, laneHead, laneRepo } from "./lane-repo.ts";
 import { branchOf } from "./lane-worktree.ts";
 import { type OwnRemote, remoteRepo, upstreamRefusal } from "./own-remote.ts";
 import { findOpenPr, findPrAtHead, prIdentityRefusal } from "./pr.ts";
@@ -39,7 +39,7 @@ function briefTitle(lane: Lane): string | undefined {
   return title === undefined || title === "" ? undefined : title;
 }
 
-export type LaneMergeOptions = { readonly dryRun?: boolean };
+export type LaneMergeOptions = { readonly dryRun?: boolean; readonly waiver?: string };
 
 /** The lane repository's own remote: `fork` when the checkout has one, else `origin`. A fork is never required
  * (the design repository has only origin), and a selected remote that is the upstream is refused, not written. */
@@ -208,11 +208,11 @@ export async function mergeLane(d: Deps, key: string, opts: LaneMergeOptions = {
   if (push.code !== 0)
     throw new Refusal(`lane ${key}: cannot push ${branch} to ${remote.name} (${repo}): ${gitWhy(push)}`);
   const pr = await upsertPr(d, lane, repo, branch, head, bodyPath);
-  const check = await checkGate(d, { repo, number: pr.number }, head);
-  if (check.refusal !== undefined) {
-    d.usage.record({ name: "dori.merge_decided", outcome: check.refusal[0] });
+  const landing = landingOf(await checkGate(d, { repo, number: pr.number }, head), opts.waiver);
+  if (landing.refusal !== undefined) {
+    d.usage.record({ name: "dori.merge_decided", outcome: landing.refusal[0] });
     throw new Refusal(
-      `MERGE_REFUSED lane ${key}: PR #${pr.number} (${pr.url}) is not ready: ${check.refusal[1]}; ` +
+      `MERGE_REFUSED lane ${key}: PR #${pr.number} (${pr.url}) is not ready: ${landing.refusal[1]}; ` +
         `rerun dori merge ${key} once checks and the workflow are green`,
     );
   }
@@ -230,14 +230,14 @@ export async function mergeLane(d: Deps, key: string, opts: LaneMergeOptions = {
     throw new Refusal(
       `lane ${key}: PR #${pr.number} (${pr.url}) did not merge: ${ghWhy(merged)}; the remote branch was kept`,
     );
-  d.usage.record({ name: "dori.merge_decided", outcome: "merged" });
+  recordLanding(d, receipt, landing.waiver, pr.url);
   const del = await d.exec("git", ["-C", path, "push", remote.name, "--delete", branch]);
   const deleteWhy = (del.stderr || del.stdout).trim();
   const deleted = del.code === 0 || /remote ref does not exist/i.test(deleteWhy);
   return [
     ...plan,
     `MERGED ${branch} head=${short(head)} repo=${repo} pr=#${pr.number} ${pr.url} ` +
-      `checks=${check.none ? "none" : "green"} branch=${deleted ? "deleted" : "kept"}`,
+      `checks=${landing.checks} branch=${deleted ? "deleted" : "kept"}`,
     ...(deleted
       ? []
       : [

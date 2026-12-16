@@ -116,14 +116,20 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       const unknownBundle = a.flags.has("bundle");
       const lane = one(a, "lane");
       const dryRun = one(a, "dry-run") === "true";
+      const waiver = one(a, "waiver");
+      if (waiver !== undefined && waiver.trim() === "")
+        throw new Refusal("--waiver needs a reason text: an empty or whitespace-only waiver is not recorded");
       if (lane !== undefined && x !== undefined) throw new Refusal("give a lane key or --lane, not both");
       const target = lane ?? x;
       if (target !== undefined && !isPrId(target)) {
         if (unknownBundle) throw new Refusal("unknown flag --bundle");
         const key = target.startsWith("lane/") ? target.slice("lane/".length) : target;
-        for (const line of await mergeLane(d, key, { dryRun })) console.log(line);
+        for (const line of await mergeLane(d, key, { dryRun, ...(waiver !== undefined ? { waiver } : {}) }))
+          console.log(line);
         return 0;
       }
+      if (waiver !== undefined)
+        throw new Refusal("--waiver records a CI waiver on a lane receipt; give a lane key, not a PR");
       if (unknownBundle) throw new Refusal("unknown flag --bundle");
       console.log(await mergeGate(d, need(target, "PR or lane key"), { dryRun }));
       return 0;

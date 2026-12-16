@@ -147,6 +147,9 @@ export type LaneChunkReceipt = {
   note?: string;
 };
 
+/** The CI waiver a landing took: the verbatim reason the check gate's no-checks answer was accepted, when, and the PR. */
+export type LaneWaiver = { readonly text: string; readonly at: number; readonly pr: string };
+
 /** The verdict a reviewer gave one lane diff: `receipts/lane_<key>@<tip>.json`. */
 export type LaneReceipt = {
   lane: string;
@@ -171,6 +174,8 @@ export type LaneReceipt = {
   chunks?: readonly LaneChunkReceipt[];
   /** The lock epoch (acquisition time) an older chunked review stamped on this receipt. */
   writerAt?: number;
+  /** Set at merge time when `dori merge --waiver` landed the lane: the receipt keeps CLEAR, the landing records why. */
+  waiver?: LaneWaiver;
 };
 
 export type ItemStatus = "open" | "running" | "done" | "dropped";

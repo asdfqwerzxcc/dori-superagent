@@ -9,6 +9,7 @@ import { loadReviewSettings } from "./hooks.ts";
 import { lanePatch, pickLaneReceipt } from "./lane-patch.ts";
 import { reviewBinding } from "./lane-review-binding.ts";
 import { laneReviewTarget } from "./lane-review-target.ts";
+import { waiverLines } from "./lane-waiver.ts";
 import { Refusal } from "./refusal.ts";
 import { reviewRunLines } from "./review-drain.ts";
 import { finishJob, jobPath, killRecordedRun, legacyKillEnabled, readJob } from "./review-job.ts";
@@ -73,7 +74,7 @@ export async function runReviewCommand(d: Deps, a: Args, x: string | undefined):
     return job.state === "done" && job.verdict === "CLEAR" ? 0 : 1;
   }
   if (a.flags.has("list")) {
-    const lines = reviewRunLines(d, true);
+    const lines = [...reviewRunLines(d, true), ...waiverLines(d)];
     for (const line of lines) console.log(line);
     if (lines.length === 0) console.log("REVIEWS none");
     return 0;
