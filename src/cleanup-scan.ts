@@ -19,7 +19,7 @@ export type TreeStats = {
   readonly bytes: number;
   readonly mtimeMs: number;
   readonly newestMtimeMs: number;
-  readonly largestFile?: FileNode;
+  readonly overCap?: FileNode[];
 };
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -33,7 +33,12 @@ const vanished = (e: unknown): boolean => {
  * Recursive size and timestamps, without following symlinks. Vanished descendants cost only their own bytes; any
  * other scan failure is recorded so the caller keeps the entry and surfaces the error.
  */
-export const scanTree = (path: string, io: CleanupIo, failures: CleanupFailure[]): TreeStats | undefined => {
+export const scanTree = (
+  path: string,
+  io: CleanupIo,
+  failures: CleanupFailure[],
+  overBytes: number,
+): TreeStats | undefined => {
   let st: Stats | undefined;
   try {
     st = io.lstat(path);
@@ -44,9 +49,9 @@ export const scanTree = (path: string, io: CleanupIo, failures: CleanupFailure[]
   if (st === undefined) return undefined;
   const mtimeMs = st.mtimeMs;
   if (!st.isDirectory()) {
-    if (!st.isFile()) return { bytes: st.size, mtimeMs, newestMtimeMs: mtimeMs };
-    const largestFile: FileNode = { path, bytes: st.size, mtimeMs };
-    return { bytes: st.size, mtimeMs, newestMtimeMs: mtimeMs, largestFile };
+    if (!st.isFile() || st.size <= overBytes) return { bytes: st.size, mtimeMs, newestMtimeMs: mtimeMs };
+    const overCap: FileNode[] = [{ path, bytes: st.size, mtimeMs }];
+    return { bytes: st.size, mtimeMs, newestMtimeMs: mtimeMs, overCap };
   }
   let names: string[];
   try {
@@ -57,18 +62,20 @@ export const scanTree = (path: string, io: CleanupIo, failures: CleanupFailure[]
   }
   let total = 0;
   let newestMtimeMs = mtimeMs;
-  let largestFile: FileNode | undefined;
+  let overCap: FileNode[] | undefined;
   for (const name of names) {
-    const child = scanTree(join(path, name), io, failures);
+    const child = scanTree(join(path, name), io, failures, overBytes);
     if (child === undefined) continue;
     total += child.bytes;
     if (child.newestMtimeMs > newestMtimeMs) newestMtimeMs = child.newestMtimeMs;
-    if (child.largestFile !== undefined && (largestFile === undefined || child.largestFile.bytes > largestFile.bytes))
-      largestFile = child.largestFile;
+    if (child.overCap !== undefined) {
+      if (overCap === undefined) overCap = [];
+      overCap.push(...child.overCap);
+    }
   }
-  return largestFile === undefined
+  return overCap === undefined
     ? { bytes: total, mtimeMs, newestMtimeMs }
-    : { bytes: total, mtimeMs, newestMtimeMs, largestFile };
+    : { bytes: total, mtimeMs, newestMtimeMs, overCap };
 };
 
 export const children = (root: string, io: CleanupIo, failures: CleanupFailure[]): { name: string; path: string }[] => {

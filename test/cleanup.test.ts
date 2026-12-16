@@ -6,7 +6,7 @@ import { runCleanup } from "../src/cli-cleanup.ts";
 import { applyCleanup, cleanupRoots, planCleanup } from "../src/cleanup.ts";
 import { runDutyCleanup } from "../src/duty-cleanup.ts";
 import { dutyTick } from "../src/duty.ts";
-import { DAY, NOW, captured, dir, home, lane } from "./cleanup-fixtures.ts";
+import { DAY, NOW, aged, captured, dir, home, lane } from "./cleanup-fixtures.ts";
 import { setup } from "./harness-setup.ts";
 
 describe("scratch cleanup", () => {
@@ -52,6 +52,24 @@ describe("scratch cleanup", () => {
     const stale = dir(join(h, ".scratch"), "stale", 6);
     const plan = planCleanup({ roots: cleanupRoots(h), now: NOW });
     expect(plan.entries.map((e) => e.path)).toEqual([stale]);
+  });
+
+  test("keeps a broad open cwd from guarding every scratch entry while protecting a containing worktree", () => {
+    const h = home();
+    const tmp = join(h, "tmp");
+    const old = dir(tmp, "old", 9);
+    const clone = dir(tmp, "clone", 9);
+    const worktree = join(clone, "wt");
+    mkdirSync(worktree, { recursive: true });
+    aged(clone, 9);
+    const lanes = [
+      lane("broad", "working", { cwd: h, worktree: join(h, "worktrees", "broad") }),
+      lane("nested", "working", { cwd: h, worktree }),
+    ];
+    const paths = planCleanup({ roots: cleanupRoots(h), lanes, now: NOW }).entries.map((e) => e.path);
+    expect(paths).toContain(old);
+    expect(paths).not.toContain(clone);
+    expect(paths).not.toContain(worktree);
   });
 });
 

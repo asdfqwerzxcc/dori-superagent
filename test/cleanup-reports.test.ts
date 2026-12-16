@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { REPORT_KEEP_DAYS, applyCleanup, cleanupRoots, planCleanup } from "../src/cleanup.ts";
+import { applyCleanup, cleanupRoots, planCleanup } from "../src/cleanup.ts";
 import { NOW, aged, dir, failing, file, home } from "./cleanup-fixtures.ts";
 
 describe("reports cleanup", () => {
@@ -13,14 +13,17 @@ describe("reports cleanup", () => {
     const recent = dir(reports, "recent", 20);
     const git = dir(reports, ".git", 40);
     const oldBig = file(reports, "old-big.bin", 10, 1000);
+    const sixDayBig = file(reports, "six-day-big.bin", 6, 1000);
+    const sevenDayBig = file(reports, "seven-day-big.bin", 7, 1000);
     const freshBig = file(reports, "fresh-big.bin", 2, 1000);
     const plainOld = file(reports, "plain.md", 40, 10);
     const plan = planCleanup({ roots: cleanupRoots(h), now: NOW, maxReportBytes: 500 });
     const byPath = new Map(plan.entries.map((e) => [e.path, e]));
-    expect([...byPath.keys()].sort()).toEqual([oldDir, oldBig, plainOld].sort());
+    expect([...byPath.keys()].sort()).toEqual([oldDir, oldBig, sevenDayBig, plainOld].sort());
     expect(byPath.get(oldBig)!.reason).toBe("size");
+    expect(byPath.get(sevenDayBig)!.reason).toBe("size");
     expect(byPath.get(oldDir)!.reason).toBe("age");
-    expect(REPORT_KEEP_DAYS).toBe(7);
+    expect(byPath.has(sixDayBig)).toBe(false);
     expect(existsSync(recent)).toBe(true);
     expect(existsSync(git)).toBe(true);
     expect(existsSync(freshBig)).toBe(true);
@@ -137,5 +140,39 @@ describe("reports cleanup", () => {
     expect(plan.entries).toEqual([]);
     expect(plan.failures).toEqual([]);
     expect(existsSync(bigOutside)).toBe(true);
+  });
+
+  test("selects every nested file over the cap individually", () => {
+    const h = home();
+    const reports = cleanupRoots(h).reports;
+    mkdirSync(reports, { recursive: true });
+    const container = dir(reports, "container", 20);
+    const first = file(container, "first.bin", 9, 1000);
+    const second = file(container, "second.bin", 9, 1200);
+    aged(container, 20);
+    const plan = planCleanup({ roots: cleanupRoots(h), now: NOW, maxReportBytes: 500 });
+    expect(plan.entries.map((e) => e.path).sort()).toEqual([first, second].sort());
+    expect(plan.entries.every((e) => e.reason === "size")).toBe(true);
+    const out = applyCleanup(plan, { stateDir: join(h, "state"), now: NOW });
+    expect(out.removed.map((e) => e.path).sort()).toEqual([first, second].sort());
+    expect(existsSync(container)).toBe(true);
+  });
+
+  test("removes an old oversized file even when a larger fresh file sits beside it", () => {
+    const h = home();
+    const reports = cleanupRoots(h).reports;
+    mkdirSync(reports, { recursive: true });
+    const container = dir(reports, "container", 20);
+    const freshHuge = file(container, "fresh-huge.bin", 2, 5000);
+    const oldOver = file(container, "old-over.bin", 10, 1000);
+    aged(container, 20);
+    const plan = planCleanup({ roots: cleanupRoots(h), now: NOW, maxReportBytes: 500 });
+    expect(plan.entries.map((e) => e.path)).toEqual([oldOver]);
+    expect(plan.entries[0]!.reason).toBe("size");
+    const out = applyCleanup(plan, { stateDir: join(h, "state"), now: NOW });
+    expect(out.removed.map((e) => e.path)).toEqual([oldOver]);
+    expect(existsSync(oldOver)).toBe(false);
+    expect(existsSync(freshHuge)).toBe(true);
+    expect(existsSync(container)).toBe(true);
   });
 });

@@ -16,7 +16,7 @@ export const SCRATCH_DAYS = 3;
 export const REPORTS_DAYS = 30;
 export const REPORT_MAX_BYTES = 1024 ** 3;
 /** Reports younger than this are never removed, by age or by size (the brief's hard floor). */
-export const REPORT_KEEP_DAYS = 7;
+const REPORT_KEEP_DAYS = 7;
 
 const DAY = 86_400_000;
 
@@ -98,28 +98,31 @@ export const planCleanup = ({
   const io: CleanupIo = { ...defaultIo, ...ioOverride };
   const live = lanes.filter(openLane);
   const keys = new Set(live.map((lane) => lane.key));
-  const trees = live
-    .flatMap((lane) => [lane.worktree, lane.cwd])
+  const worktrees = live
+    .map((lane) => lane.worktree)
+    .filter((path): path is string => path !== undefined && path !== "")
+    .map(normalized);
+  const cwds = live
+    .map((lane) => lane.cwd)
     .filter((path): path is string => path !== undefined && path !== "")
     .map(normalized);
   const guarded = (name: string, path: string): boolean =>
-    keys.has(name) || trees.some((tree) => within(path, tree) || within(tree, path));
+    keys.has(name) ||
+    worktrees.some((tree) => within(path, tree) || within(tree, path)) ||
+    cwds.some((cwd) => within(cwd, path));
   const entries: CleanupEntry[] = [];
   const failures: CleanupFailure[] = [];
   let kept = 0;
   const inspect = (path: string): { stats?: TreeStats; failed: boolean } => {
     const before = failures.length;
-    const stats = scanTree(path, io, failures);
+    const stats = scanTree(path, io, failures, maxReportBytes);
     if (stats === undefined) return { failed: failures.length !== before };
     return { stats, failed: failures.length !== before };
   };
-  const bigFile = (stats: TreeStats): FileNode | undefined => {
-    const big = stats.largestFile;
-    if (big === undefined) return undefined;
-    if (now - big.mtimeMs < REPORT_KEEP_DAYS * DAY) return undefined;
-    if (big.bytes <= maxReportBytes) return undefined;
-    return big;
-  };
+  const bigFiles = (stats: TreeStats): FileNode[] =>
+    (stats.overCap ?? [])
+      .filter((file) => now - file.mtimeMs >= REPORT_KEEP_DAYS * DAY)
+      .sort((a, b) => a.path.localeCompare(b.path));
   for (const root of roots.scratch) {
     for (const { name, path } of children(root, io, failures)) {
       if (guarded(name, path)) {
@@ -149,10 +152,10 @@ export const planCleanup = ({
       continue;
     }
     const newestAge = now - stats.newestMtimeMs;
-    const big = bigFile(stats);
+    const big = bigFiles(stats);
     if (newestAge < REPORT_KEEP_DAYS * DAY) {
-      if (big !== undefined)
-        entries.push(entry(big.path, roots.reports, "reports", "size", now - big.mtimeMs, big.bytes));
+      for (const file of big)
+        entries.push(entry(file.path, roots.reports, "reports", "size", now - file.mtimeMs, file.bytes));
       kept += 1;
       continue;
     }
@@ -160,8 +163,9 @@ export const planCleanup = ({
       entries.push(entry(path, roots.reports, "reports", "age", newestAge, stats.bytes));
       continue;
     }
-    if (big !== undefined) {
-      entries.push(entry(big.path, roots.reports, "reports", "size", now - big.mtimeMs, big.bytes));
+    if (big.length > 0) {
+      for (const file of big)
+        entries.push(entry(file.path, roots.reports, "reports", "size", now - file.mtimeMs, file.bytes));
       kept += 1;
       continue;
     }
