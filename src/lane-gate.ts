@@ -153,7 +153,7 @@ export async function laneGate(d: Deps, lane: Lane): Promise<LaneGate> {
   return { ok: true, tip, receipt };
 }
 
-/** `reviewed`, `queued`, a non-CLEAR verdict or `no receipt` for one lane row in `dori status`. */
+/** `reviewed`, `waived`, `queued`, a non-CLEAR verdict or `no receipt` for one lane row in `dori status`. */
 export async function reviewLabel(d: Deps, lane: Lane): Promise<string> {
   if (lane.baseSha === undefined) return "no receipt";
   const tip = (await laneHead(d, lane)) ?? lane.tipSha;
@@ -169,5 +169,6 @@ export async function reviewLabel(d: Deps, lane: Lane): Promise<string> {
     if (job === "corrupt") return "unreadable";
     return job !== undefined ? "queued" : "no receipt";
   }
+  if (receipt.waiver !== undefined) return "waived";
   return receipt.verdict === "CLEAR" ? "reviewed" : receipt.verdict;
 }

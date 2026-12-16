@@ -62,7 +62,10 @@ export function closedReviewLabel(d: Deps, lane: Lane): string {
   if (lane.baseSha === undefined || tip === undefined) return "no receipt";
   try {
     const exact = d.store.receipts.laneReceipts(lane.key).find((receipt) => receipt.tip === tip);
-    if (exact !== undefined) return exact.verdict === "CLEAR" ? "reviewed" : exact.verdict;
+    if (exact !== undefined) {
+      if (exact.waiver !== undefined) return "waived";
+      return exact.verdict === "CLEAR" ? "reviewed" : exact.verdict;
+    }
     const job = reviewJobFor(d.store.root, lane.key, tip);
     if (job === "corrupt") return "unreadable";
     return job === undefined ? "no receipt" : "queued";

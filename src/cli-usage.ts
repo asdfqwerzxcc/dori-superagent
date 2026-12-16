@@ -71,9 +71,14 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               spawns a reviewer; a request has no deadline and is never expired.
                                               --restart replaces the request; --legacy-kill also kills a reviewer
                                               tree an older dori recorded
-  dori merge <lane-key|lane/key> [--dry-run]  default gate: CLEAR lane receipt at the head -> push lane/<key> to the
+  dori merge <lane-key|lane/key> [--dry-run] [--waiver TEXT]
+                                              default gate: CLEAR lane receipt at the head -> push lane/<key> to the
                                               lane repo's own remote (fork when present, else origin) -> PR against
                                               main -> checks green (or none) -> merge commit -> delete the remote branch
+                                              --waiver TEXT lands a lane whose ONLY refusal is the check gate's
+                                              no-checks answer (Actions disabled, no check registered): the text is
+                                              recorded verbatim on the lane receipt and dori status shows review=waived;
+                                              a waiver never covers a failing check or a missing/BLOCK receipt
   dori merge <owner/repo#N> [--dry-run]       PR form: CLEAR receipt at that head + green checks and pull_request
                                               workflow runs when configured -> squash merge (refused while workflow
                                               status cannot be verified)

@@ -227,6 +227,15 @@ present, else origin; an upstream is refused), creates or updates the PR against
 pending or failed, merges with a merge commit, and deletes the remote branch. A repository with no configured workflows
 records `checks=none` and is not refused. The `dori merge <owner/repo#N>` form remains for non-lane PRs.
 
+A landing whose only refusal is the check gate's no-checks answer — Actions is disabled, so no check can register
+while the repository still reports a workflow — can go through with an explicit, recorded waiver:
+`dori merge <key> --waiver '<why CI could not run>'`. The text is stored verbatim on the lane receipt as `waiver`
+(`{ text, at, pr }`), the MERGED line says `checks=waived`, `dori status` shows `review=waived` and
+`dori review --list` prints a `WAIVED` line carrying the reason, and usage records `merged_waived`. A waiver never
+covers a failing check, a failed `pull_request` workflow run, a missing or BLOCK receipt, or an answer the gate could
+not verify: each keeps refusing with its own reason, exactly as it does without the flag. An empty or whitespace-only
+`--waiver` is refused, and the PR form (`dori merge <owner/repo#N>`) refuses the flag rather than ignoring it.
+
 There is no bundle landing mode: `dori bundle` and `dori merge --bundle` were removed, so several lanes land as several
 PRs, each on its own CLEAR receipt.
 
