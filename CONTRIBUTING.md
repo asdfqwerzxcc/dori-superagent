@@ -20,6 +20,8 @@ bun install --frozen-lockfile
 bun run ci
 ```
 
+Enable the pre-commit format gate once per clone with `git config core.hooksPath .githooks`.
+
 `bun run ci` is the same chain CI runs:
 
 - `check` — Biome lint and format.
