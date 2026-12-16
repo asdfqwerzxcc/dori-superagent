@@ -76,7 +76,7 @@ describe("recording a session after a lead pane opens", () => {
   test("an older transcript never becomes the pointer", async () => {
     const h = home();
     const root = sessionRoot();
-    const old = sessionFile(root, "/w", "old.jsonl", 1_000);
+    sessionFile(root, "/w", "old.jsonl", 1_000);
     let sleeps = 0;
     const got = await recordOpenedLeadSession(h, { runtime: "herdr", id: "w1:p2" }, "/w", 50_000, {
       sessionsRoot: root,
@@ -88,7 +88,6 @@ describe("recording a session after a lead pane opens", () => {
     });
     expect(got).toBeUndefined();
     expect(readLeadSession(h)).toBeUndefined();
-    expect(old).toContain("old.jsonl");
     expect(sleeps).toBe(1);
   });
 
@@ -104,5 +103,19 @@ describe("recording a session after a lead pane opens", () => {
       }),
     ).toBeUndefined();
     expect(sleeps).toBe(0);
+  });
+
+  test("a file even slightly older than openedAt is never recorded", async () => {
+    const h = home();
+    const root = sessionRoot();
+    sessionFile(root, "/w", "before.jsonl", 3_000);
+    const got = await recordOpenedLeadSession(h, { runtime: "herdr", id: "w1:p2" }, "/w", 4_000, {
+      sessionsRoot: root,
+      now: 5_000,
+      attempts: 1,
+      sleep: async () => {},
+    });
+    expect(got).toBeUndefined();
+    expect(readLeadSession(h)).toBeUndefined();
   });
 });

@@ -1,6 +1,6 @@
 import { refText } from "./refs.ts";
 import { resolveLeadSession } from "./lead-session.ts";
-import { shq } from "./delivery.ts";
+import { quoteArg } from "./lead-swap-target.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { groupId } from "./runtime/group.ts";
 import type { Deps } from "./harness.ts";
@@ -30,7 +30,9 @@ export const dutyCommand = (
   root: string,
   supervised: boolean,
 ): ((session: string | undefined) => string) =>
-  supervised ? (session) => `${agent("duty.md")} ${shq(dutyKickoff(lead, session, root))}` : () => agent("duty.md");
+  supervised
+    ? (session) => `${agent("duty.md")} ${quoteArg(dutyKickoff(lead, session, root), process.platform)}`
+    : () => agent("duty.md");
 
 export type DutyAgent = { readonly ref: SessionRef; readonly reused: boolean };
 

@@ -5,7 +5,7 @@ import type { SessionRef } from "./runtime/types.ts";
 import { RuntimeChoiceError } from "./runtime/select.ts";
 import { laneStatusLines, type LaneStatusOptions } from "./status-scan.ts";
 import { enabledPluginNames, pluginLines } from "./plugins/state.ts";
-import { CORE_UNITS, formatSupervised, supervisorHealth } from "./supervisors.ts";
+import { CORE_UNITS, formatSupervised, supervisorHealth, supervisorRecord } from "./supervisors.ts";
 import { formatUnitPlacement } from "./unit-placement.ts";
 import { repairStaleRoles } from "./role-reconcile.ts";
 import { scanWorktrees } from "./worktrees.ts";
@@ -20,12 +20,13 @@ function runtimeLine(d: Deps): string {
   }
 }
 
-const dutyText = (root: string, ref: SessionRef | undefined): string => {
-  if (ref !== undefined) return refText(ref);
+const dutyText = (ref: SessionRef | undefined): string => (ref === undefined ? "-" : refText(ref));
+
+const dutyLoopText = (root: string): string | undefined => {
   const supervisor = supervisorHealth(root).find((h) => h.name === "supervisor");
-  if (supervisor?.alive !== true) return "-";
+  if (supervisor?.alive !== true) return undefined;
   const unit = supervisor.units.find((u) => u.name === "duty");
-  return unit?.alive === true && unit.pid !== undefined ? `supervised(pid=${unit.pid})` : "-";
+  return unit?.alive === true && unit.pid !== undefined ? `supervised(pid=${unit.pid})` : undefined;
 };
 
 export async function status(d: Deps, opts: LaneStatusOptions = {}): Promise<void> {
@@ -33,11 +34,14 @@ export async function status(d: Deps, opts: LaneStatusOptions = {}): Promise<voi
   console.log(runtimeLine(d));
   const roles = d.store.roles();
   const show = (ref: SessionRef | undefined) => (ref ? refText(ref) : "-");
-  console.log(`lead=${show(roles.lead)} duty=${dutyText(d.store.root, roles.duty)} home=${d.store.root}`);
+  const dutyLoop = dutyLoopText(d.store.root);
+  console.log(
+    `lead=${show(roles.lead)} duty=${dutyText(roles.duty)}${dutyLoop === undefined ? "" : ` duty-loop=${dutyLoop}`} home=${d.store.root}`,
+  );
   for (const line of notices) console.log(line);
   const health = supervisorHealth(d.store.root);
   for (const line of formatSupervised(health)) console.log(line);
-  if (health.some((h) => h.name === "supervisor"))
+  if (supervisorRecord(d.store.root, "supervisor") !== undefined)
     console.log(formatUnitPlacement(health, [...CORE_UNITS, ...enabledPluginNames(d.store.root)]));
   for (const line of pluginLines(d.store.root)) console.log(line);
   for (const line of await laneStatusLines(d, d.store.lanes(), opts)) console.log(line);

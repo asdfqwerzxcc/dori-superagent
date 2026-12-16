@@ -5,6 +5,7 @@ import { writeLeadSession } from "../src/lead-session.ts";
 import { processStartTimeMs } from "../src/process-liveness.ts";
 import { cliOutsideInstalled, writeSupervisorRecord } from "../src/supervisors.ts";
 import { World, href } from "./fake.ts";
+import { terminal } from "./fake-hc.ts";
 import { captureIo } from "./inbox-setup.ts";
 import { beat } from "./supervisor-fixtures.ts";
 
@@ -85,5 +86,23 @@ describe("dori status reconciles stale roles", () => {
     expect(out).toContain("STALE duty=w1:p9: pane not found; cleared role");
     expect(d.store.roles()).toEqual({ lead: href("w1:p1") });
     expect(out).toContain("duty=- ");
+  });
+
+  test("an hc lead whose TUI exited is stale and cleared", async () => {
+    const w = new World();
+    const d = w.deps({ runtime: "hc" });
+    w.hc.terminals.set("t1", terminal({ pid: 900, status: { state: "idle", app: "omo" } }));
+    w.tree = [{ pid: 900, exe: "powershell.exe" }];
+    d.store.setRole("lead", { runtime: "hc", id: "t1" });
+    const { out } = await run(d);
+    expect(out).toContain("STALE lead=hc:t1: pane has no agent (shell/exited); cleared role");
+    expect(d.store.roles().lead).toBeUndefined();
+  });
+
+  test("a home with no supervisor record prints no UNITS line", async () => {
+    const w = new World();
+    const d = w.deps();
+    const { out } = await run(d);
+    expect(out).not.toContain("UNITS ");
   });
 });

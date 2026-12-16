@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { up } from "../src/cli-up.ts";
+import { dutyCommand } from "../src/duty-agent.ts";
 import { readLeadSession, writeLeadSession } from "../src/lead-session.ts";
 import { clearLeadStarting } from "../src/lead-starting.ts";
 import { processStartTimeMs } from "../src/process-liveness.ts";
@@ -192,5 +193,30 @@ describe("a new lead hands the duty agent the session path", () => {
     await run(d);
     expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p2", session });
     expect(dutyRuns(w)[0]).toContain(`lead-session=${session}`);
+  });
+
+  describe("duty kickoff and reuse edges", () => {
+    test("the kickoff is quoted for the pane shell, apostrophes included", () => {
+      const command = dutyCommand(() => "omo --x", href("w1:p1"), "/h", true)("/tmp/it's.jsonl");
+      expect(command).toContain(process.platform === "win32" ? "it''s" : "it'\\''s");
+      expect(command).toContain("lead=w1:p1");
+    });
+
+    test("a pane-mode duty reused under a supervisor gets the supervised kickoff", async () => {
+      const w = new World();
+      const d = w.deps();
+      w.addPane("w1:p3", "idle");
+      d.store.setRole("duty", href("w1:p3"));
+      await run(d);
+      d.store.saveInbox(href("w1:p3"), []);
+      clearLeadStarting(d.store.root);
+      w.panes.get("w1:p2")!.status = "idle";
+      supervised(d);
+      await run(d);
+      const queued = d.store.queued(href("w1:p3"));
+      expect(queued).toHaveLength(1);
+      expect(queued[0]?.text).toContain("lead=w1:p2");
+      expect(queued[0]?.text).toContain("supervisor 유닛에서");
+    });
   });
 });

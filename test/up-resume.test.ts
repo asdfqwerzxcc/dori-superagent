@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { up } from "../src/cli-up.ts";
 import { readLeadSession, writeLeadSession } from "../src/lead-session.ts";
@@ -95,12 +95,17 @@ describe("a replacement lead follows the session pointer", () => {
     writeFileSync(session, '{"type":"session"}\n');
     d.store.setRole("lead", href("w1:p1"));
     writeLeadSession(d.store.root, href("w1:p1"), session);
+    w.onSleep = () => {
+      const now = new Date();
+      utimesSync(session, now, now);
+    };
     await captureIo(async () => {
       await up(d, "/w", true);
       return 0;
     });
     expect(leadRun(w)).not.toContain("--session");
     expect(d.store.roles().lead).toEqual(href("w1:p2"));
+    expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p1", session });
     expect(w.panes.has("w1:p1")).toBe(false);
   });
 
@@ -126,5 +131,25 @@ describe("a replacement lead follows the session pointer", () => {
       if (previous === undefined) delete process.env["DORI_OMO_SESSIONS"];
       else process.env["DORI_OMO_SESSIONS"] = previous;
     }
+  });
+
+  test("retire-old on an unproven lead keeps it instead of retiring", async () => {
+    const w = new World();
+    w.addPane("w1:p1", "idle");
+    w.tree = undefined;
+    const d = w.deps();
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p1"));
+    writeLeadSession(d.store.root, href("w1:p1"), session);
+    const { out } = await captureIo(async () => {
+      await up(d, "/w", true);
+      return 0;
+    });
+    expect(out).toContain("UP lead unverified");
+    expect(out).toContain("keeping w1:p1");
+    expect(d.store.roles().lead).toEqual(href("w1:p1"));
+    expect(leadRun(w)).toBe("");
+    expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p1", session });
   });
 });

@@ -75,8 +75,8 @@ export function resolveResumeSession(
 export type RecordLeadSessionOptions = ResolveLeadSessionOptions & {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly attempts?: number;
-  /** How far before the pane opened a session file's mtime may sit and still belong to it (clock slack). */
-  readonly toleranceMs?: number;
+  /** Transcripts that must never become this lead's pointer (the previous lead's file and pointer path). */
+  readonly exclude?: readonly string[];
 };
 
 const mtimeOf = (path: string): number | undefined => {
@@ -101,13 +101,13 @@ export async function recordOpenedLeadSession(
 ): Promise<string | undefined> {
   const sleep = opts.sleep ?? ((ms: number) => Bun.sleep(ms));
   const attempts = opts.attempts ?? 4;
-  const tolerance = opts.toleranceMs ?? 2_000;
   const root = opts.sessionsRoot ?? leadSessionsRoot();
+  const excluded = new Set(opts.exclude ?? []);
   if (!existsSync(join(root, projectDirName(cwd)))) return undefined;
   for (let attempt = 0; attempt < attempts; attempt++) {
     const session = newestSession(root, cwd, opts.now ?? Date.now());
     const mtime = session === undefined ? undefined : mtimeOf(session);
-    if (session !== undefined && mtime !== undefined && mtime >= since - tolerance) {
+    if (session !== undefined && !excluded.has(session) && mtime !== undefined && mtime >= since) {
       writeLeadSession(home, ref, session, opts.now ?? Date.now());
       return session;
     }

@@ -4,7 +4,13 @@ import { shq } from "./delivery.ts";
 import { dutyCommand, ensureDutyAgent, notifyDutyLead } from "./duty-agent.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { leadRestartBusy } from "./lead-restart-busy.ts";
-import { recordOpenedLeadSession, resolveResumeSession, writeLeadSession } from "./lead-session.ts";
+import {
+  readLeadSession,
+  recordOpenedLeadSession,
+  resolveLeadSession,
+  resolveResumeSession,
+  writeLeadSession,
+} from "./lead-session.ts";
 import { LEAD_ENV, leadCheck, reviveLeadInPane } from "./lead-revive.ts";
 import { leadStarting, markLeadStarting, clearLeadStarting } from "./lead-starting.ts";
 import { loopArgs, readLoopCaps } from "./loop-caps.ts";
@@ -100,7 +106,8 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   if (!retireOld && previous !== undefined && liveness === "alive") {
     clearLeadStarting(d.store.root);
     if (supervisorAlive(d.store.root)) {
-      await ensureDutyAgent(d, previous, cwd, dutyCommand(agent, previous, d.store.root, true), true);
+      const duty = await ensureDutyAgent(d, previous, cwd, dutyCommand(agent, previous, d.store.root, true), true);
+      if (duty.reused) notifyDutyLead(d, duty.ref, previous, cwd, true);
     }
     // A dead supervisor or watchdog is what this path must start; a live one is left exactly as it is.
     const state = await supervise(d, !supervisorsAlive(d.store.root));
@@ -141,8 +148,14 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   const env = { DORI_HOME: d.store.root };
   // r2: a replacement lead resumes the conversation whose transcript is known (-session), never a blank one. A live
   // lead replaced with --retire-old is the one exception: two agents must not append to the same transcript.
-  const sharesLiveTranscript = retireOld && (liveness === "alive" || liveness === "unverified");
+  const sharesLiveTranscript = retireOld && liveness === "alive";
   const resume = sharesLiveTranscript ? undefined : resolveResumeSession(d.store.root, previous, cwd, { now: d.now() });
+  const exclude = sharesLiveTranscript
+    ? [
+        readLeadSession(d.store.root)?.session,
+        previous === undefined ? undefined : resolveLeadSession(d.store.root, previous, cwd, { now: d.now() }),
+      ].filter((path): path is string => path !== undefined)
+    : [];
   const openedAt = d.now();
   const leadCommand =
     resume === undefined
@@ -166,6 +179,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     await recordOpenedLeadSession(d.store.root, lead, cwd, openedAt, {
       now: d.now(),
       ...(d.sleep === undefined ? {} : { sleep: d.sleep }),
+      ...(exclude.length === 0 ? {} : { exclude }),
     });
   } else {
     writeLeadSession(d.store.root, lead, resume, d.now());
