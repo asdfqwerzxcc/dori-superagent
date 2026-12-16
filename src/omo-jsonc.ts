@@ -1,3 +1,5 @@
+import { activeProfile, documentFormatOnMutation, formatOnMutationOff } from "./omo-config-layers.ts";
+
 type Token = { readonly text: string; readonly start: number; readonly end: number };
 
 /** Tokenizes JSONC: BOM, whitespace and comments are skipped; strings stay whole. */
@@ -63,7 +65,7 @@ function tokenizeJsonc(source: string): Token[] {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function validateJsonc(tokens: readonly Token[]): void {
+function validateJsonc(tokens: readonly Token[]): Record<string, unknown> {
   const parts: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
@@ -73,6 +75,7 @@ function validateJsonc(tokens: readonly Token[]): void {
   }
   const value: unknown = JSON.parse(parts.join(" "));
   if (!isObject(value)) throw new Error("expected a JSON object");
+  return value;
 }
 
 function containerEnd(tokens: readonly Token[], openIndex: number): number {
@@ -205,23 +208,13 @@ export function setFormatOnMutationOff(source: string): string | undefined {
   return out;
 }
 
-/** True when the document explicitly enables a non-off formatOnMutation at any effective override site. */
-export function hasEnabledFormatOnMutation(source: string): boolean {
+export function parseJsonc(source: string): Record<string, unknown> {
   const tokens = tokenizeJsonc(source);
-  if (tokens.length === 0) return false;
-  validateJsonc(tokens);
-  const { top, nested } = collectFormatProps(tokens);
-  for (const property of [...top, ...nested]) {
-    if (tokens[property.valueStart]!.text !== "{") return true;
-    const modes = propertiesOf(tokens, property.valueStart).filter((entry) => entry.key === "mode");
-    const mode = modes.at(-1);
-    if (mode === undefined) return true;
-    const raw = source.slice(tokens[mode.valueStart]!.start, tokens[mode.valueEnd]!.end);
-    try {
-      if (JSON.parse(raw) !== "off") return true;
-    } catch {
-      return true;
-    }
-  }
-  return false;
+  return tokens.length === 0 ? {} : validateJsonc(tokens);
+}
+
+/** True when the merged document-layer formatOnMutation mode is not positively off. */
+export function hasEnabledFormatOnMutation(source: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = documentFormatOnMutation(parseJsonc(source), activeProfile(env));
+  return value !== undefined && !formatOnMutationOff(value);
 }

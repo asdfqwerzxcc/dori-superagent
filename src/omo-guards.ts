@@ -20,10 +20,16 @@ const canonical = (path: string): string => {
   }
 };
 
+/** The home directory omo resolves from the environment (HOME, then USERPROFILE, then os.homedir). */
+export const envHome = (env: NodeJS.ProcessEnv = process.env): string => {
+  const raw = env["HOME"]?.trim() || env["USERPROFILE"]?.trim() || homedir();
+  return canonical(raw);
+};
+
 /** True for $HOME, any ancestor of $HOME, and omo's user/global config directories. */
 export const protectedRoot = (root: string): boolean => {
   const target = canonical(root);
-  const home = canonical(homedir());
+  const home = envHome();
   if (contains(target, home)) return true;
   const globalDirs = [join(home, ".omo")];
   for (const key of AGENT_DIR_ENV) {

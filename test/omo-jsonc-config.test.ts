@@ -127,6 +127,23 @@ describe("omo config JSONC edits", () => {
     expect(hasEnabledFormatOnMutation('{"formatOnMutation":{"languages":{"python":false}}}')).toBe(true);
     expect(hasEnabledFormatOnMutation('{"formatOnMutation":{}}')).toBe(true);
     expect(hasEnabledFormatOnMutation('{"formatOnMutation":{"mode":"off"}}')).toBe(false);
+    expect(
+      hasEnabledFormatOnMutation(
+        '{"formatOnMutation":{"mode":"off"},"[senpi]":{"formatOnMutation":{"languages":{"python":false}}}}',
+      ),
+    ).toBe(false);
+    expect(
+      hasEnabledFormatOnMutation(
+        '{"formatOnMutation":{"mode":"off"},"profiles":{"alt":{"formatOnMutation":{"languages":{}}}}}',
+        { OMO_PROFILE: "alt" },
+      ),
+    ).toBe(false);
+    expect(
+      hasEnabledFormatOnMutation(
+        '{"formatOnMutation":{"mode":"off"},"profiles":{"alt":{"formatOnMutation":{"mode":"best-effort"}}}}',
+        { OMO_PROFILE: "alt" },
+      ),
+    ).toBe(true);
     expect(hasEnabledFormatOnMutation(readFileSync(path, "utf8"))).toBe(true);
     expect(ensureNoMutationFormat(root)).toBe(true);
     const text = readFileSync(path, "utf8");
@@ -184,6 +201,25 @@ describe("omo config JSONC edits", () => {
     expect(() => ensureNoMutationFormat(root, { rename: renameFails })).toThrow("rename denied");
     expect(readFileSync(path, "utf8")).toBe(before);
     expect(readdirSync(join(root, ".omo"))).toEqual(["omo.json"]);
+  });
+
+  test("hardens new-config creation with exclusive temp files and injected failures", () => {
+    const root = tempDir("omo-json-");
+    const renameFails = () => {
+      throw new Error("rename denied");
+    };
+    expect(() => ensureNoMutationFormat(root, { rename: renameFails })).toThrow(Refusal);
+    expect(() => ensureNoMutationFormat(root, { rename: renameFails })).toThrow("rename denied");
+    expect(existsSync(join(root, ".omo", "omo.json"))).toBe(false);
+    if (existsSync(join(root, ".omo"))) expect(readdirSync(join(root, ".omo"))).toEqual([]);
+    expect(
+      ensureNoMutationFormat(root, {
+        chmod: () => {
+          throw new Error("chmod denied");
+        },
+      }),
+    ).toBe(false);
+    expect(existsSync(join(root, ".omo", "omo.json"))).toBe(false);
   });
 
   test("refuses an unparsable config with its path", () => {

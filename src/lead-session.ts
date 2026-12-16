@@ -111,7 +111,15 @@ export function ensureUpCwd(home: string, env: NodeJS.ProcessEnv = process.env):
   const override = env["DORI_UP_CWD"]?.trim();
   if (override !== undefined && override !== "") return override;
   const recorded = leadPointerCwd(home);
-  if (recorded !== undefined && statSync(recorded, { throwIfNoEntry: false })?.isDirectory() === true) return recorded;
+  if (recorded !== undefined) {
+    let isDirectory = false;
+    try {
+      isDirectory = statSync(recorded, { throwIfNoEntry: false })?.isDirectory() === true;
+    } catch {
+      isDirectory = false;
+    }
+    if (isDirectory) return recorded;
+  }
   return homedir();
 }
 

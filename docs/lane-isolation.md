@@ -102,6 +102,7 @@ orphan, so a running lane cannot be pruned out from under its pane.
   a lost lane before pruning it.
 - Lane starts write the mode-off omo config (`formatOnMutation.mode = "off"`) under `$DORI_HOME` and a custom
   worktrees root outside it; `dori up` writes it under `$DORI_HOME`. Both, when git permits, also configure the session
-  cwd or a nearer project config: a tracked or unignored project config is never rewritten (a tracked config that still
-  enables `formatOnMutation` refuses the operation instead), and `$HOME` plus omo's global config are never touched.
+  cwd or a nearer project config: a tracked or unignored project config is never rewritten, and when omo's effective
+  merged config would still enable `formatOnMutation` (for example an unignored git checkout or a tracked enabling
+  config) the command refuses instead of leaving formatting on. `$HOME` plus omo's global config are never written.
   Remote `--on <machine>` lanes are not configured; dori does not write config on another machine.

@@ -29,6 +29,11 @@ const initRepo = (dir: string, files: Record<string, string>): void => {
   git(dir, "commit", "-m", "base");
 };
 
+const asHome = (home: string, run: () => Promise<void> | void) =>
+  withEnv({ HOME: home, USERPROFILE: home }, async () => {
+    await run();
+  });
+
 describe("omo guards", () => {
   test("contains keeps children whose names start with .. inside their parent", () => {
     expect(contains("C:/x", "C:/x/..foo")).toBe(true);
@@ -50,37 +55,82 @@ describe("omo guards", () => {
     });
   });
 
-  test("a subdirectory cwd sees and refuses a tracked overriding config at the repo root", () => {
-    const repo = tempDir("omo-guards-");
+  test("refuses an unignored git cwd instead of silently leaving formatting on", async () => {
+    const home = tempDir("omo-home-");
+    const doriHome = join(home, "dori");
+    const repo = join(home, "repo");
+    initRepo(repo, { ".gitignore": "node_modules/\n", "keep.txt": "keep" });
+    await asHome(home, async () => {
+      expect(() => ensureDoriOmoConfig(doriHome, undefined, repo)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(doriHome, undefined, repo)).toThrow("formatOnMutation");
+      expect(() => ensureDoriOmoConfig(doriHome, undefined, repo)).toThrow("gitignored");
+      expect(readFileSync(join(repo, "keep.txt"), "utf8")).toBe("keep");
+      expect(git(repo, "status", "--porcelain")).toBe("");
+    });
+  });
+
+  test("a subdirectory cwd sees and refuses a tracked overriding config at the repo root", async () => {
+    const home = tempDir("omo-home-");
+    const repo = join(home, "repo");
     const app = join(repo, "packages", "app");
     const text = '{"formatOnMutation":{"mode":"best-effort"}}\n';
     initRepo(repo, { ".omo/omo.jsonc": text, "packages/app/keep.txt": "keep" });
-    const home = tempDir("omo-guards-home-");
-    expect(() => ensureDoriOmoConfig(home, undefined, app)).toThrow(Refusal);
-    expect(() => ensureDoriOmoConfig(home, undefined, app)).toThrow(join(repo, ".omo", "omo.jsonc"));
-    expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(text);
-    expect(git(repo, "status", "--porcelain")).toBe("");
-  });
-
-  test("refuses tracked formatOnMutation objects without a mode key", () => {
-    const home = tempDir("omo-guards-home-");
-    for (const text of ['{"formatOnMutation":{"languages":{"python":false}}}\n', '{"formatOnMutation":{}}\n']) {
-      const repo = tempDir("omo-guards-");
-      initRepo(repo, { ".omo/omo.jsonc": text });
-      expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(Refusal);
+    await asHome(home, async () => {
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, app)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, app)).toThrow(join(repo, ".omo", "omo.jsonc"));
       expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(text);
       expect(git(repo, "status", "--porcelain")).toBe("");
-    }
+    });
   });
 
-  test("surfaces a malformed tracked config as a Refusal naming the file", () => {
-    const repo = tempDir("omo-guards-");
+  test("walks above the git top, updating a writable enabling config and refusing a tracked one", async () => {
+    const home = tempDir("omo-home-");
+    const mid = join(home, "work");
+    const repo = join(mid, "repo");
+    initRepo(repo, { ".gitignore": "node_modules/\n", "keep.txt": "keep" });
+    mkdirSync(join(mid, ".omo"), { recursive: true });
+    writeFileSync(join(mid, ".omo", "omo.json"), '{"formatOnMutation":{"mode":"best-effort"}}');
+    await asHome(home, async () => {
+      ensureDoriOmoConfig(join(home, "dori"), undefined, repo);
+      expect(readFileSync(join(mid, ".omo", "omo.json"), "utf8")).toContain('"mode":"off"');
+      expect(git(repo, "status", "--porcelain")).toBe("");
+    });
+
+    const outer = join(home, "outer");
+    const inner = join(outer, "repo");
+    const text = '{"formatOnMutation":{"mode":"best-effort"}}\n';
+    initRepo(outer, { ".omo/omo.jsonc": text });
+    initRepo(inner, { ".gitignore": "node_modules/\n", "keep.txt": "keep" });
+    await asHome(home, async () => {
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, inner)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, inner)).toThrow(join(outer, ".omo", "omo.jsonc"));
+      expect(readFileSync(join(outer, ".omo", "omo.jsonc"), "utf8")).toBe(text);
+    });
+  });
+
+  test("refuses tracked formatOnMutation objects without a mode key", async () => {
+    const home = tempDir("omo-home-");
+    await asHome(home, async () => {
+      for (const text of ['{"formatOnMutation":{"languages":{"python":false}}}\n', '{"formatOnMutation":{}}\n']) {
+        const repo = join(home, `repo-${Math.random().toString(36).slice(2)}`);
+        initRepo(repo, { ".omo/omo.jsonc": text });
+        expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(Refusal);
+        expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(text);
+        expect(git(repo, "status", "--porcelain")).toBe("");
+      }
+    });
+  });
+
+  test("surfaces a malformed tracked config as a Refusal naming the file", async () => {
+    const home = tempDir("omo-home-");
+    const repo = join(home, "repo");
     const text = "{ not json\n";
     initRepo(repo, { ".omo/omo.jsonc": text });
-    const home = tempDir("omo-guards-home-");
-    expect(ensureNoMutationFormat(repo)).toBe(false);
-    expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(Refusal);
-    expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(join(repo, ".omo", "omo.jsonc"));
-    expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(text);
+    await asHome(home, async () => {
+      expect(ensureNoMutationFormat(repo)).toBe(false);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(join(repo, ".omo", "omo.jsonc"));
+      expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(text);
+    });
   });
 });

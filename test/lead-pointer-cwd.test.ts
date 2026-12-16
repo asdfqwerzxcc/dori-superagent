@@ -46,5 +46,8 @@ describe("ensure-up recovery cwd", () => {
     writeFileSync(file, "x");
     writeSession(home, JSON.stringify({ type: "session", cwd: file }));
     expect(ensureUpCwd(home, {})).toBe(homedir());
+    writeSession(home, JSON.stringify({ type: "session", cwd: "bad\u0000path" }));
+    expect(() => ensureUpCwd(home, {})).not.toThrow();
+    expect(ensureUpCwd(home, {})).toBe(homedir());
   });
 });

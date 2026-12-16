@@ -13,9 +13,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { writeJson } from "./json-file.ts";
-import { hasEnabledFormatOnMutation, setFormatOnMutationOff } from "./omo-jsonc.ts";
-import { contains, gitSafeToWrite, gitWorktreeTop, isSame, protectedRoot } from "./omo-guards.ts";
+import { assertEffectiveFormattingOff, omoAncestorDirs } from "./omo-effective.ts";
+import { contains, gitSafeToWrite, protectedRoot } from "./omo-guards.ts";
+import { setFormatOnMutationOff } from "./omo-jsonc.ts";
 import { Refusal } from "./refusal.ts";
 
 const CONFIG_NAMES = ["omo.jsonc", "omo.json"] as const;
@@ -89,38 +89,12 @@ const DEFAULT_WRITE_OPS: ConfigWriteOps = {
 
 type EnsureStatus = "changed" | "settled" | "skipped";
 
-function ensureConfig(root: string, ops: ConfigWriteOps): EnsureStatus {
-  try {
-    if (!statSync(root).isDirectory()) return "skipped";
-  } catch {
-    return "skipped";
-  }
-  if (protectedRoot(root)) return "skipped";
-  const path = omoProjectConfigPath(root);
-  if (path === undefined) return "skipped";
-  if (!gitSafeToWrite(root, path)) return "skipped";
-  if (!existsSync(path)) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeJson(path, { formatOnMutation: { mode: "off" } });
-    return "changed";
-  }
-  const source = readFileSync(path, "utf8");
-  let updated: string | undefined;
-  try {
-    updated = setFormatOnMutationOff(source);
-  } catch (e) {
-    throw new Refusal(
-      `cannot update ${path}: ${e instanceof Error ? e.message : String(e)}; ` +
-        `set formatOnMutation.mode to "off" there or remove the file`,
-    );
-  }
-  if (updated === undefined) return "settled";
-  const mode = statSync(path).mode & 0o7777;
+function writeReplacement(path: string, content: string, mode: number, ops: ConfigWriteOps): EnsureStatus {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   let fd: number | undefined;
   try {
     fd = ops.open(tmp, "wx", mode);
-    ops.write(fd, updated);
+    ops.write(fd, content);
     try {
       ops.chmod(fd, mode);
     } catch {
@@ -133,7 +107,7 @@ function ensureConfig(root: string, ops: ConfigWriteOps): EnsureStatus {
     ops.rename(tmp, path);
     return "changed";
   } catch (e) {
-    throw new Refusal(`cannot replace ${path}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Refusal(`cannot write ${path}: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     if (fd !== undefined) {
       try {
@@ -146,6 +120,46 @@ function ensureConfig(root: string, ops: ConfigWriteOps): EnsureStatus {
   }
 }
 
+function ensureConfig(root: string, ops: ConfigWriteOps): EnsureStatus {
+  try {
+    if (!statSync(root).isDirectory()) return "skipped";
+  } catch {
+    return "skipped";
+  }
+  if (protectedRoot(root)) return "skipped";
+  const path = omoProjectConfigPath(root);
+  if (path === undefined) return "skipped";
+  if (!gitSafeToWrite(root, path)) return "skipped";
+  if (!existsSync(path)) {
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+    } catch (e) {
+      throw new Refusal(`cannot create ${dirname(path)}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const content = `${JSON.stringify({ formatOnMutation: { mode: "off" } }, null, 2)}\n`;
+    return writeReplacement(path, content, 0o600, ops);
+  }
+  let source: string;
+  let mode: number;
+  try {
+    source = readFileSync(path, "utf8");
+    mode = statSync(path).mode & 0o7777;
+  } catch (e) {
+    throw new Refusal(`cannot read ${path}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  let updated: string | undefined;
+  try {
+    updated = setFormatOnMutationOff(source);
+  } catch (e) {
+    throw new Refusal(
+      `cannot update ${path}: ${e instanceof Error ? e.message : String(e)}; ` +
+        `set formatOnMutation.mode to "off" there or remove the file`,
+    );
+  }
+  if (updated === undefined) return "settled";
+  return writeReplacement(path, updated, mode, ops);
+}
+
 /**
  * Turns omo's mutation-time autoformatter off for sessions whose cwd descends from `root`. The omo-senpi LSP hook
  * forwards formatting options that override biome.jsonc; setting `formatOnMutation.mode = "off"` stops it. Never
@@ -155,65 +169,29 @@ export function ensureNoMutationFormat(root: string, overrides: Partial<ConfigWr
   return ensureConfig(root, { ...DEFAULT_WRITE_OPS, ...overrides }) === "changed";
 }
 
-function refuseOverridingConfig(root: string): void {
-  if (protectedRoot(root)) return;
-  const path = existingOmoConfigPath(root);
-  if (path === undefined) return;
-  let enabled = false;
-  try {
-    enabled = hasEnabledFormatOnMutation(readFileSync(path, "utf8"));
-  } catch (e) {
-    throw new Refusal(
-      `cannot read omo config ${path}: ${e instanceof Error ? e.message : String(e)}; ` +
-        `fix or remove the file before starting dori sessions`,
-    );
-  }
-  if (enabled)
-    throw new Refusal(
-      `omo config ${path} enables formatOnMutation above mode "off" and would override dori's formatter-off config; ` +
-        `set formatOnMutation.mode to "off" in ${path}, or make the file ignored/untracked so dori can update it`,
-    );
-}
-
 /**
- * Ensures every local dori session's cwd sees the formatter off: `doriHome`, a worktrees root outside it, every nearer
- * project config on the way to the session cwd, and (outside those roots) the session cwd itself when git permits.
- * A tracked/unignored config that still overrides mode off refuses the operation instead of dirtying the checkout.
- * Remote `--on <machine>` lanes are not configured here: this only writes on this machine.
+ * Ensures the effective omo config for every local session cwd disables formatting: `doriHome`, a worktrees root outside
+ * it, the session cwd when git permits, and every existing ancestor project config up to omo's home/root boundary.
+ * Fails closed with a Refusal when omo would still see formatting enabled. Remote `--on <machine>` lanes are not
+ * configured here: this only writes on this machine.
  */
 export function ensureDoriOmoConfig(doriHome: string, worktrees: string | undefined, sessionCwd?: string): void {
   const ensured: string[] = [];
   const settle = (root: string): void => {
     if (ensureConfig(root, DEFAULT_WRITE_OPS) !== "skipped") ensured.push(resolve(root));
-    refuseOverridingConfig(root);
   };
   settle(doriHome);
   if (worktrees !== undefined && !contains(doriHome, worktrees)) settle(worktrees);
   if (sessionCwd === undefined || protectedRoot(sessionCwd)) return;
-  const covering = ensured.filter((root) => contains(root, sessionCwd));
-  if (covering.length === 0) {
-    settle(sessionCwd);
-    const top = gitWorktreeTop(sessionCwd);
-    if (top !== undefined) {
-      let dir = dirname(resolve(sessionCwd));
-      for (;;) {
-        if (protectedRoot(dir) || !contains(top, dir)) break;
-        if (existingOmoConfigPath(dir) !== undefined) settle(dir);
-        if (isSame(dir, top)) break;
-        const parent = dirname(dir);
-        if (parent === dir) break;
-        dir = parent;
-      }
-    }
+  try {
+    if (!statSync(sessionCwd).isDirectory()) return;
+  } catch {
     return;
   }
-  let dir = resolve(sessionCwd);
-  for (;;) {
-    if (ensured.some((root) => isSame(root, dir))) break;
-    if (!covering.some((root) => contains(root, dir))) break;
+  const covering = ensured.filter((root) => contains(root, sessionCwd));
+  if (covering.length === 0 || existingOmoConfigPath(sessionCwd) !== undefined) settle(sessionCwd);
+  for (const dir of omoAncestorDirs(sessionCwd)) {
     if (existingOmoConfigPath(dir) !== undefined) settle(dir);
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
   }
+  assertEffectiveFormattingOff(sessionCwd, existingOmoConfigPath);
 }
