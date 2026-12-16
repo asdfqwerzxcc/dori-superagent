@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { up } from "../src/cli-up.ts";
 import { readLeadSession, writeLeadSession } from "../src/lead-session.ts";
+import { clearLeadStarting } from "../src/lead-starting.ts";
 import { processStartTimeMs } from "../src/process-liveness.ts";
 import { writeSupervisorRecord } from "../src/supervisors.ts";
 import { World, href } from "./fake.ts";
@@ -89,6 +90,45 @@ describe("the supervised duty agent", () => {
     expect(w.hc.terminals.get("t9")?.state).toBe("live");
   });
 
+  test("a lost herdr role adopts the renamed live duty pane", async () => {
+    const w = new World();
+    const d = w.deps();
+    supervised(d);
+    await run(d);
+    const duty = d.store.roles().duty;
+    expect(duty).toEqual(href("w1:p3"));
+    clearLeadStarting(d.store.root);
+    w.panes.get("w1:p2")!.status = "idle";
+    d.store.clearRole("duty");
+    const tabs = w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "tab" && c.argv[1] === "create").length;
+    await run(d);
+    expect(d.store.roles().duty).toEqual(duty);
+    expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "tab" && c.argv[1] === "create")).toHaveLength(
+      tabs,
+    );
+    expect(dutyRuns(w)).toHaveLength(1);
+  });
+
+  test("a lost hc role adopts the labelled live duty terminal", async () => {
+    const w = new World();
+    const d = w.deps({ runtime: "hc" });
+    supervised(d);
+    w.tree = [
+      { pid: 900, exe: "powershell.exe" },
+      { pid: 901, parent: 900, exe: "omo.exe" },
+    ];
+    await run(d);
+    const duty = d.store.roles().duty;
+    expect(duty).toBeDefined();
+    clearLeadStarting(d.store.root);
+    w.hc.terminals.get("t1")!.status = { state: "idle", app: "omo" };
+    d.store.clearRole("duty");
+    const runs = w.calls.filter((c) => c.cmd === "hc" && c.argv[1] === "run").length;
+    await run(d);
+    expect(d.store.roles().duty).toEqual(duty);
+    expect(w.calls.filter((c) => c.cmd === "hc" && c.argv[1] === "run")).toHaveLength(runs);
+  });
+
   test("hc opens the duty agent with no parent and no notify", async () => {
     const w = new World();
     const d = w.deps({ runtime: "hc" });
@@ -99,6 +139,44 @@ describe("the supervised duty agent", () => {
     expect(duty).toContain("--no-parent");
     expect(duty).toContain("--no-notify");
     expect(w.hc.calls.some((c) => c[0] === "send" && String(c.at(-1)).includes("duty.md"))).toBe(true);
+  });
+});
+
+describe("re-notifying a reused duty after a lead replacement", () => {
+  test("supervised mode queues the new lead ref and its session path", async () => {
+    const w = new World();
+    const d = w.deps();
+    supervised(d);
+    w.addPane("w1:p3", "idle");
+    d.store.setRole("duty", href("w1:p3"));
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p9"));
+    writeLeadSession(d.store.root, href("w1:p9"), session);
+    await run(d);
+    expect(d.store.roles()).toEqual({ lead: href("w1:p2"), duty: href("w1:p3") });
+    const queued = d.store.queued(href("w1:p3"));
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.text).toContain("lead=w1:p2");
+    expect(queued[0]?.text).toContain(`lead-session=${session}`);
+    expect(queued[0]?.text).toContain("supervisor 유닛에서");
+  });
+
+  test("pane mode queues the same lead and session without the supervised wording", async () => {
+    const w = new World();
+    const d = w.deps();
+    w.addPane("w1:p3", "idle");
+    d.store.setRole("duty", href("w1:p3"));
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p9"));
+    writeLeadSession(d.store.root, href("w1:p9"), session);
+    await run(d);
+    const queued = d.store.queued(href("w1:p3"));
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.text).toContain("lead=w1:p2");
+    expect(queued[0]?.text).toContain(`lead-session=${session}`);
+    expect(queued[0]?.text).not.toContain("supervisor 유닛에서");
   });
 });
 

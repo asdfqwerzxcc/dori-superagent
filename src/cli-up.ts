@@ -86,10 +86,19 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   const units = unitMode(d.store.root);
   const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
   // A live lead owns the human conversation: opening a second workspace and duty would split it and orphan this one.
-  const check = !retireOld && previous !== undefined ? await leadCheck(d, previous) : undefined;
+  const check = previous !== undefined ? await leadCheck(d, previous) : undefined;
   const liveness = check?.liveness;
-  if (previous !== undefined && (liveness === "alive" || liveness === "unverified")) {
-    if (liveness === "alive") clearLeadStarting(d.store.root);
+  // r2/r5: an unreadable tree or a refused probe is unverified. The old agent may still be appending to its transcript,
+  // so no second lead is opened and no transcript is shared until the pane is proven shell/gone.
+  if (previous !== undefined && (liveness === "doubt" || liveness === "unverified")) {
+    const state = await supervise(d, !supervisorsAlive(d.store.root));
+    const why = liveness === "doubt" ? "its pane's process tree is unreadable" : "its pane did not answer the probe";
+    console.log(`UP lead unverified (${why}); keeping ${refText(previous)} units=${units}`);
+    showUnitPlacement(d, state, units);
+    return;
+  }
+  if (!retireOld && previous !== undefined && liveness === "alive") {
+    clearLeadStarting(d.store.root);
     if (supervisorAlive(d.store.root)) {
       await ensureDutyAgent(d, previous, cwd, dutyCommand(agent, previous, d.store.root, true), true);
     }
@@ -107,7 +116,12 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   }
   // D2: a pane whose TUI exited still exists, and herdr may keep calling it `working`. It is typed into only at a proven
   // empty prompt, once ever, with the snapshot confirmed 300 ms later; anything unproven is replaced below.
-  if (previous !== undefined && liveness === "shell" && (await reviveLeadInPane(d, previous, agent("lead.md"), cwd))) {
+  if (
+    !retireOld &&
+    previous !== undefined &&
+    liveness === "shell" &&
+    (await reviveLeadInPane(d, previous, agent("lead.md"), cwd))
+  ) {
     const supervised = supervisorAlive(d.store.root);
     if (supervised) {
       const duty = await ensureDutyAgent(d, previous, cwd, dutyCommand(agent, previous, d.store.root, true), true);
@@ -121,14 +135,14 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     showUnitPlacement(d, state, units);
     return;
   }
-  // Doubt (an unreadable snapshot) is never typed into either, and never reported as a live lead: the incident's own
-  // steady state was exactly that doubt, so it opens a new lead like a proven dead one.
-  if (liveness === "doubt") console.log("UP lead unproven (its pane's process tree is unreadable); opening a new lead");
+  // Doubt never reaches here: it kept the registered lead above.
   const caps = readLoopCaps(d.store.root);
   const rt = d.runtimes.default;
   const env = { DORI_HOME: d.store.root };
-  // r2: a replacement lead resumes the conversation whose transcript is known (-session), never a blank one.
-  const resume = !retireOld ? resolveResumeSession(d.store.root, previous, cwd, { now: d.now() }) : undefined;
+  // r2: a replacement lead resumes the conversation whose transcript is known (-session), never a blank one. A live
+  // lead replaced with --retire-old is the one exception: two agents must not append to the same transcript.
+  const sharesLiveTranscript = retireOld && (liveness === "alive" || liveness === "unverified");
+  const resume = sharesLiveTranscript ? undefined : resolveResumeSession(d.store.root, previous, cwd, { now: d.now() });
   const openedAt = d.now();
   const leadCommand =
     resume === undefined

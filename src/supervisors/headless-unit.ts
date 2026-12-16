@@ -6,7 +6,6 @@ export type HeadlessUnitOptions = {
   readonly cli: string;
   readonly spec: Unit;
   readonly logStream: { write(chunk: Buffer): unknown };
-  readonly startedAt: (pid: number) => number;
   readonly onStart: (pid: number) => void;
   readonly onExit: () => void;
   readonly log: (line: string) => void;

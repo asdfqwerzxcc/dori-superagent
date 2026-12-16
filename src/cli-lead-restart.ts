@@ -12,6 +12,7 @@ import { readRuntimeBuild } from "./lead-swap-target.ts";
 import { runLeadSwap, type LeadSwapResult } from "./lead-swap.ts";
 import { pidAlive } from "./process-liveness.ts";
 import { refFromText, refText } from "./refs.ts";
+import type { SessionRef } from "./runtime/types.ts";
 import { Refusal } from "./refusal.ts";
 
 function appendLog(path: string, line: string): void {
@@ -52,6 +53,13 @@ async function waitForGo(
   } catch {
     return { result: "go", warning: "LEADSWAP WARN go file not removed" };
   }
+}
+
+/** A restarted lead owns the transcript the swap resumed; a failed or dry run writes nothing. */
+export function recordLeadRestart(home: string, lead: SessionRef, result: LeadSwapResult): void {
+  if (result.outcome !== "restarted") return;
+  clearLeadStarting(home);
+  if (result.session !== undefined) writeLeadSession(home, lead, result.session, Date.now());
 }
 
 export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promise<number> {
@@ -200,10 +208,7 @@ export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promis
         clearLeadRestartBusy(home, parentBusyToken);
       } else if (result?.outcome !== "delegated") clearLeadRestartBusy(home, busyToken);
     }
-    if (result.outcome === "restarted") {
-      clearLeadStarting(home);
-      if (result.session !== undefined) writeLeadSession(home, lead, result.session, Date.now());
-    }
+    if (result.outcome === "restarted") recordLeadRestart(home, lead, result);
     return result.code;
   } catch (e) {
     if (worker && parentBusyToken !== undefined) clearLeadRestartBusy(home, parentBusyToken);

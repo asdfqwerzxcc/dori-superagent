@@ -124,7 +124,7 @@ export class HcRuntime implements SessionRuntime {
   }
 
   deliver(ref: SessionRef, text: string, opts?: DeliverOptions): Promise<DeliverOutcome> {
-    return deliver(this.exec, ref.id, text, opts);
+    return deliver(this.exec, ref.id, text, opts, this.tree);
   }
 
   /**

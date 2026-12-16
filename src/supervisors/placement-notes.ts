@@ -1,5 +1,6 @@
 export type PlacementNotes = {
   readonly log: (line: string) => void;
+  readonly clear: (name: string) => void;
   readonly panesUnavailable: () => string | undefined;
   readonly fallback: (name: string) => string | undefined;
 };
@@ -19,6 +20,9 @@ export function placementNotes(onChange: () => void): PlacementNotes {
       }
     },
     panesUnavailable: () => panesUnavailable,
+    clear: (name) => {
+      if (fallbacks.delete(name)) onChange();
+    },
     fallback: (name) => fallbacks.get(name),
   };
 }

@@ -9,7 +9,7 @@ import { World, href } from "./fake.ts";
 import { captureIo } from "./inbox-setup.ts";
 
 describe("dori up", () => {
-  test("herdr: eight calls, the lead alone carries the task background default, all four roles registered", async () => {
+  test("herdr: lead, duty (renamed for adoption) and both loops, all four roles registered", async () => {
     const w = new World();
     const d = w.deps();
     const root = d.store.root;
@@ -59,6 +59,8 @@ describe("dori up", () => {
           `DORI_HOME=${root}`,
         ],
         ["pane", "run", "w1:p3", prompt("duty.md")],
+        ["tab", "rename", "w1:t3", "duty"],
+        ["pane", "rename", "w1:p3", "duty"],
         split("w1:p3", `DORI_HOME=${root}`),
         ["pane", "run", "w1:p4", "dori duty --interval 60"],
         split("w1:p4", `DORI_HOME=${root}`, "HERDR_WORKSPACE_ID=w1"),

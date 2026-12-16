@@ -36,7 +36,7 @@ describe("a replacement lead follows the session pointer", () => {
     expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p2", session });
   });
 
-  test("an unproven lead resumes the same session instead of opening a blank one", async () => {
+  test("an unproven lead is kept, never replaced by a second resumer on the same transcript", async () => {
     const w = new World();
     w.addPane("w1:p1", "idle");
     w.tree = undefined;
@@ -46,8 +46,62 @@ describe("a replacement lead follows the session pointer", () => {
     d.store.setRole("lead", href("w1:p1"));
     writeLeadSession(d.store.root, href("w1:p1"), session);
     const { out } = await run(d);
-    expect(out).toContain("UP lead unproven");
+    expect(out).toContain("UP lead unverified");
+    expect(out).toContain("keeping w1:p1");
+    expect(d.store.roles().lead).toEqual(href("w1:p1"));
+    expect(leadRun(w)).toBe("");
+    expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[1] === "create")).toEqual([]);
+  });
+
+  test("retire-old still resumes the pointer when the old lead is dead", async () => {
+    const w = new World();
+    const d = w.deps();
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p9"));
+    writeLeadSession(d.store.root, href("w1:p9"), session);
+    const { out } = await captureIo(async () => {
+      await up(d, "/w", true);
+      return 0;
+    });
+    expect(out).toContain("UP runtime=herdr lead=w1:p2");
     expect(leadRun(w)).toContain(`--session '${session}'`);
+    expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p2", session });
+  });
+
+  test("retire-old on a dead shell opens a new pane with the pointer session", async () => {
+    const w = new World();
+    Object.assign(w.addPane("w1:p1", "shell"), { shellPid: 500, screen: "PS C:\\Users\\USER> " });
+    w.tree = [{ pid: 500, exe: "powershell.exe" }];
+    const d = w.deps();
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p1"));
+    writeLeadSession(d.store.root, href("w1:p1"), session);
+    await captureIo(async () => {
+      await up(d, "/w", true);
+      return 0;
+    });
+    expect(leadRun(w)).toContain(`--session '${session}'`);
+    expect(d.store.roles().lead).toEqual(href("w1:p2"));
+    expect(w.panes.has("w1:p1")).toBe(false);
+  });
+
+  test("retire-old on a live lead opens a fresh conversation instead of sharing its transcript", async () => {
+    const w = new World();
+    w.addPane("w1:p1", "idle");
+    const d = w.deps();
+    const session = join(d.store.root, "lead.jsonl");
+    writeFileSync(session, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p1"));
+    writeLeadSession(d.store.root, href("w1:p1"), session);
+    await captureIo(async () => {
+      await up(d, "/w", true);
+      return 0;
+    });
+    expect(leadRun(w)).not.toContain("--session");
+    expect(d.store.roles().lead).toEqual(href("w1:p2"));
+    expect(w.panes.has("w1:p1")).toBe(false);
   });
 
   test("a truly new lead records the transcript that appears after it opened", async () => {

@@ -2,11 +2,30 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse } from "../src/cli-args.ts";
-import { leadRestart } from "../src/cli-lead-restart.ts";
+import { leadRestart, recordLeadRestart } from "../src/cli-lead-restart.ts";
 import { runLeadSwap } from "../src/lead-swap.ts";
 import { World, href } from "./fake.ts";
 import { markLeadStarting, leadStarting } from "../src/lead-starting.ts";
+import { readLeadSession } from "../src/lead-session.ts";
+import { tempDir } from "./temp-registry.ts";
 import { captureStdout, engineLine, options, promptText, rowsFor, scratch, shellOnly } from "./lead-restart-setup.ts";
+describe("dori lead-restart pointer", () => {
+  test("a restarted outcome records the resumed transcript and clears the start grace", () => {
+    const home = tempDir("dori-lead-restart-pointer-");
+    const session = join(home, "session.jsonl");
+    markLeadStarting(home);
+    recordLeadRestart(home, href("w1:p1"), { code: 0, outcome: "restarted", session });
+    expect(readLeadSession(home)).toMatchObject({ ref: "w1:p1", session });
+    expect(leadStarting(home).starting).toBe(false);
+  });
+
+  test("a failed or delegated outcome writes no pointer", () => {
+    const home = tempDir("dori-lead-restart-pointer-");
+    recordLeadRestart(home, href("w1:p1"), { code: 1, outcome: "failed", reason: "no session" });
+    expect(readLeadSession(home)).toBeUndefined();
+  });
+});
+
 describe("dori lead-restart worker", () => {
   test("a failed out-of-tree launch kills nothing", async () => {
     const s = scratch();

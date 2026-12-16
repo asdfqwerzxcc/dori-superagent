@@ -58,6 +58,11 @@ export function herdrCall(world: World, argv: readonly string[]): { code: number
     pane.ran.push(String(argv[3]));
     return ok({});
   }
+  if (group === "pane" && verb === "rename") {
+    pane.title = String(argv[3]);
+    return ok({});
+  }
+  if (group === "tab" && verb === "rename") return ok({});
   if (group === "pane" && verb === "send-text") {
     pane.received.push(String(argv[3]));
     // The text is typed into the input: it is on the screen, but it is not a turn until an Enter submits it.

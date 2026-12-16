@@ -14,5 +14,10 @@ describe("supervisor placement notes", () => {
     expect(notes.fallback("loop")).toBeUndefined();
     expect(notes.panesUnavailable()).toBe("runtime=hc reason=no shell headless=1");
     expect(writes).toBe(2);
+    notes.clear("duty");
+    expect(notes.fallback("duty")).toBeUndefined();
+    expect(writes).toBe(3);
+    notes.clear("duty");
+    expect(writes).toBe(3);
   });
 });

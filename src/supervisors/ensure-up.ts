@@ -27,7 +27,7 @@ export function leadRef(home: string): SessionRef | undefined {
 }
 
 /**
- * One read of the registered lead: its status word and, on herdr, the process-tree verdict behind it (D2). A thrown
+ * One read of the registered lead: its status word and the process-tree verdict behind it (D2). A thrown
  * probe is the caller's doubt, never evidence that the lead is down. `tree` is the snapshot the probe reads; tests pass
  * their own.
  */

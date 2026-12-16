@@ -15,12 +15,18 @@ export function rig(
   const fake = new FakeHc(initial);
   const sleeps: number[] = [];
   const logs: string[] = [];
+  const liveTree =
+    tree ??
+    (async () => [
+      { pid: 900, exe: "powershell.exe" },
+      { pid: 901, parent: 900, exe: "omo.exe" },
+    ]);
   const rt = new HcRuntime(fake.exec, {
     env,
     platform,
     sleep: async (ms) => void sleeps.push(ms),
     log: (line) => void logs.push(line),
-    ...(tree === undefined ? {} : { tree }),
+    tree: liveTree,
   });
   return { fake, rt, sleeps, logs };
 }

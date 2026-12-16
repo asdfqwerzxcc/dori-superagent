@@ -91,6 +91,9 @@ export async function ensureDutyAgent(
     },
     command(session),
   );
+  try {
+    await rt.rename?.(created, "duty");
+  } catch {}
   d.store.setRole("duty", created);
   return { ref: created, reused: false };
 }

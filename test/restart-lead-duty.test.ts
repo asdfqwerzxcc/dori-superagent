@@ -47,6 +47,7 @@ describe("dori restart keeps the lead and duty single", () => {
       },
     });
     expect(result.ok).toBe(true);
+    expect(result.killed).toEqual([11]);
     expect(JSON.parse(readFileSync(join(home, "roles.json"), "utf8"))).toEqual({ lead: "hc:t1", duty: "hc:t2" });
   });
 
@@ -54,10 +55,18 @@ describe("dori restart keeps the lead and duty single", () => {
     const home = homeWithOnlyEnsureUpEnabled();
     writeFileSync(join(home, "roles.json"), JSON.stringify({ lead: "hc:t1", duty: "hc:t2" }));
     let now = 1_000;
+    let kills = 0;
+    let ensures = 0;
     const io = {
-      kill: async () => [11],
+      kill: async () => {
+        kills += 1;
+        return [11];
+      },
       dedupe: async () => ({ kept: process.pid, killed: [] }),
-      ensure: async () => [],
+      ensure: async () => {
+        ensures += 1;
+        return [];
+      },
       health: () => healthWhereUnitsAreThisProcess([...CORE, "ensure-up"]),
       waitFresh: async () => true,
       waitEnsureUp: async () => ({ pid: process.pid, alive: true }),
@@ -69,6 +78,10 @@ describe("dori restart keeps the lead and duty single", () => {
     now += 1_000;
     const second = await restartSupervisors(home, { timeoutMs: 1_000, io });
     expect(first.ok && second.ok).toBe(true);
+    expect(kills).toBe(2);
+    expect(ensures).toBe(2);
+    expect(first.killed).toEqual([11]);
+    expect(second.killed).toEqual([11]);
     expect(first.expected.filter((name) => name === "duty")).toHaveLength(1);
     expect(second.expected.filter((name) => name === "duty")).toHaveLength(1);
     expect(JSON.parse(readFileSync(join(home, "roles.json"), "utf8"))).toEqual({ lead: "hc:t1", duty: "hc:t2" });

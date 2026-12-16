@@ -85,13 +85,14 @@ describe("one in-place revive per pane, then a new lead", () => {
 });
 
 describe("doubt is never typed into and never reported as a live lead", () => {
-  test("an unreadable snapshot opens a new lead, with the reason on stdout", async () => {
+  test("an unreadable snapshot keeps the registered lead and opens no second one", async () => {
     const { w, d } = worldWith(undefined, PROMPT);
     const { out } = await runUp(d);
-    expect(out).toContain("UP lead unproven");
-    expect(out).toContain("UP runtime=herdr lead=w1:p2");
+    expect(out).toContain("UP lead unverified");
+    expect(out).toContain(`keeping ${PANE}`);
+    expect(out).not.toContain("lead=w1:p2");
     expect(runsOn(w, PANE)).toEqual([]);
-    expect(d.store.roles().lead).toEqual(href("w1:p2"));
+    expect(d.store.roles().lead).toEqual(href(PANE));
     // Three looks, 300 ms apart, before the doubt counts: one failed snapshot is not a dead lead.
     expect(w.sleeps).toEqual([300, 300]);
   });

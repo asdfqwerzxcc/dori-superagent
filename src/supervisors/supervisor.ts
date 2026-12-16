@@ -116,7 +116,6 @@ export async function runSupervisor(): Promise<never> {
       cli,
       spec,
       logStream: logs[spec.log],
-      startedAt: startedOf,
       onStart: (pid) => {
         units.set(spec.name, { name: spec.name, pid, at: Date.now(), startedAt: startedOf(pid) });
         write();
@@ -149,10 +148,10 @@ export async function runSupervisor(): Promise<never> {
   const pluginStart =
     (name: string) =>
     (pid: number, pane?: string): void => {
-      const at = Date.now();
-      const began = startedOf(pid);
+      const [at, began] = [Date.now(), startedOf(pid)];
       pluginStarted.set(name, began);
       units.set(name, { name, pid, at, startedAt: began, ...(pane === undefined ? {} : { pane }) });
+      if (pane !== undefined) notes.clear(name);
       writePluginRecord(home, { name, pid, startedAt: began, at });
       write();
     };
@@ -213,6 +212,7 @@ export async function runSupervisor(): Promise<never> {
       close: (pane) => panes.units.close(pane),
       headless,
       onStart: (placed) => {
+        notes.clear(spec.name);
         units.set(spec.name, {
           name: spec.name,
           pid: placed.pid,

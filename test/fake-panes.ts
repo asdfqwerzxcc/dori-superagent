@@ -20,6 +20,7 @@ export type Pane = {
   pgid?: number;
   cwd?: string;
   shellPid?: number;
+  title?: string;
 };
 
 const WIDTH = 60;
@@ -83,5 +84,5 @@ export const paneList = (panes: Map<string, Pane>): Record<string, unknown>[] =>
     agent: p.status === "shell" ? null : (p.agent ?? "pi"),
     agent_status: p.status,
     cwd: p.cwd ?? "",
-    title: p.status === "shell" ? "" : (p.agent ?? "pi"),
+    title: p.title ?? (p.status === "shell" ? "" : (p.agent ?? "pi")),
   }));
