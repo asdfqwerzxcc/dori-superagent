@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Pre-commit gate: enable once with `git config core.hooksPath .githooks`. Blocks commits with tab-indented
+# staged .ts/.tsx lines or a failing `biome check`.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+files=()
+while IFS= read -r -d '' file; do
+  files+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.ts' '*.tsx')
+if [ "${#files[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+tab=$(printf '\t')
+tab_found=0
+for file in "${files[@]}"; do
+  hits=$(git show ":$file" | grep -n -E "^[[:space:]]*${tab}" || true)
+  if [ -n "$hits" ]; then
+    {
+      printf 'pre-commit: %s has tab-indented staged lines:\n' "$file"
+      printf '%s\n' "$hits" | sed 's/^/  /'
+    } >&2
+    tab_found=1
+  fi
+done
+if [ "$tab_found" -ne 0 ]; then
+  echo 'Fix: bunx biome format --write <files> (or: bun run fmt), then git add the files and commit again.' >&2
+  exit 1
+fi
+
+if ! bunx biome check -- "${files[@]}"; then
+  echo 'pre-commit: biome check failed on the staged .ts/.tsx files.' >&2
+  echo 'Fix: bunx biome check --write <files>, then git add the files and commit again.' >&2
+  exit 1
+fi
