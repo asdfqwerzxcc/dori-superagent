@@ -142,7 +142,8 @@ export async function startLane(
   let ref: SessionRef;
   try {
     // Local dori sessions read the harness workspace's omo config: keeps the mutation formatter from rewriting saves.
-    if (machine === undefined) ensureDoriOmoConfig(d.store.root, worktreeRoot(d));
+    if (machine === undefined)
+      ensureDoriOmoConfig(d.store.root, worktree === undefined ? undefined : worktreeRoot(d), laneCwd);
     const footer =
       machine === undefined
         ? prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS })

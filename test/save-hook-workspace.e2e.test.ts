@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { ensureDoriOmoConfig } from "../src/omo-workspace.ts";
 import { tempDir } from "./temp-registry.ts";
 
 const repoRoot = resolve(import.meta.dir, "..");
 const gitBin = Bun.which("git");
+const binDir = join(repoRoot, "node_modules", ".bin");
+const biomeBin = [process.platform === "win32" ? "biome.exe" : "biome", "biome.exe"].find((name) =>
+  existsSync(join(binDir, name)),
+);
+const PROBE = "export const probe = (x:number):number=>{return x*2}\n";
+const FORMATTED = "export const probe = (x: number): number => {\n  return x * 2;\n};\n";
 
 function locatePlugin(): string | undefined {
   const candidates: string[] = [];
@@ -27,7 +33,7 @@ function locatePlugin(): string | undefined {
 }
 
 const pluginPath = locatePlugin();
-const canRun = pluginPath !== undefined && gitBin !== null;
+const canRun = pluginPath !== undefined && gitBin !== null && biomeBin !== undefined;
 
 async function run(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
   const proc = Bun.spawn([...argv], { cwd, env, windowsHide: true, stdout: "pipe", stderr: "pipe" });
@@ -75,28 +81,21 @@ const event = {
 };
 const result = await handler(event, { cwd: repo });
 process.stdout.write(JSON.stringify(result ?? null));
+process.exit(0);
 `;
 
 test.skipIf(!canRun)(
-  "a save through the omo-senpi write hook leaves a 2-space TS worktree clean and removable",
+  "the omo-senpi write hook formats in best-effort, stops in off, and the worktree removes without read-only files",
   async () => {
     const root = tempDir("dori-save-hook-");
     const main = join(root, "main");
     const worktree = join(root, "worktrees", "probe");
-    const probe = [
-      "export function probe(x: number): number {",
-      "  if (x > 0) {",
-      "    return x * 2;",
-      "  }",
-      "  return 0;",
-      "}",
-      "",
-    ].join("\n");
+    const probe = join(worktree, "probe.ts");
     mkdirSync(main, { recursive: true });
     writeFileSync(join(main, "biome.jsonc"), readFileSync(join(repoRoot, "biome.jsonc"), "utf8"));
     writeFileSync(join(main, "package.json"), readFileSync(join(repoRoot, "package.json"), "utf8"));
     writeFileSync(join(main, ".gitignore"), "node_modules/\n.omo/\n");
-    writeFileSync(join(main, "probe.ts"), probe);
+    writeFileSync(join(main, "probe.ts"), PROBE);
 
     expect((await git(["init", "-b", "main"], main)).code).toBe(0);
     expect((await git(["-C", main, "config", "user.email", "test@example.invalid"])).code).toBe(0);
@@ -106,24 +105,37 @@ test.skipIf(!canRun)(
     expect((await git(["-C", main, "commit", "-m", "base"])).code).toBe(0);
     const added = await git(["-C", main, "worktree", "add", "-b", "lane/probe", worktree, "HEAD"]);
     expect(added.code).toBe(0);
-    ensureDoriOmoConfig(root, join(root, "worktrees"));
+
     const runner = join(root, "run-hook.mjs");
     writeFileSync(runner, HOOK_RUNNER);
+    const childEnv = {
+      ...process.env,
+      PATH: `${binDir}${delimiter}${process.env["PATH"] ?? process.env["Path"] ?? ""}`,
+    };
+    const hook = () => run([process.execPath, runner, pluginPath!, worktree, "probe.ts"], worktree, childEnv);
 
-    const hooked = await run([process.execPath, runner, pluginPath!, worktree, "probe.ts"], worktree);
-    expect(hooked.code).toBe(0);
-    expect(hooked.stdout).not.toContain("auto-formatted");
-    expect(readFileSync(join(worktree, "probe.ts"), "utf8")).toBe(probe);
-    expect(statSync(join(worktree, "probe.ts")).mode & 0o200).not.toBe(0);
+    mkdirSync(join(root, ".omo"), { recursive: true });
+    writeFileSync(join(root, ".omo", "omo.json"), JSON.stringify({ formatOnMutation: { mode: "best-effort" } }));
+    const formatted = await hook();
+    expect(formatted.code).toBe(0);
+    expect(formatted.stdout).toContain("auto-formatted");
+    expect(readFileSync(probe, "utf8")).toBe(FORMATTED);
+
+    ensureDoriOmoConfig(root, join(root, "worktrees"));
+    writeFileSync(probe, PROBE);
+    const off = await hook();
+    expect(off.code).toBe(0);
+    expect(off.stdout).not.toContain("auto-formatted");
+    expect(readFileSync(probe, "utf8")).toBe(PROBE);
+    expect(statSync(probe).mode & 0o200).not.toBe(0);
     const diff = await git(["-C", worktree, "diff", "--exit-code"]);
     expect(diff.stdout).toBe("");
     expect(diff.code).toBe(0);
 
-    writeFileSync(join(worktree, "probe.ts"), probe.replace("x * 2", "x * 3"));
+    writeFileSync(probe, FORMATTED);
     expect((await git(["-C", worktree, "add", "probe.ts"])).code).toBe(0);
     expect((await git(["-C", worktree, "commit", "-m", "lane change"])).code).toBe(0);
-    const removed = await git(["-C", main, "worktree", "remove", worktree]);
-    expect(removed.code).toBe(0);
+    expect((await git(["-C", main, "worktree", "remove", worktree])).code).toBe(0);
     expect(existsSync(worktree)).toBe(false);
   },
 );
