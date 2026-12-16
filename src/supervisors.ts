@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { pidAlive } from "./process-liveness.ts";
 
@@ -18,20 +19,37 @@ export type UnitRecord = {
   /** The pid's OS start time, so a kill can use the same 2 s identity check as a loop. */
   readonly startedAt?: number;
   readonly pane?: string;
+  readonly fallback?: string;
 };
 export type SupervisorRecord = {
   readonly name: SupervisorName;
   readonly pid: number;
   readonly startedAt: number;
   readonly units: readonly UnitRecord[];
+  readonly panesUnavailable?: string;
   readonly at: number;
 };
 export type EnsureUpRecord = { readonly pid: number; readonly startedAt: number; readonly at: number };
+
+/**
+ * r4: a supervisor started from a lane worktree (or any checkout but the installed one) runs this repo's CLI for the
+ * units. That is worth one warning line, so the operator can tell a stale installed checkout from a deliberate run.
+ */
+export function cliOutsideInstalled(
+  cli: string,
+  installed = join(homedir(), ".dori", "src", "src", "cli.ts"),
+): string | undefined {
+  const normalized = (path: string): string => path.replaceAll("\\", "/").toLowerCase();
+  return normalized(cli) === normalized(installed)
+    ? undefined
+    : `SUPERVISED warning cli_not_installed path=${cli} installed=${installed}`;
+}
 
 export type UnitHealth = {
   readonly name: string;
   readonly pid?: number;
   readonly pane?: string;
+  readonly fallback?: string;
   readonly alive: boolean;
 };
 export type SupervisorHealth = {
@@ -40,6 +58,7 @@ export type SupervisorHealth = {
   readonly alive: boolean;
   readonly heartbeatAgeMs?: number;
   readonly startedAt?: number;
+  readonly panesUnavailable?: string;
   readonly units: readonly UnitHealth[];
 };
 export type EnsureUpHealth = { readonly pid?: number; readonly alive: boolean; readonly heartbeatAgeMs?: number };
@@ -150,10 +169,12 @@ export function supervisorHealth(
       alive: live,
       ...(beat !== undefined ? { heartbeatAgeMs: beat } : {}),
       ...(record !== undefined ? { startedAt: record.startedAt } : {}),
+      ...(record?.panesUnavailable === undefined ? {} : { panesUnavailable: record.panesUnavailable }),
       units: (record?.units ?? []).map((u) => ({
         name: u.name,
         pid: u.pid,
         ...(u.pane === undefined ? {} : { pane: u.pane }),
+        ...(u.fallback === undefined ? {} : { fallback: u.fallback }),
         alive: alive(u.pid),
       })),
     };
@@ -209,39 +230,4 @@ export function formatSupervised(health: readonly SupervisorHealth[]): string[] 
 export function formatEnsureUp(h: EnsureUpHealth, off: boolean): string {
   if (off) return `ENSURE-UP off (${ENSURE_UP_OFF})`;
   return `ENSURE-UP ${h.alive ? "up" : "DOWN"} pid=${h.pid ?? "?"} hb=${secs(h.heartbeatAgeMs)}`;
-}
-
-const beatState = (age: number | undefined): string =>
-  age === undefined ? "missing" : `stale ${Math.max(0, Math.round(age / 1000))}s`;
-
-/**
- * What `dori restart` left missing, each piece named with its reason: the supervisor beat, the ws beat, the supervisor
- * itself, a unit, or the ensure-up beat. Empty when the restart settled.
- */
-export function restartMissing(opts: {
-  readonly home: string;
-  readonly since: number;
-  readonly expected: readonly string[];
-  readonly wanted: boolean;
-  readonly health: readonly SupervisorHealth[];
-  readonly ensureUp: EnsureUpHealth;
-  readonly now: number;
-}): string[] {
-  const sup = heartbeatPath(opts.home, "supervisor");
-  const ws = join(stateDir(opts.home), WS_HEARTBEAT);
-  const missing: string[] = [];
-  if (!freshSince(sup, opts.since)) missing.push(`supervisor heartbeat ${beatState(ageMs(sup, opts.now))}`);
-  if (!freshSince(ws, opts.since)) missing.push(`gateway-ws heartbeat ${beatState(ageMs(ws, opts.now))}`);
-  const supervisor = opts.health.find((h) => h.name === "supervisor");
-  if (supervisor?.alive !== true)
-    missing.push(`supervisor ${supervisor === undefined ? "not running" : `pid=${supervisor.pid ?? "?"} down`}`);
-  for (const name of opts.expected) {
-    const unit = supervisor?.units.find((u) => u.name === name);
-    if (unit === undefined) missing.push(`unit ${name} missing`);
-    else if (!unit.alive) missing.push(`unit ${name} pid=${unit.pid ?? "?"} dead`);
-  }
-  if (opts.wanted && !opts.ensureUp.alive) {
-    missing.push(`ensure-up heartbeat ${beatState(opts.ensureUp.heartbeatAgeMs)}`);
-  }
-  return missing;
 }

@@ -5,6 +5,7 @@ import { type Args, one, parse } from "./cli-args.ts";
 import { defaultDeps, type Deps } from "./harness.ts";
 import { clearLeadRestartBusy, leadRestartTtl, markLeadRestartBusy } from "./lead-restart-busy.ts";
 import { clearLeadStarting } from "./lead-starting.ts";
+import { writeLeadSession } from "./lead-session.ts";
 import { listAllProcesses } from "./lead-process-list.ts";
 import { launchOutOfTree, type LeadSwapPlan, swapWorkerArgv, swapWorkerEnv } from "./lead-swap-detach.ts";
 import { readRuntimeBuild } from "./lead-swap-target.ts";
@@ -199,7 +200,10 @@ export async function leadRestart(d: Deps, a: Args, sessionArg?: string): Promis
         clearLeadRestartBusy(home, parentBusyToken);
       } else if (result?.outcome !== "delegated") clearLeadRestartBusy(home, busyToken);
     }
-    if (result.outcome === "restarted") clearLeadStarting(home);
+    if (result.outcome === "restarted") {
+      clearLeadStarting(home);
+      if (result.session !== undefined) writeLeadSession(home, lead, result.session, Date.now());
+    }
     return result.code;
   } catch (e) {
     if (worker && parentBusyToken !== undefined) clearLeadRestartBusy(home, parentBusyToken);

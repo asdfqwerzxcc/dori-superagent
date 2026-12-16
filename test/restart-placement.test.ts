@@ -111,4 +111,37 @@ describe("restart placement lines", () => {
     expect(lines).toContain("UNITS panes=0/2 headless=duty dead=none missing=loop");
     expect(lines.at(-1)).toContain("units=headless");
   });
+
+  test("the restart UNITS line carries panes_unavailable and fallback reasons", () => {
+    const health: SupervisorHealth[] = [
+      {
+        name: "supervisor",
+        pid: 1,
+        alive: true,
+        panesUnavailable: "runtime=hc unavailable",
+        units: [
+          { name: "duty", pid: 12, alive: true, fallback: "no duty process appeared" },
+          { name: "loop", pid: 13, pane: "w1:p2", alive: true },
+        ],
+      },
+    ];
+    const lines = restartLines(
+      {
+        ok: true,
+        elapsedMs: 1,
+        dupes: { killed: [] },
+        killed: [],
+        health,
+        expected: ["duty", "loop"],
+        ensureUp: { alive: false },
+        off: true,
+        retried: false,
+        missing: [],
+      },
+      "panes",
+    );
+    const units = lines.find((line) => line.startsWith("UNITS "));
+    expect(units).toContain("panes_unavailable=runtime=hc unavailable");
+    expect(units).toContain("fallback=duty:no duty process appeared");
+  });
 });

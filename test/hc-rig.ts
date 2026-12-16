@@ -1,4 +1,5 @@
 import { HcRuntime } from "../src/runtime/hc/index.ts";
+import type { PaneTree } from "../src/runtime/pane-liveness.ts";
 import type { CreateSpec, SessionRef } from "../src/runtime/types.ts";
 import { FakeHc, type FakeTerminal } from "./fake-hc.ts";
 
@@ -9,6 +10,7 @@ export function rig(
   initial: Record<string, FakeTerminal> = {},
   env: Record<string, string | undefined> = {},
   platform: NodeJS.Platform = "linux",
+  tree?: PaneTree,
 ) {
   const fake = new FakeHc(initial);
   const sleeps: number[] = [];
@@ -18,6 +20,7 @@ export function rig(
     platform,
     sleep: async (ms) => void sleeps.push(ms),
     log: (line) => void logs.push(line),
+    ...(tree === undefined ? {} : { tree }),
   });
   return { fake, rt, sleeps, logs };
 }

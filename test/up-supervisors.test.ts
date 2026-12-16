@@ -59,10 +59,10 @@ describe("dori up: supervised units", () => {
       return 0;
     });
     expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "split")).toHaveLength(0);
-    expect(JSON.parse(readFileSync(join(root, "roles.json"), "utf8"))).toEqual({ lead: "w1:p2" });
+    expect(JSON.parse(readFileSync(join(root, "roles.json"), "utf8"))).toEqual({ lead: "w1:p2", duty: "w1:p3" });
     // Only the supervisor beats in this fixture: the missing watchdog is exactly what the ensure call must start.
     expect(w.superviseCalls).toEqual([{ startMissing: true, hasLog: true }]);
-    expect(out).toStartWith("UP loops are supervised; not opening a second duty (duty=restarting)\n");
+    expect(out).toStartWith("UP loops are supervised; duty=w1:p3 (duty-loop=supervised(restarting))\n");
     expect(out).toContain("ensure-up=off");
     expect(out).toContain("units=panes");
   });
@@ -109,9 +109,12 @@ describe("dori up: healing a dead watchdog", () => {
     // The live supervisor record is skipped; the dead watchdog record is the one start.
     expect(spawned.map((entry) => entry.replaceAll("\\", "/").split("/").at(-1))).toEqual(["watchdog.ts"]);
     expect(out).toStartWith("UP lead alive; ensuring units only (lead=w1:p1) units=panes");
-    expect(w.calls.filter((c) => c.cmd === "herdr" && (c.argv[1] === "create" || c.argv[1] === "split"))).toEqual([]);
-    expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "run")).toHaveLength(0);
-    expect(d.store.roles()).toEqual({ lead: href("w1:p1") });
+    // r3: the supervised path still opens exactly one duty agent; only the loops stay supervised.
+    expect(w.calls.filter((c) => c.cmd === "herdr" && (c.argv[1] === "create" || c.argv[1] === "split"))).toHaveLength(
+      1,
+    );
+    expect(w.calls.filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "run")).toHaveLength(1);
+    expect(d.store.roles()).toEqual({ lead: href("w1:p1"), duty: href("w1:p2") });
   });
 
   test("lead alive and both supervisors alive: no start and no wait", async () => {
@@ -186,12 +189,12 @@ describe("dori up: healing a dead watchdog", () => {
       await up(real, "/w");
       return 0;
     });
-    expect(d.store.roles()).toEqual({ lead: href("w1:p2") });
+    expect(d.store.roles()).toEqual({ lead: href("w1:p2"), duty: href("w1:p3") });
     expect(spawned.map((entry) => entry.replaceAll("\\", "/").split("/").at(-1))).toEqual(["watchdog.ts"]);
-    expect(out).toContain("UP runtime=herdr lead=w1:p2 duty=supervised(restarting) loops=supervised");
+    expect(out).toContain("UP runtime=herdr lead=w1:p2 duty=w1:p3 duty-loop=supervised(restarting) loops=supervised");
   });
 
-  test("a live supervisor with a running duty unit: dori up opens the lead only and reports that pid", async () => {
+  test("a live supervisor with a running duty unit: dori up opens the lead and one duty agent beside it", async () => {
     const w = new World();
     const d = w.deps();
     const root = d.store.root;
@@ -214,10 +217,9 @@ describe("dori up: healing a dead watchdog", () => {
     const runs = w.calls
       .filter((c) => c.cmd === "herdr" && c.argv[0] === "pane" && c.argv[1] === "run")
       .map((c) => String(c.argv.at(-1)));
-    expect(runs.some((command) => command.includes("duty.md"))).toBe(false);
+    expect(runs.filter((command) => command.includes("duty.md"))).toHaveLength(1);
     expect(runs.some((command) => command.includes("duty --interval"))).toBe(false);
-    expect(d.store.roles()).toEqual({ lead: href("w1:p2") });
-    expect(out).toContain("not opening a second duty (duty=pid=");
-    expect(out).toContain(`duty=supervised(pid=${process.ppid})`);
+    expect(d.store.roles()).toEqual({ lead: href("w1:p2"), duty: href("w1:p3") });
+    expect(out).toContain(`duty=${href("w1:p3").id} duty-loop=supervised(pid=${process.ppid})`);
   });
 });

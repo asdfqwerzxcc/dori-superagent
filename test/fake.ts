@@ -139,7 +139,7 @@ export class World {
       store: new Store(tempDir("dori-test-")),
       runtimes: new Runtimes(kind, (k) =>
         k === "hc"
-          ? new HcRuntime(this.exec, { ...quiet, log: () => {} })
+          ? new HcRuntime(this.exec, { ...quiet, log: () => {}, tree: this.treeProvider })
           : new HerdrRuntime(this.exec, "", { ...quiet, tree: this.treeProvider }),
       ),
       choice: () => ({ kind, source: "config" }),

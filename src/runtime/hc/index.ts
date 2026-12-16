@@ -1,5 +1,6 @@
 import type { Exec } from "../exec.ts";
 import { spawnExec } from "../exec.ts";
+import type { PaneTree } from "../pane-liveness.ts";
 import type {
   AgentIdentity,
   CloseScope,
@@ -26,6 +27,8 @@ export type HcRuntimeOptions = {
   readonly log?: (line: string) => void;
   /** The host whose `hc run` argv shape applies (POSIX `env` vs. Windows PowerShell); defaults to this process. */
   readonly platform?: NodeJS.Platform;
+  /** The OS process snapshot the D2 death proof reads; production takes the real one. */
+  readonly tree?: PaneTree;
 };
 
 /** herdr-core (`hc`) behind the session runtime interface, one `hc --json` call per step. */
@@ -35,6 +38,7 @@ export class HcRuntime implements SessionRuntime {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (line: string) => void;
   private readonly platform: NodeJS.Platform;
+  private readonly tree: PaneTree | undefined;
   /** The shell of each machine asked so far; a start of several lanes there asks the machine once. */
   private readonly remoteShells = new Map<string, Promise<RemoteShell>>();
   /** The home of each machine asked so far, with the shell it was asked in. */
@@ -48,6 +52,7 @@ export class HcRuntime implements SessionRuntime {
     this.sleep = options.sleep ?? ((ms) => Bun.sleep(ms));
     this.log = options.log ?? ((line) => void process.stderr.write(`${line}\n`));
     this.platform = options.platform ?? process.platform;
+    this.tree = options.tree;
   }
 
   self(): SessionRef | undefined {
@@ -111,7 +116,7 @@ export class HcRuntime implements SessionRuntime {
   }
 
   probe(ref: SessionRef): Promise<Probe> {
-    return probe(this.exec, ref.id);
+    return probe(this.exec, ref.id, this.tree === undefined ? {} : { tree: this.tree });
   }
 
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string> {

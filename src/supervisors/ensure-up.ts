@@ -47,7 +47,9 @@ export async function leadStatus(
   const ref = leadRef(home);
   if (ref === undefined) return { status: "absent" };
   const rt =
-    ref.runtime === "hc" ? new HcRuntime(exec) : new HerdrRuntime(exec, session, tree === undefined ? {} : { tree });
+    ref.runtime === "hc"
+      ? new HcRuntime(exec, tree === undefined ? {} : { tree })
+      : new HerdrRuntime(exec, session, tree === undefined ? {} : { tree });
   const probe = await settleProbe(() => rt.probe(ref), sleep);
   return { status: probe.status, ...(probe.liveness === undefined ? {} : { liveness: probe.liveness }) };
 }

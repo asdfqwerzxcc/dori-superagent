@@ -1,4 +1,5 @@
 import { interactiveShellInFront, namesAgent } from "../foreground.ts";
+import { paneLiveness, paneTree, type PaneTree } from "../pane-liveness.ts";
 import { omoScreenIdle, SCREEN_LINES } from "../screen.ts";
 import type { AgentStatus, ForegroundProcess, Probe } from "../types.ts";
 import type { Exec } from "../exec.ts";
@@ -102,12 +103,17 @@ async function screenStatus(exec: Exec, id: string): Promise<AgentStatus | undef
 /** A probe plus hc's own status word, which `deliver` needs for its compare-and-send gate. */
 export type HcProbe = { readonly probe: Probe; readonly word: AgentStatus };
 
+export type HcProbeOptions = { readonly tree?: PaneTree };
+
 /**
  * `hc get`, then the #62 screen check: omo reports `working` over OSC 7501 for as long as any monitor or background
  * session is live, even between turns (#178), so a `working` word with no shell in front reads `idle` when the screen
  * positively shows the idle input. A terminal hc no longer knows is `gone`; any other `get` failure throws.
+ *
+ * D2: hc keeps the last status word after its TUI exits, so the terminal root pid (the shell) and the OS process tree
+ * decide: a childless shell proves the agent is gone whatever the word says, and an unreadable tree is doubt.
  */
-export async function probeWithWord(exec: Exec, id: string): Promise<HcProbe> {
+export async function probeWithWord(exec: Exec, id: string, opts: HcProbeOptions = {}): Promise<HcProbe> {
   let parsed: Probe;
   try {
     parsed = await withOsForeground(exec, parseProbe(await hcCall(exec, ["get", id])));
@@ -116,15 +122,22 @@ export async function probeWithWord(exec: Exec, id: string): Promise<HcProbe> {
     throw e;
   }
   const word = parsed.status;
-  // Never reported (status null, no shell in front): the screen is the only evidence, as on herdr.
-  if (word === "unknown" && !parsed.shellInFront) {
-    const seen = await screenStatus(exec, id);
-    return { probe: seen === undefined ? parsed : { ...parsed, status: seen }, word };
+  if (word === "gone") return { probe: parsed, word };
+  const liveness = await paneLiveness(opts.tree ?? paneTree, parsed.rootPid);
+  if (liveness === "exited") {
+    const { agent: _staleAgent, ...rest } = parsed;
+    return { probe: { ...rest, status: "shell", liveness, shellInFront: true }, word };
   }
-  if (word !== "working" || parsed.shellInFront || !(await screenShowsIdle(exec, id))) return { probe: parsed, word };
-  return { probe: { ...parsed, status: "idle" }, word };
+  const live: Probe = { ...parsed, liveness };
+  // Never reported (status null, no shell in front): the screen is the only evidence, as on herdr.
+  if (word === "unknown" && !live.shellInFront) {
+    const seen = await screenStatus(exec, id);
+    return { probe: seen === undefined ? live : { ...live, status: seen }, word };
+  }
+  if (word !== "working" || live.shellInFront || !(await screenShowsIdle(exec, id))) return { probe: live, word };
+  return { probe: { ...live, status: "idle" }, word };
 }
 
-export async function probe(exec: Exec, id: string): Promise<Probe> {
-  return (await probeWithWord(exec, id)).probe;
+export async function probe(exec: Exec, id: string, opts: HcProbeOptions = {}): Promise<Probe> {
+  return (await probeWithWord(exec, id, opts)).probe;
 }

@@ -13,6 +13,7 @@ export type LeadSwapResult = {
   readonly reason?: string;
   readonly target?: readonly number[];
   readonly newPid?: number;
+  readonly session?: string;
 };
 export type LeadSwapOptions = {
   readonly pane: SessionRef;
@@ -93,8 +94,7 @@ export async function runLeadSwap(opts: LeadSwapOptions): Promise<LeadSwapResult
   if (!existsSync(prompt)) return fail(`lead prompt not found: ${prompt}`);
   const command = buildLeadCommand(opts.agentCmd, session, prompt, opts.platform);
   const target = stack.roots.map((p) => p.pid);
-  const engine = await opts.version();
-  const runtime = opts.runtimeBuild();
+  const [engine, runtime] = [await opts.version(), opts.runtimeBuild()];
 
   if (opts.dryRun) {
     opts.log(
@@ -246,5 +246,5 @@ export async function runLeadSwap(opts: LeadSwapOptions): Promise<LeadSwapResult
   opts.log(
     `LEADSWAP RESTARTED pane=${refText(opts.pane)} pid=${launched.pid} session=${session} engine=${verifiedEngine} runtime=${verifiedRuntime} status=${status}`,
   );
-  return { code: 0, outcome: "restarted", target, newPid: launched.pid };
+  return { code: 0, outcome: "restarted", target, newPid: launched.pid, session };
 }

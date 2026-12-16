@@ -39,11 +39,21 @@ export function formatUnitPlacement(
   expected: readonly string[],
   snapshot = false,
 ): string {
-  const units = health.find((h) => h.name === "supervisor")?.units ?? [];
+  const supervisor = health.find((h) => h.name === "supervisor");
+  const units = supervisor?.units ?? [];
   const placed = expected.filter((name) => units.some((u) => u.name === name && u.pane !== undefined && u.alive));
   const dead = expected.filter((name) => units.some((u) => u.name === name && !u.alive));
   const headless = expected.filter((name) => units.some((u) => u.name === name && u.pane === undefined && u.alive));
   const missing = expected.filter((name) => !units.some((u) => u.name === name));
   const list = (names: readonly string[]): string => (names.length === 0 ? "none" : names.map(printable).join(","));
-  return `UNITS ${snapshot ? "snapshot=startup " : ""}panes=${placed.length}/${expected.length} headless=${list(headless)} dead=${list(dead)} missing=${list(missing)}`;
+  const scrub = (text: string): string => text.replace(/\b(DORI_[A-Z0-9_]*(?:TOKEN|KEY|SECRET))\S*/gi, "$1=<redacted>");
+  const one = (text: string): string => printable(scrub(text)).replace(/\s+/g, " ");
+  const fallbacks = units
+    .filter((u) => u.fallback !== undefined)
+    .map((u) => `${printable(u.name)}:${one(u.fallback ?? "")}`);
+  const notes = [
+    ...(supervisor?.panesUnavailable === undefined ? [] : [`panes_unavailable=${one(supervisor.panesUnavailable)}`]),
+    ...(fallbacks.length === 0 ? [] : [`fallback=${fallbacks.join(",")}`]),
+  ];
+  return `UNITS ${snapshot ? "snapshot=startup " : ""}panes=${placed.length}/${expected.length} headless=${list(headless)} dead=${list(dead)} missing=${list(missing)}${notes.length === 0 ? "" : ` ${notes.join(" ")}`}`;
 }
