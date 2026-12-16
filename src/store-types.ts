@@ -48,6 +48,11 @@ export type Lane = {
   final?: { text: string; evidence: string[]; at: number };
   /** The last pane output and checkout signature the duty loop saw, for demoting a stale `working` record. */
   watch?: LaneWatch;
+  /** The lane's newest omo transcript file and its last write time (mtime) read by the duty loop. */
+  transcriptPath?: string;
+  lastTranscriptAt?: number;
+  /** Wedge evidence clock: the pane turn state the duty loop last saw and when it last changed. */
+  wedge?: LaneWedge;
   /** The remote report file's digest the duty loop already recorded, so one file is recorded once. */
   remoteReport?: { digest: string; at: number };
   /** Since when the duty loop could read neither the pane nor a file stamp, and whether the lead has been told. */
@@ -62,6 +67,7 @@ export type Lane = {
       | "nudge"
       | "stuck"
       | "demoted"
+      | "wedged"
       | "done"
       | "lost"
       | "lost-reminder"
@@ -73,6 +79,9 @@ export type Lane = {
 
 /** `at`: when the current output/files snapshot was first seen; hashes, so the lane record stays small. */
 export type LaneWatch = { at: number; screen?: string; files?: string };
+
+/** Wedge clock: `movedAt` is when the pane's screen/turn last changed; `alertedAt` is set once the lead was told. */
+export type LaneWedge = { movedAt: number; screen?: string; turn?: number; alertedAt?: number };
 
 /** The sessions `dori up` opens; roles.json maps each to a ref string (a bare herdr pane id, or `hc:t7`). */
 export type Role = "lead" | "duty" | "duty-loop" | "hourly-loop";

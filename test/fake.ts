@@ -1,10 +1,12 @@
 import type { Deps } from "../src/harness.ts";
+import type { Proc } from "../src/lead-process-list.ts";
 import type { ProcNode } from "../src/process-tree.ts";
 import type { Exec, ExecOptions } from "../src/runtime/exec.ts";
 import { HcRuntime } from "../src/runtime/hc/index.ts";
 import { HerdrRuntime } from "../src/runtime/herdr/index.ts";
 import { Runtimes } from "../src/runtime/registry.ts";
 import type { AgentStatus, SessionRef, TerminalKind } from "../src/runtime/types.ts";
+import { join } from "node:path";
 import { Store, type HostLoad } from "../src/store.ts";
 import type { SupervisedState } from "../src/supervise-home.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
@@ -28,6 +30,8 @@ export class World {
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50, memFreeMb: 4096 };
   next = 1;
+  /** OS processes for the wedge child-process check; unset means an unreadable table (doubt, never a wedge). */
+  processes?: (() => Promise<readonly Proc[] | undefined>) | undefined;
   /** pane id -> herdr error text returned by `agent prompt` (exit 1) */
   promptFails = new Map<string, string>();
   /** pane id -> called with the 1-based count of `pane get` calls for that pane, before it answers */
@@ -138,8 +142,9 @@ export class World {
     const kind = opts.runtime ?? "herdr";
     const quiet = { env: {}, sleep: async () => {} };
     const self = this;
+    const store = new Store(tempDir("dori-test-"));
     return {
-      store: new Store(tempDir("dori-test-")),
+      store,
       runtimes: new Runtimes(kind, (k) =>
         k === "hc"
           ? new HcRuntime(this.exec, { ...quiet, log: () => {}, tree: this.treeProvider })
@@ -164,6 +169,8 @@ export class World {
       get ghostIO() {
         return self.ghost;
       },
+      omoSessions: join(store.root, "omo-sessions"),
+      processes: async () => self.processes?.(),
     };
   }
 }

@@ -3,6 +3,8 @@ import { type Deps, prompt } from "./harness.ts";
 import { runHook } from "./hooks.ts";
 import { flushInbox, sendOrThrow, tellLead } from "./inbox.ts";
 import { settleWorking } from "./lane-settle.ts";
+import { recordTranscript } from "./lane-transcript.ts";
+import { checkWedge, processSource } from "./lane-wedge.ts";
 import { WORKING_STALE_MS, watched } from "./lane-watch.ts";
 import { Refusal } from "./refusal.ts";
 import { refText, sameSession } from "./refs.ts";
@@ -77,10 +79,12 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
   // message the lane has not read yet refuses its READY) and before the pane passes, so a READY that landed is recorded
   // even when the pane is already gone.
   await collectRemoteReports(d, events);
+  const procs = processSource(d);
   for (const listed of d.store.lanes()) {
     if (!watched(listed)) continue;
     try {
-      const { status: st } = await d.runtimes.for(listed.sessionRef).probe(listed.sessionRef);
+      const probe = await d.runtimes.for(listed.sessionRef).probe(listed.sessionRef);
+      const st = probe.status;
       // Re-read right before deciding and saving: a report, a READY or a migration may have landed during the probe.
       let lane = d.store.lane(listed.key);
       if (lane === undefined || !watched(lane) || lane.sessionRef.id !== listed.sessionRef.id) continue;
@@ -123,19 +127,30 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
         events.push({ lane: lane.key, action: "stuck" });
         continue;
       }
+      if (recordTranscript(d, lane)) d.store.saveLane(lane);
+      let demotedNow = false;
       if (lane.status === "working") {
-        if (await settleWorking(d, lane, st === "working", now)) {
+        if (await settleWorking(d, lane, st === "working", now, probe.turn)) {
           events.push({
             lane: lane.key,
             action: "demoted",
             detail: `no output or file change for ${WORKING_STALE_MS / 60_000} min`,
           });
-          continue;
+          demotedNow = true;
         }
         const reread = d.store.lane(lane.key);
         if (reread === undefined || !watched(reread) || reread.sessionRef.id !== lane.sessionRef.id) continue;
         lane = reread;
       }
+      if (lane.status === "waiting" && (lane.demotedAt !== undefined || st === "working")) {
+        const wedge = await checkWedge(d, lane, probe, now, procs);
+        if (wedge.event) events.push(wedge.event);
+        if (wedge.wedged) continue;
+        const fresh = d.store.lane(lane.key);
+        if (fresh === undefined || !watched(fresh)) continue;
+        lane = fresh;
+      }
+      if (demotedNow) continue;
       if (lane.status === "waiting" && lane.demotedAt === undefined) continue;
       if (st === "working" && lane.demotedAt === undefined) continue;
       const idleMin = (now - lane.lastActivityAt) / 60_000;
@@ -169,7 +184,7 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
   }
   // A READY lane is finished work waiting for `done`, not an idle lane: only its pane is checked, and a pane that
   // vanished after READY is reported once. The lane keeps its status, so the landing it recorded is never lost.
-  await checkReadyPanes(d, events);
+  await checkReadyPanes(d, events, procs);
   const count = (pred: (a: string) => boolean) => events.filter((e) => pred(e.action)).length;
   // Review queues last: their drains only read records and report, so they never hold a nudge or a LOST notice.
   try {

@@ -86,6 +86,11 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               --rebase moves the lane onto current main first and re-records its base; the
                                               receipt still covers the new tip when the patch-id matches, else review again
   dori done --drop <key> --reason TEXT        remove a lane's worktree and branch without landing it on main
+  dori recover <key> [--brief FILE] [--as NEWKEY] [--model M] [--category C] [--cwd DIR] [--group G]
+                                              wedge recovery: commit dirty work as a wip checkpoint, preserve the checkpoint
+                                              ref, close the session, drop the lane with the reason, verify the checkpoint,
+                                              and start a replacement (fresh <key>-N by default) whose brief merges it
+                                              and does only what remains
   dori worktrees list                        every lane worktree with its status and orphan reason
   dori worktrees prune                       remove orphan worktrees and their lane/* branches (never dirty, never --force)
   dori sweep [--dry-run] [--reap-ghosts]     close idle or done panes of closed lanes and finished review worktrees;

@@ -1,0 +1,134 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { dutyTick } from "../src/duty.ts";
+import type { Deps } from "../src/harness.ts";
+import { WEDGE_SILENT_MS } from "../src/lane-wedge.ts";
+import { startLane } from "../src/lanes.ts";
+import { projectDirName } from "../src/lead-swap-target.ts";
+import type { Proc } from "../src/lead-process-list.ts";
+import type { Lane } from "../src/store-types.ts";
+import { setup } from "./harness-setup.ts";
+
+const MIN = 60_000;
+
+const omoScreen = (status: string): string =>
+  [
+    "",
+    " Todo",
+    " Brief",
+    " [•] work",
+    `── • ${status} ──────────────────────────────────────────────`,
+    "────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────",
+    "~/work/project • lane • CH99% • $0.000 (auto)",
+    "(😺 OmO Native by Q Kim) done",
+    "",
+  ].join("\n");
+
+const transcript = (d: Deps, lane: Lane, mtimeMs: number): void => {
+  const cwd = lane.worktree ?? lane.cwd;
+  const dir = join(d.omoSessions!, projectDirName(cwd));
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${lane.key}.jsonl`);
+  writeFileSync(
+    path,
+    `${[
+      JSON.stringify({ type: "session", cwd }),
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "user",
+          content: `Read your brief at ${lane.brief} and execute it. Your lane key is ${lane.key}.`,
+        },
+      }),
+      "",
+    ].join("\n")}`,
+  );
+  utimesSync(path, new Date(mtimeMs), new Date(mtimeMs));
+  expect(statSync(path).mtimeMs).toBe(mtimeMs);
+};
+
+const agentTree: Proc[] = [
+  { pid: 900, command: "powershell" },
+  { pid: 4242, command: "omo.exe", parent: 900 },
+  { pid: 4300, command: "node C:/x/omo-ai/bin/omo.js", parent: 4242 },
+];
+
+describe("duty wedge detection on hc lanes (pane turn token)", () => {
+  test("frozen hc turn + silent transcript + no child process alerts after the silent window", async () => {
+    const { w, d, lead, brief } = setup({ runtime: "hc" });
+    const lane = await startLane(d, "hc-wedge", brief, { group: "g1" });
+    const term = w.hc.terminals.get(lane.sessionRef.id)!;
+    term.status = { state: "working", app: "omo" };
+    term.turn = 2;
+    term.foreground = { name: "omo.exe", argv: ["omo.exe"], pid: 4242 };
+    term.screen = omoScreen("Running eval (33s • esc to interrupt)");
+    transcript(d, lane, lane.createdAt);
+    w.processes = async () => agentTree;
+
+    w.clock = lane.createdAt;
+    expect(await dutyTick(d)).toEqual([]);
+    w.clock = lane.createdAt + 5 * MIN;
+    expect(await dutyTick(d)).toContainEqual({ lane: lane.key, action: "demoted", detail: expect.any(String) });
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-wedge]"))).toEqual([]);
+
+    w.clock = lane.createdAt + WEDGE_SILENT_MS;
+    expect(await dutyTick(d)).toContainEqual({
+      lane: lane.key,
+      action: "wedged",
+      detail: expect.stringContaining("pane turn frozen"),
+    });
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-wedge]"))).toHaveLength(1);
+    expect(d.store.lane(lane.key)!.lastTranscriptAt).toBe(lane.createdAt);
+    expect(d.store.lane(lane.key)!.wedge).toMatchObject({ turn: 2 });
+  });
+
+  test("an hc turn token that advances restarts the frozen clock", async () => {
+    const { w, d, lead, brief } = setup({ runtime: "hc" });
+    const lane = await startLane(d, "hc-turn-moved", brief, { group: "g1" });
+    const term = w.hc.terminals.get(lane.sessionRef.id)!;
+    term.status = { state: "working", app: "omo" };
+    term.turn = 2;
+    term.foreground = { name: "omo.exe", argv: ["omo.exe"], pid: 4242 };
+    term.screen = omoScreen("Running eval (33s • esc to interrupt)");
+    transcript(d, lane, lane.createdAt);
+    w.processes = async () => agentTree;
+
+    w.clock = lane.createdAt;
+    await dutyTick(d);
+    w.clock = lane.createdAt + 5 * MIN;
+    term.turn = 3;
+    await dutyTick(d);
+    w.clock = lane.createdAt + WEDGE_SILENT_MS;
+    expect((await dutyTick(d)).filter((e) => e.action === "wedged")).toEqual([]);
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-turn-moved]"))).toEqual([]);
+
+    w.clock = lane.createdAt + 5 * MIN + WEDGE_SILENT_MS;
+    expect(await dutyTick(d)).toContainEqual({ lane: lane.key, action: "wedged", detail: expect.any(String) });
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-turn-moved]"))).toHaveLength(1);
+    expect(d.store.lane(lane.key)!.wedge).toMatchObject({ turn: 3 });
+  });
+
+  test("a lane that reported WAITING and then wedges in a working turn is caught too", async () => {
+    const { w, d, lead, brief } = setup({ runtime: "hc" });
+    const lane = await startLane(d, "hc-waiting-wedge", brief, { group: "g1" });
+    const term = w.hc.terminals.get(lane.sessionRef.id)!;
+    term.status = { state: "working", app: "omo" };
+    term.turn = 4;
+    term.foreground = { name: "omo.exe", argv: ["omo.exe"], pid: 4242 };
+    term.screen = omoScreen("Running eval (33s • esc to interrupt)");
+    const record = d.store.lane(lane.key)!;
+    record.status = "waiting";
+    d.store.saveLane(record);
+    transcript(d, lane, lane.createdAt);
+    w.processes = async () => agentTree;
+
+    w.clock = lane.createdAt;
+    expect(await dutyTick(d)).toEqual([]);
+    w.clock = lane.createdAt + WEDGE_SILENT_MS;
+    expect(await dutyTick(d)).toContainEqual({ lane: lane.key, action: "wedged", detail: expect.any(String) });
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-waiting-wedge]"))).toHaveLength(1);
+  });
+});
