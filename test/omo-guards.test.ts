@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { contains, gitSafeToWrite, protectedRoot } from "../src/omo-guards.ts";
+import { hasEnabledFormatOnMutation } from "../src/omo-jsonc.ts";
 import { ensureDoriOmoConfig, ensureNoMutationFormat } from "../src/omo-workspace.ts";
 import { Refusal } from "../src/refusal.ts";
 import { withEnv } from "./lanes-setup.ts";
@@ -161,6 +162,21 @@ describe("omo guards", () => {
       expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, inner)).toThrow(Refusal);
       expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, inner)).toThrow(join(outer, ".omo", "omo.jsonc"));
       expect(readFileSync(join(outer, ".omo", "omo.jsonc"), "utf8")).toBe(section);
+    });
+  });
+
+  test("skips __proto__/constructor/prototype keys during layer merge and refuses the crafted tracked config", async () => {
+    const crafted =
+      '{"formatOnMutation":{"languages":{"python":false}},"[senpi]":{"formatOnMutation":{"__proto__":{"mode":"off"},"constructor":{"prototype":{"mode":"off"}},"prototype":{"mode":"off"}}}}\n';
+    expect(hasEnabledFormatOnMutation(crafted)).toBe(true);
+    const home = tempDir("omo-home-");
+    const repo = join(home, "repo");
+    initRepo(repo, { ".omo/omo.jsonc": crafted });
+    await asHome(home, async () => {
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(join(repo, ".omo", "omo.jsonc"));
+      expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(crafted);
+      expect(git(repo, "status", "--porcelain")).toBe("");
     });
   });
 

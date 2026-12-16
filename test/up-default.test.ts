@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeLeadSession } from "../src/lead-session.ts";
+import { refText } from "../src/refs.ts";
 import type { Exec } from "../src/runtime/exec.ts";
 import { defaultUp } from "../src/up-default.ts";
 import { href } from "./fake.ts";
@@ -12,7 +13,9 @@ const setupPointer = (home: string, project: string): void => {
   mkdirSync(dir, { recursive: true });
   const session = join(dir, "lead.jsonl");
   writeFileSync(session, `${JSON.stringify({ type: "session", cwd: project })}\n`);
-  writeLeadSession(home, href("w1:p1"), session);
+  const ref = href("w1:p1");
+  writeLeadSession(home, ref, session);
+  writeFileSync(join(home, "roles.json"), JSON.stringify({ lead: refText(ref) }));
 };
 
 const argsOf = (args: readonly string[]): string | undefined => {

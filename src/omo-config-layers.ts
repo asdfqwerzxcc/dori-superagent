@@ -11,12 +11,32 @@ export function activeProfile(env: NodeJS.ProcessEnv = process.env): string | un
 const sectionOf = (doc: Record<string, unknown>): unknown =>
   doc["[native]"] !== undefined ? doc["[native]"] : doc["[senpi]"];
 
-/** Deep-merges two formatOnMutation values the way omo overlays config layers. */
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+const cleanObject = (value: unknown): unknown => {
+  if (!isObject(value)) return value;
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const [key, item] of Object.entries(value)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    Object.defineProperty(out, key, { value: cleanObject(item), enumerable: true, configurable: true, writable: true });
+  }
+  return out;
+};
+
+/** Deep-merges two formatOnMutation values the way omo's nc does, skipping __proto__/constructor/prototype keys. */
 export function mergeFormatOnMutation(current: unknown, next: unknown): unknown {
   if (next === undefined) return current;
-  if (!isObject(current) || !isObject(next)) return next;
-  const out: Record<string, unknown> = { ...current };
-  for (const [key, value] of Object.entries(next)) out[key] = mergeFormatOnMutation(out[key], value);
+  if (!isObject(current) || !isObject(next)) return cleanObject(next);
+  const out = cleanObject(current) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(next)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    Object.defineProperty(out, key, {
+      value: mergeFormatOnMutation(out[key], value),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
   return out;
 }
 
@@ -62,4 +82,5 @@ export function mergeFormatLayers(layers: readonly FormatOnMutationLayers[]): un
   return merged;
 }
 
-export const formatOnMutationOff = (value: unknown): boolean => isObject(value) && value["mode"] === "off";
+export const formatOnMutationOff = (value: unknown): boolean =>
+  isObject(value) && Object.hasOwn(value, "mode") && value["mode"] === "off";

@@ -153,6 +153,30 @@ describe("a replacement lead follows the session pointer", () => {
     expect(readLeadSession(d.store.root)).toMatchObject({ ref: "w1:p1", session });
   });
 
+  test("a new lead whose transcript is never recorded clears the stale pointer", async () => {
+    const w = new World();
+    const d = w.deps();
+    const old = join(d.store.root, "old.jsonl");
+    writeFileSync(old, '{"type":"session"}\n');
+    d.store.setRole("lead", href("w1:p9"));
+    writeLeadSession(d.store.root, href("w1:p1"), old);
+    const root = join(d.store.root, "empty-sessions");
+    mkdirSync(root, { recursive: true });
+    const previous = process.env["DORI_OMO_SESSIONS"];
+    process.env["DORI_OMO_SESSIONS"] = root;
+    w.onSleep = () => {};
+    try {
+      const { out } = await run(d);
+      expect(out).toContain("UP runtime=herdr lead=w1:p2");
+      expect(d.store.roles().lead).toEqual(href("w1:p2"));
+      expect(readLeadSession(d.store.root)).toBeUndefined();
+      expect(leadRun(w)).not.toContain("--session");
+    } finally {
+      if (previous === undefined) delete process.env["DORI_OMO_SESSIONS"];
+      else process.env["DORI_OMO_SESSIONS"] = previous;
+    }
+  });
+
   test("a pointer-named live pane is adopted when roles.lead is absent", async () => {
     const w = new World();
     w.addPane("w1:p5", "idle");

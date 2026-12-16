@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { newestSession, projectDirName, sessionCandidates, sessionHeaderCwd } from "./lead-swap-target.ts";
-import { refText } from "./refs.ts";
+import { refFromText, refText } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
 
 export type LeadSessionPointer = { readonly ref: string; readonly session: string; readonly at: number };
@@ -98,10 +98,22 @@ const mtimeOf = (path: string): number | undefined => {
   }
 };
 
-/** The recorded lead session's cwd from its transcript header; undefined when no pointer or readable header. */
+const registeredLeadRef = (home: string): string | undefined => {
+  try {
+    const raw = JSON.parse(readFileSync(join(home, "roles.json"), "utf8")) as Record<string, unknown>;
+    const lead = raw["lead"];
+    return typeof lead === "string" && lead !== "" ? refText(refFromText(lead)) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The recorded lead session's cwd from its transcript header; only when its ref matches the registered lead. */
 export function leadPointerCwd(home: string): string | undefined {
   const pointer = readLeadSession(home);
   if (pointer === undefined || !existsSync(pointer.session)) return undefined;
+  const lead = registeredLeadRef(home);
+  if (lead === undefined || pointer.ref !== lead) return undefined;
   const cwd = sessionHeaderCwd(pointer.session);
   return cwd !== undefined && cwd !== "" ? cwd : undefined;
 }

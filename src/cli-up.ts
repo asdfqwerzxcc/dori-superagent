@@ -186,7 +186,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
       ...(d.sleep === undefined ? {} : { sleep: d.sleep }),
       ...(exclude.length === 0 ? {} : { exclude }),
     });
-    if (recorded === undefined && sharesLiveTranscript) clearLeadSession(d.store.root);
+    if (recorded === undefined) clearLeadSession(d.store.root);
   } else {
     writeLeadSession(d.store.root, lead, resume, d.now());
   }
