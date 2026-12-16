@@ -40,7 +40,7 @@ export function runCleanup(d: Deps, a: Args): number {
     maxReportBytes: REPORT_MAX_BYTES,
   });
   let removed = 0;
-  let failed = 0;
+  let failed = plan.failures.length;
   let bytes = 0;
   if (apply) {
     const out = applyCleanup(plan, { stateDir: join(d.store.root, "state"), now });
@@ -55,6 +55,7 @@ export function runCleanup(d: Deps, a: Args): number {
       bytes += e.bytes;
       console.log(`WOULD REMOVE ${e.path} ${e.reason} ${e.ageDays}d ${formatBytes(e.bytes)}`);
     }
+    for (const f of plan.failures) console.log(`FAILED ${f.path}: ${f.error}`);
   }
   const word = apply ? "applied" : "dry_run";
   console.log(

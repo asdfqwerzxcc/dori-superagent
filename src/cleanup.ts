@@ -1,5 +1,14 @@
-import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import {
+  children,
+  defaultIo,
+  scanTree,
+  type CleanupFailure,
+  type CleanupIo,
+  type FileNode,
+  type TreeStats,
+} from "./cleanup-scan.ts";
 import { readJson, writeJson } from "./json-file.ts";
 import type { Lane } from "./store-types.ts";
 
@@ -31,7 +40,11 @@ export type CleanupEntry = {
   readonly ageDays: number;
 };
 
-export type CleanupPlan = { readonly entries: readonly CleanupEntry[]; readonly kept: number };
+export type CleanupPlan = {
+  readonly entries: readonly CleanupEntry[];
+  readonly kept: number;
+  readonly failures: readonly CleanupFailure[];
+};
 
 type PlanOptions = {
   readonly roots: CleanupRoots;
@@ -40,6 +53,7 @@ type PlanOptions = {
   readonly scratchDays?: number;
   readonly reportsDays?: number;
   readonly maxReportBytes?: number;
+  readonly io?: Partial<CleanupIo>;
 };
 
 /** A closed lane (`done`, `dropped`, `lost`) owns nothing in progress; every other status is still live work. */
@@ -51,44 +65,21 @@ const normalized = (path: string): string => resolve(path).replaceAll("\\", "/")
 const within = (child: string, parent: string): boolean =>
   normalized(child) === normalized(parent) || normalized(child).startsWith(`${normalized(parent)}/`);
 
-/** A path's own size: symlinks count as links, never followed, so a loop cannot hang the sweep. */
-const measure = (path: string): number => {
-  const st = lstatSync(path, { throwIfNoEntry: false });
-  if (st === undefined) return 0;
-  if (!st.isDirectory()) return st.size;
-  let total = 0;
-  for (const name of readdirSync(path)) {
-    try {
-      total += measure(join(path, name));
-    } catch {
-      // An entry that vanished mid-walk costs its own bytes, never the sweep.
-    }
-  }
-  return total;
-};
-
 const entry = (
   path: string,
   root: string,
   kind: CleanupEntry["kind"],
   reason: CleanupEntry["reason"],
   age: number,
-) => ({
+  bytes: number,
+): CleanupEntry => ({
   path,
   root,
   kind,
   reason,
-  bytes: measure(path),
+  bytes,
   ageDays: Math.floor(age / DAY),
 });
-
-const children = (root: string): { name: string; path: string }[] => {
-  try {
-    return readdirSync(root, { withFileTypes: true }).map((e) => ({ name: e.name, path: join(root, e.name) }));
-  } catch {
-    return []; // a root no lane has created yet
-  }
-};
 
 /**
  * What an apply would remove, and how many entries it keeps. Scratch entries go by mtime and never take an open
@@ -102,7 +93,9 @@ export const planCleanup = ({
   scratchDays = SCRATCH_DAYS,
   reportsDays = REPORTS_DAYS,
   maxReportBytes = REPORT_MAX_BYTES,
+  io: ioOverride,
 }: PlanOptions): CleanupPlan => {
+  const io: CleanupIo = { ...defaultIo, ...ioOverride };
   const live = lanes.filter(openLane);
   const keys = new Set(live.map((lane) => lane.key));
   const trees = live
@@ -112,40 +105,69 @@ export const planCleanup = ({
   const guarded = (name: string, path: string): boolean =>
     keys.has(name) || trees.some((tree) => within(path, tree) || within(tree, path));
   const entries: CleanupEntry[] = [];
+  const failures: CleanupFailure[] = [];
   let kept = 0;
+  const inspect = (path: string): { stats?: TreeStats; failed: boolean } => {
+    const before = failures.length;
+    const stats = scanTree(path, io, failures);
+    if (stats === undefined) return { failed: failures.length !== before };
+    return { stats, failed: failures.length !== before };
+  };
+  const bigFile = (stats: TreeStats): FileNode | undefined => {
+    const big = stats.largestFile;
+    if (big === undefined) return undefined;
+    if (now - big.mtimeMs < REPORT_KEEP_DAYS * DAY) return undefined;
+    if (big.bytes <= maxReportBytes) return undefined;
+    return big;
+  };
   for (const root of roots.scratch) {
-    for (const { name, path } of children(root)) {
+    for (const { name, path } of children(root, io, failures)) {
       if (guarded(name, path)) {
         kept += 1;
         continue;
       }
-      const st = lstatSync(path, { throwIfNoEntry: false });
-      if (st === undefined) continue;
-      const age = now - st.mtimeMs;
+      const { stats, failed } = inspect(path);
+      if (stats === undefined) continue;
+      if (failed) {
+        kept += 1;
+        continue;
+      }
+      const age = now - stats.mtimeMs;
       if (age < scratchDays * DAY) {
         kept += 1;
         continue;
       }
-      entries.push(entry(path, root, "scratch", "age", age));
+      entries.push(entry(path, root, "scratch", "age", age, stats.bytes));
     }
   }
-  for (const { name, path } of children(roots.reports)) {
+  for (const { name, path } of children(roots.reports, io, failures)) {
     if (name === ".git") continue;
-    const st = lstatSync(path, { throwIfNoEntry: false });
-    if (st === undefined) continue;
-    const age = now - st.mtimeMs;
-    if (age < REPORT_KEEP_DAYS * DAY) {
+    const { stats, failed } = inspect(path);
+    if (stats === undefined) continue;
+    if (failed) {
       kept += 1;
       continue;
     }
-    const big = st.isFile() && st.size > maxReportBytes;
-    if (age < reportsDays * DAY && !big) {
+    const newestAge = now - stats.newestMtimeMs;
+    const big = bigFile(stats);
+    if (newestAge < REPORT_KEEP_DAYS * DAY) {
+      if (big !== undefined)
+        entries.push(entry(big.path, roots.reports, "reports", "size", now - big.mtimeMs, big.bytes));
       kept += 1;
       continue;
     }
-    entries.push(entry(path, roots.reports, "reports", age >= reportsDays * DAY ? "age" : "size", age));
+    if (newestAge >= reportsDays * DAY) {
+      entries.push(entry(path, roots.reports, "reports", "age", newestAge, stats.bytes));
+      continue;
+    }
+    if (big !== undefined) {
+      entries.push(entry(big.path, roots.reports, "reports", "size", now - big.mtimeMs, big.bytes));
+      kept += 1;
+      continue;
+    }
+    kept += 1;
   }
-  return { entries, kept };
+  return { entries, kept, failures };
 };
 
 type ManifestEntry = Omit<CleanupEntry, "path"> & { readonly path: string };
@@ -187,7 +209,7 @@ export const applyCleanup = (
   const manifest = plan.entries.length === 0 ? undefined : join(stateDir, "cleanup", `${date}.json`);
   if (manifest !== undefined) writeManifest(manifest, date, plan.entries);
   const removed: CleanupEntry[] = [];
-  const failed: { path: string; error: string }[] = [];
+  const failed: { path: string; error: string }[] = plan.failures.map((f) => ({ path: f.path, error: f.error }));
   for (const planned of plan.entries) {
     try {
       rm(planned.path);

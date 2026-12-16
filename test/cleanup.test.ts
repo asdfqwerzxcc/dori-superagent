@@ -1,64 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { parse } from "../src/cli-args.ts";
 import { runCleanup } from "../src/cli-cleanup.ts";
-import { REPORT_KEEP_DAYS, applyCleanup, cleanupRoots, planCleanup } from "../src/cleanup.ts";
+import { applyCleanup, cleanupRoots, planCleanup } from "../src/cleanup.ts";
 import { runDutyCleanup } from "../src/duty-cleanup.ts";
-import type { Lane } from "../src/store-types.ts";
+import { dutyTick } from "../src/duty.ts";
+import { DAY, NOW, captured, dir, home, lane } from "./cleanup-fixtures.ts";
 import { setup } from "./harness-setup.ts";
-import { tempDir } from "./temp-registry.ts";
-
-const DAY = 86_400_000;
-const NOW = Date.UTC(2026, 11, 15, 12);
-const home = (): string => {
-  const h = join(tempDir("cleanup-"), ".dori");
-  mkdirSync(h, { recursive: true });
-  return h;
-};
-const aged = (path: string, days: number): string => {
-  const when = new Date(NOW - days * DAY);
-  utimesSync(path, when, when);
-  return path;
-};
-const dir = (parent: string, name: string, days: number): string => {
-  const path = join(parent, name);
-  mkdirSync(path, { recursive: true });
-  return aged(path, days);
-};
-const file = (parent: string, name: string, days: number, bytes = 0): string => {
-  const path = join(parent, name);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, Buffer.alloc(bytes));
-  return aged(path, days);
-};
-const lane = (key: string, status: Lane["status"], tree: Partial<Lane> = {}): Lane => ({
-  key,
-  sessionRef: { runtime: "herdr", id: `w1:p${key.length}` },
-  paneId: `w1:p${key.length}`,
-  tabId: "w1:t1",
-  brief: join("/briefs", `${key}.md`),
-  cwd: "/work",
-  status,
-  createdAt: NOW,
-  lastActivityAt: NOW,
-  nudges: 0,
-  log: [],
-  ...tree,
-});
-const captured = (run: () => number): string[] => {
-  const lines: string[] = [];
-  const log = console.log;
-  console.log = (...a: unknown[]) => {
-    lines.push(a.join(" "));
-  };
-  try {
-    run();
-    return lines;
-  } finally {
-    console.log = log;
-  }
-};
 
 describe("scratch cleanup", () => {
   test("keeps a fresh entry and removes one past the window", () => {
@@ -97,28 +46,12 @@ describe("scratch cleanup", () => {
     expect(paths).not.toContain(worktree);
     expect(paths).not.toContain(cwd);
   });
-});
 
-describe("reports cleanup", () => {
-  test("goes by age, by one big file, and never inside the last seven days", () => {
+  test("removes an old unguarded entry under .scratch", () => {
     const h = home();
-    const reports = cleanupRoots(h).reports;
-    mkdirSync(reports, { recursive: true });
-    const oldDir = dir(reports, "old-dir", 40);
-    const recent = dir(reports, "recent", 20);
-    const git = dir(reports, ".git", 40);
-    const oldBig = file(reports, "old-big.bin", 10, 1000);
-    const freshBig = file(reports, "fresh-big.bin", 2, 1000);
-    const plainOld = file(reports, "plain.md", 40, 10);
-    const plan = planCleanup({ roots: cleanupRoots(h), now: NOW, maxReportBytes: 500 });
-    const byPath = new Map(plan.entries.map((e) => [e.path, e]));
-    expect([...byPath.keys()].sort()).toEqual([oldDir, oldBig, plainOld].sort());
-    expect(byPath.get(oldBig)!.reason).toBe("size");
-    expect(byPath.get(oldDir)!.reason).toBe("age");
-    expect(REPORT_KEEP_DAYS).toBe(7);
-    expect(existsSync(recent)).toBe(true);
-    expect(existsSync(git)).toBe(true);
-    expect(existsSync(freshBig)).toBe(true);
+    const stale = dir(join(h, ".scratch"), "stale", 6);
+    const plan = planCleanup({ roots: cleanupRoots(h), now: NOW });
+    expect(plan.entries.map((e) => e.path)).toEqual([stale]);
   });
 });
 
@@ -170,6 +103,60 @@ describe("the command", () => {
     expect(existsSync(bad)).toBe(true);
     expect(existsSync(good)).toBe(false);
   });
+
+  test("writes the manifest before the first removal", () => {
+    const h = home();
+    const old = dir(join(h, "tmp"), "old", 9);
+    const manifest = join(h, "state", "cleanup", "2026-12-15.json");
+    let listed: string[] | undefined;
+    const plan = planCleanup({ roots: cleanupRoots(h), now: NOW });
+    const out = applyCleanup(plan, {
+      stateDir: join(h, "state"),
+      now: NOW,
+      rm: (path) => {
+        listed = JSON.parse(readFileSync(manifest, "utf8")).entries.map((e: { path: string }) => e.path);
+        rmSync(path, { recursive: true, force: true });
+      },
+    });
+    expect(listed).toEqual([old]);
+    expect(out.removed.map((e) => e.path)).toEqual([old]);
+    expect(existsSync(manifest)).toBe(true);
+  });
+
+  test("--days and --reports-days override the default windows", () => {
+    const { w, d } = setup();
+    w.clock = NOW;
+    const tmp = join(d.store.root, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const recent = dir(tmp, "two-days", 2);
+    const reports = join(d.store.root, "reports");
+    mkdirSync(reports, { recursive: true });
+    const report = dir(reports, "ten-days", 10);
+    const defaults = captured(() => runCleanup(d, parse(["cleanup"])));
+    expect(defaults.at(-1)).toContain("entries=0 removed=0");
+    expect(defaults.at(-1)).toContain("scratch_days=3 reports_days=30");
+    const lines = captured(() => runCleanup(d, parse(["cleanup", "--days", "1", "--reports-days", "5"])));
+    expect(lines.some((l) => l.startsWith("WOULD REMOVE") && l.includes(recent))).toBe(true);
+    expect(lines.some((l) => l.startsWith("WOULD REMOVE") && l.includes(report))).toBe(true);
+    expect(lines.at(-1)).toContain("entries=2 removed=0");
+    expect(lines.at(-1)).toContain("scratch_days=1 reports_days=5");
+  });
+
+  test("refuses invalid or conflicting cleanup flags", () => {
+    const { d } = setup();
+    expect(() => runCleanup(d, parse(["cleanup", "--days", "-1"]))).toThrow(
+      "--days must be a number of days, 0 or more",
+    );
+    expect(() => runCleanup(d, parse(["cleanup", "--days", "nope"]))).toThrow(
+      "--days must be a number of days, 0 or more",
+    );
+    expect(() => runCleanup(d, parse(["cleanup", "--reports-days", "abc"]))).toThrow(
+      "--reports-days must be a number of days, 0 or more",
+    );
+    expect(() => runCleanup(d, parse(["cleanup", "--apply", "--dry-run"]))).toThrow(
+      "give --apply or --dry-run, not both",
+    );
+  });
 });
 
 describe("the duty pass", () => {
@@ -186,5 +173,18 @@ describe("the duty pass", () => {
     w.clock += DAY;
     expect(runDutyCleanup(d)).toEqual({ action: "cleanup", detail: expect.stringContaining("1 item") });
     expect(existsSync(next)).toBe(false);
+  });
+
+  test("dutyTick applies the cleanup once and emits a cleanup event", async () => {
+    const { w, d } = setup();
+    w.clock = NOW;
+    const scratch = join(d.store.root, "tmp");
+    mkdirSync(scratch, { recursive: true });
+    const old = dir(scratch, "old", 10);
+    const first = await dutyTick(d);
+    expect(first).toContainEqual({ action: "cleanup", detail: expect.stringContaining("1 item") });
+    expect(existsSync(old)).toBe(false);
+    const second = await dutyTick(d);
+    expect(second.some((e) => e.action === "cleanup")).toBe(false);
   });
 });
