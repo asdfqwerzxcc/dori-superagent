@@ -93,7 +93,7 @@ export function matchLeadStack(
 /** The project session directory omo derives from a cwd: `C:\Users\USER` -> `--C--Users-USER--`. */
 export const projectDirName = (cwd: string): string => `--${cwd.replace(/[\\/]+$/, "").replace(/[\\/:]/g, "-")}--`;
 
-function headerCwd(path: string): string | undefined {
+export function sessionHeaderCwd(path: string): string | undefined {
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
@@ -136,7 +136,7 @@ export function sessionCandidates(sessionsRoot: string, cwd: string, now = Date.
   const recent = files.filter((f) => now - f.mtime <= DAY_MS);
   const ordered = [...recent, ...files.filter((f) => now - f.mtime > DAY_MS)];
   return ordered.flatMap((file) => {
-    const recorded = headerCwd(file.path);
+    const recorded = sessionHeaderCwd(file.path);
     return recorded === undefined || norm(recorded) === norm(cwd) ? [file.path] : [];
   });
 }

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { newestSession, projectDirName, sessionCandidates } from "./lead-swap-target.ts";
+import { newestSession, projectDirName, sessionCandidates, sessionHeaderCwd } from "./lead-swap-target.ts";
 import { refText } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
 
@@ -97,6 +97,20 @@ const mtimeOf = (path: string): number | undefined => {
     return undefined;
   }
 };
+
+/** The recorded lead session's cwd from its transcript header; undefined when no pointer or readable header. */
+export function leadPointerCwd(home: string): string | undefined {
+  const pointer = readLeadSession(home);
+  if (pointer === undefined || !existsSync(pointer.session)) return undefined;
+  const cwd = sessionHeaderCwd(pointer.session);
+  return cwd !== undefined && cwd !== "" ? cwd : undefined;
+}
+
+/** The cwd an ensure-up recovery passes to `dori up`: the override env, else the recorded lead cwd, else home. */
+export function ensureUpCwd(home: string, env: NodeJS.ProcessEnv = process.env): string {
+  const override = env["DORI_UP_CWD"]?.trim();
+  return override !== undefined && override !== "" ? override : (leadPointerCwd(home) ?? homedir());
+}
 
 /**
  * Best effort after a lead pane opens with no known session: poll the cwd's transcript directory for a file written

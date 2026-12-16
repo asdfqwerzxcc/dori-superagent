@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { up } from "../src/cli-up.ts";
 import { startLane } from "../src/lanes.ts";
 import { ensureDoriOmoConfig, ensureNoMutationFormat, omoProjectConfigPath } from "../src/omo-workspace.ts";
@@ -14,80 +16,36 @@ import { tempDir } from "./temp-registry.ts";
 const configOf = (root: string, name = "omo.json"): Record<string, unknown> =>
   JSON.parse(readFileSync(join(root, ".omo", name), "utf8")) as Record<string, unknown>;
 
-describe("omo workspace config", () => {
-  test("creates the project config with formatOnMutation off and stays idempotent", () => {
-    const root = tempDir("omo-workspace-");
-    expect(omoProjectConfigPath(root)).toBe(join(root, ".omo", "omo.json"));
-    expect(ensureNoMutationFormat(root)).toBe(true);
-    expect(configOf(root)).toEqual({ formatOnMutation: { mode: "off" } });
-    expect(ensureNoMutationFormat(root)).toBe(false);
-  });
+const git = (cwd: string, ...args: string[]): string => {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} -> ${r.status}: ${r.stderr}`);
+  return r.stdout;
+};
 
-  test("merges into an existing JSON config, keeping other keys and formatOnMutation options", () => {
-    const root = tempDir("omo-workspace-");
-    const path = join(root, ".omo", "omo.json");
-    mkdirSync(join(root, ".omo"), { recursive: true });
-    writeFileSync(
-      path,
-      JSON.stringify({
-        categories: { quick: { model: "fast" } },
-        formatOnMutation: { mode: "best-effort", languages: { python: false }, timeoutMs: 5000 },
-      }),
-    );
-    expect(ensureNoMutationFormat(root)).toBe(true);
-    expect(configOf(root)).toEqual({
-      categories: { quick: { model: "fast" } },
-      formatOnMutation: { mode: "off", languages: { python: false }, timeoutMs: 5000 },
-    });
-  });
+const initRepo = (dir: string, files: Record<string, string>): void => {
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-b", "main");
+  git(dir, "config", "user.email", "test@example.invalid");
+  git(dir, "config", "user.name", "Dori Test");
+  for (const [name, text] of Object.entries(files)) {
+    const path = join(dir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-m", "base");
+};
 
-  test("reads and updates a BOM jsonc with comments and trailing commas, preserving them", () => {
-    const root = tempDir("omo-jsonc-");
-    mkdirSync(join(root, ".omo"), { recursive: true });
-    const jsonc = join(root, ".omo", "omo.jsonc");
-    const source =
-      '\uFEFF// OMO configuration\r\n{\r\n  // keep me\r\n  "categories": { "quick": { "model": "fast", }, },\r\n' +
-      '  "formatOnMutation": {\r\n    "mode": "best-effort", // tune\r\n    "languages": { "python": false, },\r\n  },\r\n}\r\n';
-    writeFileSync(jsonc, source);
-    expect(ensureNoMutationFormat(root)).toBe(true);
-    const text = readFileSync(jsonc, "utf8");
-    expect(text.startsWith("\uFEFF// OMO configuration\r\n")).toBe(true);
-    expect(text).toContain("// keep me");
-    expect(text).toContain("// tune");
-    expect(text).toContain('"mode": "off"');
-    expect(text).not.toContain("best-effort");
-    expect(text).toContain('"python": false');
-    expect(text).toContain('"quick": { "model": "fast", }');
-    expect(ensureNoMutationFormat(root)).toBe(false);
-  });
+const linkDir = (target: string, path: string) =>
+  symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
 
-  test("inserts formatOnMutation into a commented jsonc without one", () => {
-    const root = tempDir("omo-jsonc-");
-    mkdirSync(join(root, ".omo"), { recursive: true });
-    const jsonc = join(root, ".omo", "omo.jsonc");
-    writeFileSync(jsonc, '{\n  // header\n  "categories": { "quick": { "model": "fast" }, },\n}\n');
-    expect(ensureNoMutationFormat(root)).toBe(true);
-    const text = readFileSync(jsonc, "utf8");
-    expect(text).toContain("// header");
-    expect(text).toContain('"formatOnMutation": { "mode": "off" }');
-    expect(text).toContain('"categories": { "quick": { "model": "fast" }, }');
-    expect(ensureNoMutationFormat(root)).toBe(false);
-  });
-
-  test("refuses an unparsable config with its path", () => {
-    const broken = tempDir("omo-workspace-");
-    mkdirSync(join(broken, ".omo"), { recursive: true });
-    writeFileSync(join(broken, ".omo", "omo.jsonc"), "{ not json");
-    expect(() => ensureNoMutationFormat(broken)).toThrow(Refusal);
-    expect(() => ensureNoMutationFormat(broken)).toThrow(join(broken, ".omo", "omo.jsonc"));
-  });
-
-  test("ignores a symlinked .omo directory and never follows or replaces symlinked config files", () => {
+describe("omo workspace config guards", () => {
+  test("ignores symlinked .omo directories, config files, and a non-directory .omo", () => {
     const root = tempDir("omo-symlink-");
     const target = tempDir("omo-target-");
     writeFileSync(join(target, "keep.txt"), "keep");
     const dirLink = join(root, ".omo");
-    symlinkSync(target, dirLink, process.platform === "win32" ? "junction" : "dir");
+    linkDir(target, dirLink);
     expect(omoProjectConfigPath(root)).toBeUndefined();
     expect(ensureNoMutationFormat(root)).toBe(false);
     expect(existsSync(join(target, "omo.json"))).toBe(false);
@@ -96,12 +54,26 @@ describe("omo workspace config", () => {
 
     mkdirSync(join(root, ".omo"), { recursive: true });
     const configLink = join(root, ".omo", "omo.json");
-    symlinkSync(target, configLink, process.platform === "win32" ? "junction" : "dir");
+    linkDir(target, configLink);
     expect(omoProjectConfigPath(root)).toBe(join(root, ".omo", "omo.jsonc"));
     expect(ensureNoMutationFormat(root)).toBe(true);
     expect(lstatSync(configLink).isSymbolicLink()).toBe(true);
     expect(configOf(root, "omo.jsonc")).toEqual({ formatOnMutation: { mode: "off" } });
     expect(existsSync(join(target, "omo.json"))).toBe(false);
+
+    const both = tempDir("omo-symlink-");
+    mkdirSync(join(both, ".omo"), { recursive: true });
+    linkDir(target, join(both, ".omo", "omo.json"));
+    linkDir(target, join(both, ".omo", "omo.jsonc"));
+    expect(omoProjectConfigPath(both)).toBeUndefined();
+    expect(ensureNoMutationFormat(both)).toBe(false);
+    expect(lstatSync(join(both, ".omo", "omo.json")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(both, ".omo", "omo.jsonc")).isSymbolicLink()).toBe(true);
+
+    const file = tempDir("omo-file-");
+    writeFileSync(join(file, ".omo"), "not a directory");
+    expect(omoProjectConfigPath(file)).toBeUndefined();
+    expect(ensureNoMutationFormat(file)).toBe(false);
   });
 
   test("covers a custom worktrees root outside dori home with its own config", () => {
@@ -110,6 +82,72 @@ describe("omo workspace config", () => {
     ensureDoriOmoConfig(home, worktrees);
     expect(configOf(home)).toEqual({ formatOnMutation: { mode: "off" } });
     expect(configOf(worktrees)).toEqual({ formatOnMutation: { mode: "off" } });
+  });
+
+  test("never touches home, an ancestor of home, or omo's global config directory", () => {
+    const home = homedir();
+    const globalFiles = [join(home, ".omo", "omo.jsonc"), join(home, ".omo", "omo.json")];
+    const before = globalFiles.map((path) => (existsSync(path) ? readFileSync(path, "utf8") : null));
+    const ancestor = dirname(home);
+    const ancestorBefore = existsSync(join(ancestor, ".omo"));
+    expect(ensureNoMutationFormat(home)).toBe(false);
+    expect(ensureNoMutationFormat(ancestor)).toBe(false);
+    expect(ensureNoMutationFormat(join(home, ".omo"))).toBe(false);
+    const doriHome = tempDir("omo-home-");
+    ensureDoriOmoConfig(doriHome, undefined, home);
+    expect(globalFiles.map((path) => (existsSync(path) ? readFileSync(path, "utf8") : null))).toEqual(before);
+    expect(existsSync(join(ancestor, ".omo"))).toBe(ancestorBefore);
+    expect(existsSync(join(home, ".omo", ".omo"))).toBe(false);
+  });
+
+  test("never rewrites a tracked project config and refuses an overriding one", () => {
+    const repo = tempDir("omo-tracked-");
+    const text = '{"formatOnMutation":{"mode":"best-effort"},"other":true}\n';
+    initRepo(repo, { ".omo/omo.jsonc": text, "keep.txt": "keep" });
+    const path = join(repo, ".omo", "omo.jsonc");
+    expect(ensureNoMutationFormat(repo)).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    const home = tempDir("omo-home-");
+    expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(Refusal);
+    expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(path);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(git(repo, "status", "--porcelain")).toBe("");
+  });
+
+  test("creates no unignored file in a git checkout, but writes where .omo is ignored", () => {
+    const unignored = tempDir("omo-git-");
+    initRepo(unignored, { "keep.txt": "keep" });
+    expect(ensureNoMutationFormat(unignored)).toBe(false);
+    expect(existsSync(join(unignored, ".omo"))).toBe(false);
+    expect(git(unignored, "status", "--porcelain")).toBe("");
+
+    const ignored = tempDir("omo-git-");
+    initRepo(ignored, { ".gitignore": ".omo/\n", "keep.txt": "keep" });
+    expect(ensureNoMutationFormat(ignored)).toBe(true);
+    expect(configOf(ignored)).toEqual({ formatOnMutation: { mode: "off" } });
+    expect(git(ignored, "status", "--porcelain")).toBe("");
+  });
+
+  test("detects a tracked nearer config in a lane worktree and updates an ignored one", () => {
+    const home = tempDir("omo-home-");
+    const trees = tempDir("omo-trees-");
+    const trackedTree = join(trees, "tracked");
+    const override = '{"formatOnMutation":{"mode":"best-effort"}}\n';
+    initRepo(trackedTree, { ".omo/omo.jsonc": override, "keep.txt": "keep" });
+    expect(() => ensureDoriOmoConfig(home, trees, trackedTree)).toThrow(Refusal);
+    expect(() => ensureDoriOmoConfig(home, trees, trackedTree)).toThrow(join(trackedTree, ".omo", "omo.jsonc"));
+    expect(readFileSync(join(trackedTree, ".omo", "omo.jsonc"), "utf8")).toBe(override);
+    expect(git(trackedTree, "status", "--porcelain")).toBe("");
+
+    const ignoredTree = join(trees, "ignored");
+    initRepo(ignoredTree, { ".gitignore": ".omo/\n", "keep.txt": "keep" });
+    const ignoredConfig = join(ignoredTree, ".omo", "omo.jsonc");
+    mkdirSync(join(ignoredTree, ".omo"), { recursive: true });
+    writeFileSync(ignoredConfig, override);
+    ensureDoriOmoConfig(home, trees, ignoredTree);
+    expect(readFileSync(ignoredConfig, "utf8")).toContain('"mode":"off"');
+    expect(git(ignoredTree, "status", "--porcelain")).toBe("");
   });
 
   test("dori up gives a cwd outside DORI_HOME a mode-off config omo reads", async () => {
