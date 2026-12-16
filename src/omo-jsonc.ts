@@ -215,7 +215,7 @@ export function hasEnabledFormatOnMutation(source: string): boolean {
     if (tokens[property.valueStart]!.text !== "{") return true;
     const modes = propertiesOf(tokens, property.valueStart).filter((entry) => entry.key === "mode");
     const mode = modes.at(-1);
-    if (mode === undefined) continue;
+    if (mode === undefined) return true;
     const raw = source.slice(tokens[mode.valueStart]!.start, tokens[mode.valueEnd]!.end);
     try {
       if (JSON.parse(raw) !== "off") return true;

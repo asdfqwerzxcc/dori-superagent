@@ -100,8 +100,8 @@ orphan, so a running lane cannot be pruned out from under its pane.
   that moved without the lane (`main moved: rebase required`) and keeps the branch and tree.
 - `dori worktrees prune` removes an orphan tree even when its lane record says `lost`; the branch goes with it. Inspect
   a lost lane before pruning it.
-- Local `dori up` and lane starts write the mode-off omo config (`formatOnMutation.mode = "off"`) under the harness
-  roots (`$DORI_HOME`, a custom worktrees root outside it) and, when git permits, into the session cwd or a nearer
-  project config: a tracked or unignored project config is never rewritten (a tracked config that still enables
-  `formatOnMutation` refuses the start instead), and `$HOME` plus omo's global config are never touched. Remote
-  `--on <machine>` lanes are not configured; dori does not write config on another machine.
+- Lane starts write the mode-off omo config (`formatOnMutation.mode = "off"`) under `$DORI_HOME` and a custom
+  worktrees root outside it; `dori up` writes it under `$DORI_HOME`. Both, when git permits, also configure the session
+  cwd or a nearer project config: a tracked or unignored project config is never rewritten (a tracked config that still
+  enables `formatOnMutation` refuses the operation instead), and `$HOME` plus omo's global config are never touched.
+  Remote `--on <machine>` lanes are not configured; dori does not write config on another machine.

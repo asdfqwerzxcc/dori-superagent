@@ -34,6 +34,7 @@ function locatePlugin(): string | undefined {
 
 const pluginPath = locatePlugin();
 const canRun = pluginPath !== undefined && gitBin !== null && biomeBin !== undefined;
+const required = process.env["DORI_REQUIRE_OMO_E2E"] === "1";
 
 async function run(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
   const proc = Bun.spawn([...argv], { cwd, env, windowsHide: true, stdout: "pipe", stderr: "pipe" });
@@ -84,9 +85,13 @@ process.stdout.write(JSON.stringify(result ?? null));
 process.exit(0);
 `;
 
-test.skipIf(!canRun)(
+test.skipIf(!canRun && !required)(
   "the omo-senpi write hook formats in best-effort, stops in off, and the worktree removes without read-only files",
   async () => {
+    if (!canRun)
+      throw new Error(
+        "real omo-senpi hook e2e needs the omo plugin, git and biome (bun install; bun add -g --trust omo-ai)",
+      );
     const root = tempDir("dori-save-hook-");
     const main = join(root, "main");
     const worktree = join(root, "worktrees", "probe");

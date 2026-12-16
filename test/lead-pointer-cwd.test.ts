@@ -35,4 +35,16 @@ describe("ensure-up recovery cwd", () => {
     clearLeadSession(home);
     expect(leadPointerCwd(home)).toBeUndefined();
   });
+
+  test("falls back to home when the recorded cwd no longer exists or is not a directory", () => {
+    const home = tempDir("up-cwd-");
+    const missing = join(tempDir("up-project-"), "gone");
+    writeSession(home, JSON.stringify({ type: "session", cwd: missing }));
+    expect(leadPointerCwd(home)).toBe(missing);
+    expect(ensureUpCwd(home, {})).toBe(homedir());
+    const file = join(tempDir("up-project-"), "file.txt");
+    writeFileSync(file, "x");
+    writeSession(home, JSON.stringify({ type: "session", cwd: file }));
+    expect(ensureUpCwd(home, {})).toBe(homedir());
+  });
 });

@@ -15,7 +15,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { writeJson } from "./json-file.ts";
 import { hasEnabledFormatOnMutation, setFormatOnMutationOff } from "./omo-jsonc.ts";
-import { contains, gitSafeToWrite, isSame, protectedRoot } from "./omo-guards.ts";
+import { contains, gitSafeToWrite, gitWorktreeTop, isSame, protectedRoot } from "./omo-guards.ts";
 import { Refusal } from "./refusal.ts";
 
 const CONFIG_NAMES = ["omo.jsonc", "omo.json"] as const;
@@ -162,8 +162,11 @@ function refuseOverridingConfig(root: string): void {
   let enabled = false;
   try {
     enabled = hasEnabledFormatOnMutation(readFileSync(path, "utf8"));
-  } catch {
-    return;
+  } catch (e) {
+    throw new Refusal(
+      `cannot read omo config ${path}: ${e instanceof Error ? e.message : String(e)}; ` +
+        `fix or remove the file before starting dori sessions`,
+    );
   }
   if (enabled)
     throw new Refusal(
@@ -190,6 +193,18 @@ export function ensureDoriOmoConfig(doriHome: string, worktrees: string | undefi
   const covering = ensured.filter((root) => contains(root, sessionCwd));
   if (covering.length === 0) {
     settle(sessionCwd);
+    const top = gitWorktreeTop(sessionCwd);
+    if (top !== undefined) {
+      let dir = dirname(resolve(sessionCwd));
+      for (;;) {
+        if (protectedRoot(dir) || !contains(top, dir)) break;
+        if (existingOmoConfigPath(dir) !== undefined) settle(dir);
+        if (isSame(dir, top)) break;
+        const parent = dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+      }
+    }
     return;
   }
   let dir = resolve(sessionCwd);

@@ -124,6 +124,10 @@ describe("omo config JSONC edits", () => {
       '{\n  "formatOnMutation": { "languages": { "python": false } },\n' +
         '  "[senpi]": { "formatOnMutation": { "languages": { "go": false } } }\n}\n',
     );
+    expect(hasEnabledFormatOnMutation('{"formatOnMutation":{"languages":{"python":false}}}')).toBe(true);
+    expect(hasEnabledFormatOnMutation('{"formatOnMutation":{}}')).toBe(true);
+    expect(hasEnabledFormatOnMutation('{"formatOnMutation":{"mode":"off"}}')).toBe(false);
+    expect(hasEnabledFormatOnMutation(readFileSync(path, "utf8"))).toBe(true);
     expect(ensureNoMutationFormat(root)).toBe(true);
     const text = readFileSync(path, "utf8");
     expect(text.match(/"mode": "off"/g)?.length).toBe(2);

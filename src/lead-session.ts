@@ -109,7 +109,10 @@ export function leadPointerCwd(home: string): string | undefined {
 /** The cwd an ensure-up recovery passes to `dori up`: the override env, else the recorded lead cwd, else home. */
 export function ensureUpCwd(home: string, env: NodeJS.ProcessEnv = process.env): string {
   const override = env["DORI_UP_CWD"]?.trim();
-  return override !== undefined && override !== "" ? override : (leadPointerCwd(home) ?? homedir());
+  if (override !== undefined && override !== "") return override;
+  const recorded = leadPointerCwd(home);
+  if (recorded !== undefined && statSync(recorded, { throwIfNoEntry: false })?.isDirectory() === true) return recorded;
+  return homedir();
 }
 
 /**
