@@ -134,6 +134,11 @@ describe("omo config JSONC edits", () => {
     ).toBe(false);
     expect(
       hasEnabledFormatOnMutation(
+        '{"formatOnMutation":{"mode":"off"},"[senpi]":{"formatOnMutation":{"mode":"best-effort"}}}',
+      ),
+    ).toBe(true);
+    expect(
+      hasEnabledFormatOnMutation(
         '{"formatOnMutation":{"mode":"off"},"profiles":{"alt":{"formatOnMutation":{"languages":{}}}}}',
         { OMO_PROFILE: "alt" },
       ),

@@ -97,6 +97,7 @@ const hookIn = (home: string, runner: string, repo: string) => {
   const childEnv = {
     ...process.env,
     HOME: home,
+    USERPROFILE: home,
     PATH: `${binDir}${delimiter}${process.env["PATH"] ?? process.env["Path"] ?? ""}`,
   };
   return () => run([process.execPath, runner, pluginPath!, repo, "probe.ts"], repo, childEnv);
@@ -106,8 +107,8 @@ test.skipIf(!canRun && !required)(
   "an unignored git repo refuses because the real hook would otherwise format",
   async () => {
     if (!canRun) throw new Error("real omo-senpi hook e2e needs the omo plugin, git and biome");
-    await withEnv({ HOME: tempDir("dori-hook-home-") }, async () => {
-      const home = process.env["HOME"]!;
+    const home = tempDir("dori-hook-home-");
+    await withEnv({ HOME: home, USERPROFILE: home }, async () => {
       const repo = join(home, "repo");
       await setupRepo(repo, "node_modules/\n");
       const runner = join(home, "run-hook.mjs");
@@ -129,8 +130,8 @@ test.skipIf(!canRun && !required)(
   "an enabling config above the git top is walked and disabled before the hook runs",
   async () => {
     if (!canRun) throw new Error("real omo-senpi hook e2e needs the omo plugin, git and biome");
-    await withEnv({ HOME: tempDir("dori-hook-home-") }, async () => {
-      const home = process.env["HOME"]!;
+    const home = tempDir("dori-hook-home-");
+    await withEnv({ HOME: home, USERPROFILE: home }, async () => {
       const mid = join(home, "work");
       const repo = join(mid, "repo");
       mkdirSync(join(mid, ".omo"), { recursive: true });
@@ -145,6 +146,36 @@ test.skipIf(!canRun && !required)(
       writeFileSync(join(repo, "probe.ts"), PROBE);
       ensureDoriOmoConfig(join(home, "dori"), undefined, repo);
       expect(readFileSync(join(mid, ".omo", "omo.json"), "utf8")).toMatch(/"mode"\s*:\s*"off"/);
+      const after = await hook();
+      expect(after.code).toBe(0);
+      expect(after.stdout).not.toContain("auto-formatted");
+      expect(readFileSync(join(repo, "probe.ts"), "utf8")).toBe(PROBE);
+    });
+  },
+);
+
+test.skipIf(!canRun && !required)(
+  "a [senpi]-only enabling user config refuses and stops formatting once its mode is off",
+  async () => {
+    if (!canRun) throw new Error("real omo-senpi hook e2e needs the omo plugin, git and biome");
+    const home = tempDir("dori-hook-home-");
+    await withEnv({ HOME: home, USERPROFILE: home }, async () => {
+      const repo = join(home, "repo");
+      mkdirSync(join(home, ".omo"), { recursive: true });
+      const userConfig = join(home, ".omo", "omo.json");
+      writeFileSync(userConfig, JSON.stringify({ "[senpi]": { formatOnMutation: { mode: "best-effort" } } }));
+      await setupRepo(repo, "node_modules/\n");
+      const runner = join(home, "run-hook.mjs");
+      writeFileSync(runner, HOOK_RUNNER);
+      const hook = hookIn(home, runner, repo);
+      const before = await hook();
+      expect(before.stdout).toContain("auto-formatted");
+      expect(readFileSync(join(repo, "probe.ts"), "utf8")).toBe(FORMATTED);
+      writeFileSync(join(repo, "probe.ts"), PROBE);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(userConfig);
+      writeFileSync(userConfig, JSON.stringify({ "[senpi]": { formatOnMutation: { mode: "off" } } }));
+      ensureDoriOmoConfig(join(home, "dori"), undefined, repo);
       const after = await hook();
       expect(after.code).toBe(0);
       expect(after.stdout).not.toContain("auto-formatted");

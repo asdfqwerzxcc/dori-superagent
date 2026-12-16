@@ -1,4 +1,4 @@
-import { activeProfile, documentFormatOnMutation, formatOnMutationOff } from "./omo-config-layers.ts";
+import { activeProfile, documentFormatLayers, formatOnMutationOff, mergeFormatLayers } from "./omo-config-layers.ts";
 
 type Token = { readonly text: string; readonly start: number; readonly end: number };
 
@@ -215,6 +215,7 @@ export function parseJsonc(source: string): Record<string, unknown> {
 
 /** True when the merged document-layer formatOnMutation mode is not positively off. */
 export function hasEnabledFormatOnMutation(source: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  const value = documentFormatOnMutation(parseJsonc(source), activeProfile(env));
+  const layers = [documentFormatLayers(parseJsonc(source), activeProfile(env))];
+  const value = mergeFormatLayers(layers);
   return value !== undefined && !formatOnMutationOff(value);
 }

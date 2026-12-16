@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ensureUpCwd } from "../lead-session.ts";
+import { defaultUp } from "../up-default.ts";
 import { readJson } from "../json-file.ts";
 import { settleProbe } from "../lead-revive.ts";
 import { leadRestartBusy } from "../lead-restart-busy.ts";
@@ -115,21 +115,6 @@ function releaseMirrorOnExit(home: string): void {
       for (const h of mirrorHomes) releaseEnsureUpLockIfOwner(h);
     });
   }
-}
-
-async function defaultUp(home: string): Promise<{ code: number; detail: string }> {
-  const cli = join(import.meta.dir, "..", "cli.ts");
-  const cwd = ensureUpCwd(home);
-  const r = await spawnExec(process.execPath, [cli, "up", "--cwd", cwd], {});
-  const line = (
-    r.stdout
-      .trim()
-      .split("\n")
-      .find((l) => l.startsWith("UP ")) ??
-    r.stderr.trim().split("\n")[0] ??
-    ""
-  ).slice(0, 220);
-  return { code: r.code, detail: line };
 }
 
 const defaultLog = (line: string) => process.stdout.write(`${new Date().toISOString().slice(11, 19)} ${line}\n`);

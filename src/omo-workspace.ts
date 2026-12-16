@@ -172,8 +172,9 @@ export function ensureNoMutationFormat(root: string, overrides: Partial<ConfigWr
 /**
  * Ensures the effective omo config for every local session cwd disables formatting: `doriHome`, a worktrees root outside
  * it, the session cwd when git permits, and every existing ancestor project config up to omo's home/root boundary.
- * Fails closed with a Refusal when omo would still see formatting enabled. Remote `--on <machine>` lanes are not
- * configured here: this only writes on this machine.
+ * Fails closed with a Refusal when omo would still see formatting enabled. Protected cwds ($HOME, ancestors and global
+ * omo dirs) are exempt and never written: configure formatOnMutation.mode = off in the user config or pass a project
+ * --cwd. Remote `--on <machine>` lanes are not configured here: this only writes on this machine.
  */
 export function ensureDoriOmoConfig(doriHome: string, worktrees: string | undefined, sessionCwd?: string): void {
   const ensured: string[] = [];

@@ -35,7 +35,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun add -g --trust omo-ai@5.1.135
-      - run: bun test --timeout 20000 test/save-hook-workspace.e2e.test.ts
+      - run: bun test --timeout 20000 test/save-hook-workspace.e2e.test.ts test/save-hook-guards.e2e.test.ts
 
   test-macos:
     runs-on: macos-latest

@@ -92,7 +92,8 @@ test.skipIf(!canRun && !required)(
       throw new Error(
         "real omo-senpi hook e2e needs the omo plugin, git and biome (bun install; bun add -g --trust omo-ai)",
       );
-    const root = tempDir("dori-save-hook-");
+    const home = tempDir("dori-save-hook-home-");
+    const root = join(home, "dori");
     const main = join(root, "main");
     const worktree = join(root, "worktrees", "probe");
     const probe = join(worktree, "probe.ts");
@@ -115,6 +116,8 @@ test.skipIf(!canRun && !required)(
     writeFileSync(runner, HOOK_RUNNER);
     const childEnv = {
       ...process.env,
+      HOME: home,
+      USERPROFILE: home,
       PATH: `${binDir}${delimiter}${process.env["PATH"] ?? process.env["Path"] ?? ""}`,
     };
     const hook = () => run([process.execPath, runner, pluginPath!, worktree, "probe.ts"], worktree, childEnv);

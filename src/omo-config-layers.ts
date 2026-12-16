@@ -20,24 +20,43 @@ export function mergeFormatOnMutation(current: unknown, next: unknown): unknown 
   return out;
 }
 
-/** The formatOnMutation value one config document contributes, with its harness and active-profile layers merged. */
-export function documentFormatOnMutation(doc: Record<string, unknown>, profile: string | undefined): unknown {
-  let merged: unknown;
-  const add = (object: unknown): void => {
-    if (isObject(object) && Object.hasOwn(object, "formatOnMutation")) {
-      merged = mergeFormatOnMutation(merged, object["formatOnMutation"]);
-    }
-  };
-  add(doc);
+const layerOf = (object: unknown): unknown | undefined =>
+  isObject(object) && Object.hasOwn(object, "formatOnMutation") ? object["formatOnMutation"] : undefined;
+
+export type FormatOnMutationLayers = {
+  readonly root: unknown;
+  readonly section: unknown;
+  readonly profileRoot: unknown;
+  readonly profileSection: unknown;
+};
+
+/** The four formatOnMutation layers one document contributes, in omo's layer order. */
+export function documentFormatLayers(
+  doc: Record<string, unknown>,
+  profile: string | undefined,
+): FormatOnMutationLayers {
   const section = sectionOf(doc);
-  if (isObject(section)) add(section);
   const profiles = doc["profiles"];
-  if (profile !== undefined && isObject(profiles)) {
-    const entry = profiles[profile];
-    if (isObject(entry)) {
-      add(entry);
-      const profileSection = sectionOf(entry);
-      if (isObject(profileSection)) add(profileSection);
+  const profileEntry = profile !== undefined && isObject(profiles) ? profiles[profile] : undefined;
+  const profileSection = isObject(profileEntry) ? sectionOf(profileEntry) : undefined;
+  return {
+    root: layerOf(doc),
+    section: isObject(section) ? layerOf(section) : undefined,
+    profileRoot: layerOf(profileEntry),
+    profileSection: isObject(profileSection) ? layerOf(profileSection) : undefined,
+  };
+}
+
+/**
+ * Merges every document in omo's order: all root layers first (user then outermost to innermost), then every
+ * `[senpi]`/`[native]` layer, then every active-profile root layer, then every profile section layer.
+ */
+export function mergeFormatLayers(layers: readonly FormatOnMutationLayers[]): unknown {
+  let merged: unknown;
+  for (const phase of ["root", "section", "profileRoot", "profileSection"] as const) {
+    for (const layer of layers) {
+      const next = layer[phase];
+      if (next !== undefined) merged = mergeFormatOnMutation(merged, next);
     }
   }
   return merged;

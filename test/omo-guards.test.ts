@@ -133,4 +133,61 @@ describe("omo guards", () => {
       expect(readFileSync(join(repo, ".omo", "omo.jsonc"), "utf8")).toBe(text);
     });
   });
+
+  test("honors section merges: a [senpi]-only user config refuses even with a root mode-off project config", async () => {
+    const home = tempDir("omo-home-");
+    const repo = join(home, "repo");
+    initRepo(repo, { ".gitignore": "node_modules/\n", "keep.txt": "keep" });
+    mkdirSync(join(home, ".omo"), { recursive: true });
+    const config = join(home, ".omo", "omo.json");
+    writeFileSync(config, JSON.stringify({ "[senpi]": { formatOnMutation: { mode: "best-effort" } } }));
+    await asHome(home, async () => {
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(config);
+      writeFileSync(config, JSON.stringify({ "[senpi]": { formatOnMutation: { mode: "off" } } }));
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).not.toThrow();
+      expect(git(repo, "status", "--porcelain")).toBe("");
+    });
+  });
+
+  test("refuses a tracked ancestor [senpi]-only enabling config over an inner mode-off config", async () => {
+    const home = tempDir("omo-home-");
+    const outer = join(home, "outer");
+    const inner = join(outer, "repo");
+    const section = '{"[senpi]":{"formatOnMutation":{"mode":"best-effort"}}}\n';
+    initRepo(outer, { ".omo/omo.jsonc": section });
+    initRepo(inner, { ".gitignore": ".omo/\n", "keep.txt": "keep" });
+    await asHome(home, async () => {
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, inner)).toThrow(Refusal);
+      expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, inner)).toThrow(join(outer, ".omo", "omo.jsonc"));
+      expect(readFileSync(join(outer, ".omo", "omo.jsonc"), "utf8")).toBe(section);
+    });
+  });
+
+  test("reads the agent-dir user config when agentDirOnly is enabled", async () => {
+    const home = tempDir("omo-home-");
+    const repo = join(home, "repo");
+    initRepo(repo, { ".gitignore": "node_modules/\n", "keep.txt": "keep" });
+    const agent = join(home, "agent");
+    mkdirSync(agent, { recursive: true });
+    writeFileSync(join(agent, "settings.json"), JSON.stringify({ contextFiles: { agentDirOnly: true } }));
+    writeFileSync(
+      join(agent, "omo.json"),
+      JSON.stringify({ "[senpi]": { formatOnMutation: { mode: "best-effort" } } }),
+    );
+    await withEnv(
+      {
+        HOME: home,
+        USERPROFILE: home,
+        OMO_CODING_AGENT_DIR: agent,
+        OMO_CONTEXT_FILES_AGENT_DIR_ONLY: undefined,
+        SENPI_CODING_AGENT_DIR: undefined,
+        PI_CODING_AGENT_DIR: undefined,
+      },
+      async () => {
+        expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(Refusal);
+        expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(join(agent, "omo.json"));
+      },
+    );
+  });
 });
