@@ -10,8 +10,12 @@ export function activeProfile(env: NodeJS.ProcessEnv = process.env): string | un
   return nonEmpty(match?.[1]);
 }
 
-const sectionOf = (doc: Record<string, unknown>): unknown =>
-  doc["[native]"] !== undefined ? doc["[native]"] : doc["[senpi]"];
+const sectionOf = (doc: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const native = doc["[native]"];
+  if (isObject(native)) return native;
+  const senpi = doc["[senpi]"];
+  return isObject(senpi) ? senpi : undefined;
+};
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -63,9 +67,9 @@ export function documentFormatLayers(
   const profileSection = isObject(profileEntry) ? sectionOf(profileEntry) : undefined;
   return {
     root: layerOf(doc),
-    section: isObject(section) ? layerOf(section) : undefined,
+    section: layerOf(section),
     profileRoot: layerOf(profileEntry),
-    profileSection: isObject(profileSection) ? layerOf(profileSection) : undefined,
+    profileSection: layerOf(profileSection),
   };
 }
 

@@ -5,8 +5,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { up } from "../src/cli-up.ts";
 import { startLane } from "../src/lanes.ts";
-import { omoProjectConfigDirs } from "../src/omo-effective.ts";
-import { homeBoundaries } from "../src/omo-guards.ts";
 import { ensureDoriOmoConfig, ensureNoMutationFormat, omoProjectConfigPath } from "../src/omo-workspace.ts";
 import { Refusal } from "../src/refusal.ts";
 import { World } from "./fake.ts";
@@ -103,14 +101,14 @@ describe("omo workspace config guards", () => {
   });
 
   test("never rewrites a tracked project config and refuses an overriding one", () => {
-    const repo = tempDir("omo-tracked-");
+    const home = tempDir("omo-home-");
+    const repo = join(home, "repo");
     const text = '{"formatOnMutation":{"mode":"best-effort"},"other":true}\n';
     initRepo(repo, { ".omo/omo.jsonc": text, "keep.txt": "keep" });
     const path = join(repo, ".omo", "omo.jsonc");
     expect(ensureNoMutationFormat(repo)).toBe(false);
     expect(readFileSync(path, "utf8")).toBe(text);
     expect(git(repo, "status", "--porcelain")).toBe("");
-    const home = tempDir("omo-home-");
     expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(Refusal);
     expect(() => ensureDoriOmoConfig(home, undefined, repo)).toThrow(path);
     expect(readFileSync(path, "utf8")).toBe(text);
@@ -152,16 +150,20 @@ describe("omo workspace config guards", () => {
     expect(git(ignoredTree, "status", "--porcelain")).toBe("");
   });
 
-  test("dori up gives a cwd outside DORI_HOME a mode-off config omo reads", async () => {
+  test("dori up leaves an ordinary project checkout untouched and writes only DORI_HOME", async () => {
     const w = new World();
     const d = w.deps();
     const project = tempDir("dori-project-");
+    const projectConfig = join(project, ".omo", "omo.json");
+    mkdirSync(dirname(projectConfig), { recursive: true });
+    const enabled = '{"formatOnMutation":{"mode":"best-effort"}}\n';
+    writeFileSync(projectConfig, enabled);
     await captureIo(async () => {
       await up(d, project);
       return 0;
     });
-    expect(configOf(project)).toEqual({ formatOnMutation: { mode: "off" } });
     expect(configOf(d.store.root)).toEqual({ formatOnMutation: { mode: "off" } });
+    expect(readFileSync(projectConfig, "utf8")).toBe(enabled);
   });
 
   test("dori up does not add a project config inside DORI_HOME", async () => {
@@ -195,52 +197,18 @@ describe("omo workspace config guards", () => {
     expect(configOf(trees)).toEqual({ formatOnMutation: { mode: "off" } });
   });
 
-  test("a non-worktree local lane configures its project cwd outside DORI_HOME", async () => {
+  test("a non-worktree local lane leaves its project cwd outside DORI_HOME alone", async () => {
     const { d, brief } = setup();
     const project = tempDir("dori-plain-lane-");
+    const projectConfig = join(project, ".omo", "omo.json");
+    mkdirSync(dirname(projectConfig), { recursive: true });
+    const enabled = '{"formatOnMutation":{"mode":"best-effort"}}\n';
+    writeFileSync(projectConfig, enabled);
     await withEnv({ DORI_WORKTREES_DIR: undefined }, async () => {
       await startLane(d, "plain", brief, { group: "w1", cwd: project });
     });
-    expect(configOf(project)).toEqual({ formatOnMutation: { mode: "off" } });
+    expect(readFileSync(projectConfig, "utf8")).toBe(enabled);
+    expect(configOf(d.store.root)).toEqual({ formatOnMutation: { mode: "off" } });
     expect(existsSync(join(d.store.root, "worktrees"))).toBe(false);
-  });
-
-  test("refuses an enabling ancestor above home when the session cwd is outside home", async () => {
-    const root = tempDir("omo-outside-");
-    const home = join(root, "user");
-    const repo = join(root, "other", "repo");
-    mkdirSync(join(home, ".omo"), { recursive: true });
-    writeFileSync(join(home, ".omo", "omo.json"), '{"formatOnMutation":{"mode":"off"}}\n');
-    initRepo(repo, { "keep.txt": "keep" });
-    const ancestor = join(root, ".omo", "omo.jsonc");
-    mkdirSync(dirname(ancestor), { recursive: true });
-    const enabled = '{"formatOnMutation":{"mode":"best-effort"}}\n';
-    writeFileSync(ancestor, enabled);
-    await withEnv({ HOME: home, USERPROFILE: home }, async () => {
-      expect(() => ensureDoriOmoConfig(join(root, "dori"), undefined, repo)).toThrow(Refusal);
-      expect(() => ensureDoriOmoConfig(join(root, "dori"), undefined, repo)).toThrow(ancestor);
-      expect(readFileSync(ancestor, "utf8")).toBe(enabled);
-      expect(git(repo, "status", "--porcelain")).toBe("");
-    });
-  });
-
-  test("excludes both env-home and os.homedir boundaries from project config layers", async () => {
-    const envH = tempDir("omo-env-");
-    const osH = tempDir("omo-os-");
-    const proj = join(osH, "proj");
-    mkdirSync(proj, { recursive: true });
-    const boundaries = homeBoundaries({ HOME: envH, USERPROFILE: osH }, osH);
-    expect(boundaries).toHaveLength(2);
-    expect(omoProjectConfigDirs(proj, boundaries)).toEqual([proj]);
-    await withEnv({ HOME: envH, USERPROFILE: osH }, async () => {
-      if (homedir() !== osH) return;
-      mkdirSync(join(envH, ".omo"), { recursive: true });
-      writeFileSync(join(envH, ".omo", "omo.json"), '{"formatOnMutation":{"mode":"best-effort"}}\n');
-      mkdirSync(join(osH, ".omo"), { recursive: true });
-      writeFileSync(join(osH, ".omo", "omo.json"), '{"formatOnMutation":{"mode":"off"}}\n');
-      const repo = join(osH, "repo");
-      initRepo(repo, { "keep.txt": "keep" });
-      expect(() => ensureDoriOmoConfig(tempDir("omo-dori-"), undefined, repo)).toThrow(Refusal);
-    });
   });
 });

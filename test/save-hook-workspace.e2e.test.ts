@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 import { ensureDoriOmoConfig } from "../src/omo-workspace.ts";
+import { HOOK_RUNNER, PROBE, TABS_FORMATTED, locatePlugin, setupLspFixture } from "./save-hook-fixture.ts";
 import { tempDir } from "./temp-registry.ts";
 
 const repoRoot = resolve(import.meta.dir, "..");
@@ -10,28 +11,6 @@ const binDir = join(repoRoot, "node_modules", ".bin");
 const biomeBin = [process.platform === "win32" ? "biome.exe" : "biome", "biome.exe"].find((name) =>
   existsSync(join(binDir, name)),
 );
-const PROBE = "export const probe = (x:number):number=>{return x*2}\n";
-const FORMATTED = "export const probe = (x: number): number => {\n  return x * 2;\n};\n";
-
-function locatePlugin(): string | undefined {
-  const candidates: string[] = [];
-  const fromEnv = process.env["OMO_BIN"];
-  if (fromEnv !== undefined && fromEnv !== "") {
-    candidates.push(join(dirname(fromEnv), "..", "plugin", "extensions", "omo.js"));
-  }
-  const omo = Bun.which("omo");
-  if (omo !== null) {
-    try {
-      const dir = dirname(realpathSync(omo));
-      candidates.push(join(dir, "..", "plugin", "extensions", "omo.js"));
-      candidates.push(join(dir, "..", "omo-ai", "plugin", "extensions", "omo.js"));
-    } catch {
-      return undefined;
-    }
-  }
-  return candidates.find((path) => existsSync(path));
-}
-
 const pluginPath = locatePlugin();
 const canRun = pluginPath !== undefined && gitBin !== null && biomeBin !== undefined;
 const required = process.env["DORI_REQUIRE_OMO_E2E"] === "1";
@@ -47,43 +26,6 @@ async function run(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv 
 }
 
 const git = (argv: readonly string[], cwd = repoRoot) => run([gitBin ?? "git", ...argv], cwd);
-
-const HOOK_RUNNER = `
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-const [pluginPath, repo, file] = process.argv.slice(2);
-const plugin = await import(pathToFileURL(pluginPath).href);
-const lsp = plugin.omoSenpiComponents.find((component) => component?.name === "lsp");
-if (!lsp) throw new Error("omo-senpi lsp component not found");
-const handlers = new Map();
-const getFlag = (name) => !name.endsWith("post-edit-diagnostics-enabled");
-const logger = { info() {}, warn() {}, error() {}, debug() {} };
-const api = {
-  cwd: repo,
-  registerFlag() {},
-  getFlag,
-  registerTool() {},
-  on(event, handler) { if (event === "tool_result") handlers.set("tool_result", handler); },
-  registerCommand() {},
-  sendMessage() {},
-  sendUserMessage() {},
-  sessionContext: {},
-  logger,
-};
-lsp.register(api, { logger, config: { getFlag } });
-const handler = handlers.get("tool_result");
-if (!handler) throw new Error("no tool_result handler");
-const event = {
-  toolCallId: "call-1",
-  toolName: "write",
-  input: { path: file, content: readFileSync(repo + "/" + file, "utf8") },
-  content: [{ type: "text", text: "Successfully wrote to " + file }],
-  isError: false,
-};
-const result = await handler(event, { cwd: repo });
-process.stdout.write(JSON.stringify(result ?? null));
-process.exit(0);
-`;
 
 test.skipIf(!canRun && !required)(
   "the omo-senpi write hook formats in best-effort, stops in off, and the worktree removes without read-only files",
@@ -114,11 +56,14 @@ test.skipIf(!canRun && !required)(
 
     const runner = join(root, "run-hook.mjs");
     writeFileSync(runner, HOOK_RUNNER);
+    const lspBin = setupLspFixture(home);
+    const optionsLog = join(root, "lsp-options.log");
     const childEnv = {
       ...process.env,
       HOME: home,
       USERPROFILE: home,
-      PATH: `${binDir}${delimiter}${process.env["PATH"] ?? process.env["Path"] ?? ""}`,
+      PATH: `${lspBin}${delimiter}${binDir}${delimiter}${process.env["PATH"] ?? process.env["Path"] ?? ""}`,
+      LSP_TEST_LOG: optionsLog,
     };
     const hook = () => run([process.execPath, runner, pluginPath!, worktree, "probe.ts"], worktree, childEnv);
 
@@ -127,7 +72,12 @@ test.skipIf(!canRun && !required)(
     const formatted = await hook();
     expect(formatted.code).toBe(0);
     expect(formatted.stdout).toContain("auto-formatted");
-    expect(readFileSync(probe, "utf8")).toBe(FORMATTED);
+    expect(readFileSync(probe, "utf8")).toBe(TABS_FORMATTED);
+    const options = JSON.parse(readFileSync(optionsLog, "utf8").trim().split("\n")[0] ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(options).toMatchObject({ tabSize: 4, insertSpaces: false });
 
     ensureDoriOmoConfig(root, join(root, "worktrees"));
     writeFileSync(probe, PROBE);
@@ -135,12 +85,13 @@ test.skipIf(!canRun && !required)(
     expect(off.code).toBe(0);
     expect(off.stdout).not.toContain("auto-formatted");
     expect(readFileSync(probe, "utf8")).toBe(PROBE);
+    expect(readFileSync(optionsLog, "utf8").trim().split("\n")).toHaveLength(1);
     expect(statSync(probe).mode & 0o200).not.toBe(0);
     const diff = await git(["-C", worktree, "diff", "--exit-code"]);
     expect(diff.stdout).toBe("");
     expect(diff.code).toBe(0);
 
-    writeFileSync(probe, FORMATTED);
+    writeFileSync(probe, TABS_FORMATTED);
     expect((await git(["-C", worktree, "add", "probe.ts"])).code).toBe(0);
     expect((await git(["-C", worktree, "commit", "-m", "lane change"])).code).toBe(0);
     expect((await git(["-C", main, "worktree", "remove", worktree])).code).toBe(0);

@@ -170,11 +170,9 @@ export function ensureNoMutationFormat(root: string, overrides: Partial<ConfigWr
 }
 
 /**
- * Ensures the effective omo config for every local session cwd disables formatting: `doriHome`, a worktrees root outside
- * it, the session cwd when git permits, and every existing ancestor project config up to omo's home/root boundary.
- * Fails closed with a Refusal when omo would still see formatting enabled. Protected cwds ($HOME, ancestors and global
- * omo dirs) are exempt and never written: configure formatOnMutation.mode = off in the user config or pass a project
- * --cwd. Remote `--on <machine>` lanes are not configured here: this only writes on this machine.
+ * Ensures harness-owned sessions disable omo formatting: writes `doriHome`, and a worktrees root outside it, then
+ * checks session cwds that live under those roots. Ordinary project checkouts outside harness roots are left alone.
+ * Remote `--on <machine>` lanes are not configured here: this only writes on this machine.
  */
 export function ensureDoriOmoConfig(doriHome: string, worktrees: string | undefined, sessionCwd?: string): void {
   const ensured: string[] = [];
@@ -184,6 +182,8 @@ export function ensureDoriOmoConfig(doriHome: string, worktrees: string | undefi
   settle(doriHome);
   if (worktrees !== undefined && !contains(doriHome, worktrees)) settle(worktrees);
   if (sessionCwd === undefined || protectedRoot(sessionCwd)) return;
+  const harnessRoots = worktrees === undefined ? [doriHome] : [doriHome, worktrees];
+  if (!harnessRoots.some((root) => contains(root, sessionCwd))) return;
   try {
     if (!statSync(sessionCwd).isDirectory()) return;
   } catch {

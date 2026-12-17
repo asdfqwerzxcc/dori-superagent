@@ -145,9 +145,3 @@ export function assertEffectiveFormattingOff(
       `make .omo/ gitignored so dori can write a mode-off config there, or set formatOnMutation.mode to "off" in the existing config`,
   );
 }
-
-export const isOmoConfigRefusal = (code: number, stderr: string, stdout = ""): boolean =>
-  code === 2 &&
-  /omo-senpi formatOnMutation|omo config|formatOnMutation\.mode|cannot (?:read|write|update|create) .*?\.omo/i.test(
-    `${stderr}\n${stdout}`,
-  );

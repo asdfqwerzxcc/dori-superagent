@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defaultUp } from "../up-default.ts";
 import { readJson } from "../json-file.ts";
 import { settleProbe } from "../lead-revive.ts";
 import { leadRestartBusy } from "../lead-restart-busy.ts";
@@ -117,6 +116,21 @@ function releaseMirrorOnExit(home: string): void {
   }
 }
 
+async function defaultUp(): Promise<{ code: number; detail: string }> {
+  const cli = join(import.meta.dir, "..", "cli.ts");
+  const cwd = process.env["DORI_UP_CWD"] ?? homedir();
+  const r = await spawnExec(process.execPath, [cli, "up", "--cwd", cwd], {});
+  const line = (
+    r.stdout
+      .trim()
+      .split("\n")
+      .find((l) => l.startsWith("UP ")) ??
+    r.stderr.trim().split("\n")[0] ??
+    ""
+  ).slice(0, 220);
+  return { code: r.code, detail: line };
+}
+
 const defaultLog = (line: string) => process.stdout.write(`${new Date().toISOString().slice(11, 19)} ${line}\n`);
 
 function beat(home: string, startedAt: number): void {
@@ -156,7 +170,7 @@ export async function ensureUpCheck(opts: EnsureUpOptions = {}): Promise<EnsureU
   const home = opts.home ?? process.env["DORI_HOME"] ?? join(homedir(), ".dori");
   const exec = opts.exec ?? spawnExec;
   const log = opts.log ?? defaultLog;
-  const up = opts.up ?? (() => defaultUp(home));
+  const up = opts.up ?? (() => defaultUp());
   mkdirSync(stateDir(home), { recursive: true });
   beat(home, opts.startedAt ?? Date.now());
   if (ensureUpStopped(home)) {
