@@ -25,10 +25,14 @@ function ownTranscript(path: string, cwd: string, key: string): boolean {
     const read = readSync(fd, buffer, 0, buffer.length, 0);
     const text = buffer.subarray(0, read).toString("utf8");
     const header = JSON.parse(text.split("\n", 1)[0] ?? "") as { cwd?: unknown };
+    const kickoff = `Your lane key is ${key}`;
+    const at = text.indexOf(kickoff);
+    const after = at < 0 ? "" : (text[at + kickoff.length] ?? "");
     match =
       typeof header.cwd === "string" &&
       normPath(header.cwd) === normPath(cwd) &&
-      text.includes(`Your lane key is ${key}`);
+      at >= 0 &&
+      (after === "" || !/[A-Za-z0-9_-]/.test(after));
   } catch {
     match = false;
   } finally {

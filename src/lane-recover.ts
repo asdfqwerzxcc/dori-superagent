@@ -83,6 +83,7 @@ async function preserveCheckpoint(
         "-C",
         worktree,
         "commit",
+        "--no-verify",
         "-m",
         `wip: ${key} checkpoint before wedge recovery`,
       ]);
@@ -108,7 +109,7 @@ function nextFreeKey(d: Deps, key: string): string {
   for (let n = 2; ; n++) {
     const suffix = `-${n}`;
     const candidate = `${key.slice(0, 40 - suffix.length)}${suffix}`;
-    if (d.store.lane(candidate) === undefined) return candidate;
+    if (d.store.lane(candidate) === undefined && !existsSync(d.store.briefPath(candidate))) return candidate;
   }
 }
 
@@ -118,10 +119,24 @@ export async function recoverLane(d: Deps, key: string, opts: RecoverOptions = {
   if (lane.status === "done" || lane.status === "dropped")
     throw new Refusal(`lane ${key} is ${lane.status}, not open for recovery`);
   if (lane.migration === true) throw new Refusal(`lane ${key} is being migrated; nothing was changed`);
+  if (lane.machine !== undefined)
+    throw new Refusal(
+      `lane ${key} runs on ${lane.machine}; dori recover supports local herdr and hc lanes only; nothing was changed`,
+    );
+  if (lane.sessionRef.runtime !== "herdr" && lane.sessionRef.runtime !== "hc")
+    throw new Refusal(
+      `lane ${key} has unsupported runtime ${lane.sessionRef.runtime}; dori recover supports local herdr and hc ` +
+        "lanes only; nothing was changed",
+    );
   const newKey = opts.as ?? nextFreeKey(d, key);
   if (!KEY_RE.test(newKey)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(newKey);
   if (reserved) throw new Refusal(reserved);
+  if (d.store.lane(newKey) !== undefined)
+    throw new Refusal(`lane ${newKey} already exists; choose another --as or omit it; nothing was changed`);
+  const briefPath = d.store.briefPath(newKey);
+  if (existsSync(briefPath))
+    throw new Refusal(`brief file ${briefPath} already exists; choose another --as or omit it; nothing was changed`);
   const sourcePath = opts.brief ?? lane.brief;
   if (!existsSync(sourcePath)) throw new Refusal(`no brief file ${sourcePath}`);
   const sourceText = readFileSync(sourcePath, "utf8");
@@ -129,6 +144,7 @@ export async function recoverLane(d: Deps, key: string, opts: RecoverOptions = {
   const original = (cut < 0 ? sourceText : sourceText.slice(0, cut)).trimEnd();
   const repo = lane.repo;
   const checkpoint = await preserveCheckpoint(d, lane, key);
+  const keptText = checkpoint === undefined ? "" : ` and its checkpoint preserved at ${checkpoint.ref}`;
   const reason = checkpoint
     ? `wedge recovery: session ended; checkpoint ${short(checkpoint.sha)} preserved at ${checkpoint.ref}`
     : "wedge recovery: session ended; no checkpoint commit (lane had no commits)";
@@ -141,16 +157,23 @@ export async function recoverLane(d: Deps, key: string, opts: RecoverOptions = {
           "restore the commit before starting a replacement",
       );
   }
-  const briefPath = d.store.briefPath(newKey);
-  writeFileSync(
-    briefPath,
-    recoveryBrief({
-      original,
-      key,
-      session: refText(lane.sessionRef),
-      ...(checkpoint === undefined ? {} : { checkpoint }),
-    }),
-  );
+  try {
+    writeFileSync(
+      briefPath,
+      recoveryBrief({
+        original,
+        key,
+        session: refText(lane.sessionRef),
+        ...(checkpoint === undefined ? {} : { checkpoint }),
+      }),
+      { flag: "wx" },
+    );
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    throw new Refusal(
+      `lane ${key} was dropped${keptText}, but the replacement brief ${briefPath} could not be written: ${why}`,
+    );
+  }
   const model = opts.model ?? lane.model;
   const category = opts.category ?? lane.category;
   let replacement: Lane;
@@ -163,9 +186,8 @@ export async function recoverLane(d: Deps, key: string, opts: RecoverOptions = {
     });
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    const kept = checkpoint === undefined ? "" : ` and its checkpoint preserved at ${checkpoint.ref}`;
     throw new Refusal(
-      `lane ${key} was dropped${kept}, but the replacement did not start: ${why}\nreplacement brief: ${briefPath}`,
+      `lane ${key} was dropped${keptText}, but the replacement did not start: ${why}\nreplacement brief: ${briefPath}`,
     );
   }
   return {
@@ -194,8 +216,8 @@ export async function runRecover(d: Deps, a: Args): Promise<number> {
   });
   console.log(
     `RECOVERED ${key} replacement=${result.replacement.key} pane=${refText(result.replacement.sessionRef)} ` +
-      `checkpoint=${result.checkpoint?.sha ?? "none"}` +
-      `${result.checkpoint === undefined ? "" : ` ref=${result.checkpoint.ref}`} brief=${result.replacement.brief}`,
+      `checkpoint=${result.checkpoint?.sha ?? "none"} ref=${result.checkpoint?.ref ?? "none"} ` +
+      `brief=${result.replacement.brief}`,
   );
   return 0;
 }

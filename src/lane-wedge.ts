@@ -134,6 +134,7 @@ export async function checkWedge(
   const current = d.store.lane(lane.key);
   if (
     current === undefined ||
+    current.migration === true ||
     current.sessionRef.id !== lane.sessionRef.id ||
     (current.status !== "working" && current.status !== "waiting" && current.status !== "ready")
   )

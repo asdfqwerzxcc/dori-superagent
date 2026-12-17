@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { WEDGE_SILENT_MS, judgeWedge, worktreeChildren } from "../src/lane-wedge.ts";
+import { defaultDeps } from "../src/harness.ts";
 import { laneTranscript } from "../src/lane-transcript.ts";
 import { projectDirName } from "../src/lead-swap-target.ts";
 import type { Proc } from "../src/lead-process-list.ts";
@@ -144,5 +145,28 @@ describe("the lane transcript lookup", () => {
 
   test("a remote lane has no local transcript to read", () => {
     expect(laneTranscript(join(root, "sessions"), { ...lane("my-lane"), machine: "macbox" })).toBeUndefined();
+  });
+
+  test("a prefix lane key does not match a longer lane key transcript", () => {
+    const longer = write("prefix-long.jsonl", "foo-2", cwd, NOW + 5000);
+    const own = write("prefix-own.jsonl", "foo", cwd, NOW);
+    expect(laneTranscript(join(root, "sessions"), lane("foo"))).toEqual({ path: own, mtimeMs: NOW });
+    expect(laneTranscript(join(root, "sessions"), lane("foo-2"))).toEqual({ path: longer, mtimeMs: NOW + 5000 });
+    rmSync(longer, { force: true });
+    rmSync(own, { force: true });
+  });
+});
+
+describe("the transcript root dependency", () => {
+  test("defaultDeps honors DORI_OMO_SESSIONS", () => {
+    const saved = process.env["DORI_OMO_SESSIONS"];
+    const custom = join(tmpdir(), "dori-custom-omo-sessions");
+    process.env["DORI_OMO_SESSIONS"] = custom;
+    try {
+      expect(defaultDeps().omoSessions).toBe(custom);
+    } finally {
+      if (saved === undefined) delete process.env["DORI_OMO_SESSIONS"];
+      else process.env["DORI_OMO_SESSIONS"] = saved;
+    }
   });
 });

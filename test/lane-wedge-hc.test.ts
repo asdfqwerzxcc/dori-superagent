@@ -3,7 +3,7 @@ import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dutyTick } from "../src/duty.ts";
 import type { Deps } from "../src/harness.ts";
-import { WEDGE_SILENT_MS } from "../src/lane-wedge.ts";
+import { WEDGE_SILENT_MS, checkWedge } from "../src/lane-wedge.ts";
 import { startLane } from "../src/lanes.ts";
 import { projectDirName } from "../src/lead-swap-target.ts";
 import type { Proc } from "../src/lead-process-list.ts";
@@ -130,5 +130,38 @@ describe("duty wedge detection on hc lanes (pane turn token)", () => {
     w.clock = lane.createdAt + WEDGE_SILENT_MS;
     expect(await dutyTick(d)).toContainEqual({ lane: lane.key, action: "wedged", detail: expect.any(String) });
     expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-waiting-wedge]"))).toHaveLength(1);
+  });
+
+  test("a migration that starts during the pane read leaves the lane untouched", async () => {
+    const { w, d, lead, brief } = setup({ runtime: "hc" });
+    const lane = await startLane(d, "hc-migrate-race", brief, { group: "g1" });
+    const term = w.hc.terminals.get(lane.sessionRef.id)!;
+    term.status = { state: "working", app: "omo" };
+    term.turn = 2;
+    term.foreground = { name: "omo.exe", argv: ["omo.exe"], pid: 4242 };
+    term.screen = omoScreen("Running eval (33s • esc to interrupt)");
+    transcript(d, lane, lane.createdAt);
+    w.processes = async () => agentTree;
+    const probe = await d.runtimes.for(lane.sessionRef).probe(lane.sessionRef);
+    const procs = async () => w.processes?.();
+
+    expect((await checkWedge(d, lane, probe, lane.createdAt, procs)).wedged).toBe(false);
+    expect(d.store.lane(lane.key)!.wedge).toBeDefined();
+    const originalExec = w.hc.exec;
+    Object.defineProperty(w.hc, "exec", {
+      value: async (cmd: string, argv: readonly string[]) => {
+        if (argv[1] === "read") d.store.saveLane({ ...d.store.lane(lane.key)!, migration: true });
+        return originalExec(cmd, argv);
+      },
+    });
+
+    const raced = await checkWedge(d, lane, probe, lane.createdAt + WEDGE_SILENT_MS, procs);
+
+    expect(raced).toEqual({ wedged: false, alert: false });
+    const after = d.store.lane(lane.key)!;
+    expect(after.migration).toBe(true);
+    expect(after.log.some((e) => e.kind === "wedged")).toBe(false);
+    expect(after.wedge?.alertedAt).toBeUndefined();
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-migrate-race]"))).toEqual([]);
   });
 });

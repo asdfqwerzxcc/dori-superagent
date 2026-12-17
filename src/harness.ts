@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { shq } from "./delivery.ts";
 import { memFreeMb, memFreePct } from "./host.ts";
 import type { GhostIO } from "./ghost-judge.ts";
+import { defaultOmoSessions } from "./lane-transcript.ts";
 import { listAllProcesses, type Proc } from "./lead-process-list.ts";
 import { type Exec, spawnExec } from "./runtime/exec.ts";
 import { HcRuntime } from "./runtime/hc/index.ts";
@@ -86,7 +87,7 @@ export const defaultDeps = (): Deps => {
     host: () => ({ load1: loadavg()[0] ?? 0, cores: cpus().length, memFreePct: memFreePct(), memFreeMb: memFreeMb() }),
     usage: new Telemetry(home),
     processes: () => listAllProcesses(spawnExec),
-    omoSessions: join(homedir(), ".omo", "agent", "sessions"),
+    omoSessions: defaultOmoSessions(),
     supervise: (homePath, opts) =>
       superviseHome(homePath, {
         startMissing: opts?.startMissing ?? false,

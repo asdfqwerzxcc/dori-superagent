@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { checkpointRef, recoverLane } from "../src/lane-recover.ts";
@@ -117,5 +117,110 @@ describe("dori recover: close, drop, preserve checkpoint, start replacement", ()
     expect(mustGit(replacement.worktree!, "rev-parse", "HEAD")).toBe(checkpoint);
     expect(readFileSync(join(replacement.worktree!, "done-part.txt"), "utf8").trim()).toBe("already done");
     expect(readFileSync(replacement.brief, "utf8")).toContain(`git merge --no-edit ${checkpoint}`);
+  });
+
+  test("refuses --as when the target lane already exists before touching the source or its brief", async () => {
+    const { repo, w, d, brief } = realRepoWorld();
+    const a = await startLane(d, "wedge-src", brief, { cwd: repo, group: "w1" });
+    const b = await startLane(d, "wedge-dst", brief, { cwd: repo, group: "w1" });
+    writeFileSync(join(a.worktree!, "dirty.txt"), "dirty\n");
+    const dstBrief = readFileSync(b.brief, "utf8");
+
+    await expect(recoverLane(d, "wedge-src", { as: "wedge-dst" })).rejects.toThrow(/already exists/);
+
+    expect(d.store.lane("wedge-src")!.status).toBe("working");
+    expect(w.panes.has(a.paneId)).toBe(true);
+    expect(existsSync(a.worktree!)).toBe(true);
+    expect(gitIn(a.worktree!, "status", "--porcelain").stdout).toContain("dirty.txt");
+    expect(d.store.lane("wedge-dst")!.status).toBe("working");
+    expect(readFileSync(b.brief, "utf8")).toBe(dstBrief);
+  });
+
+  test("default replacement skips a candidate key whose brief file already exists", async () => {
+    const { repo, w, d, brief } = realRepoWorld();
+    const old = await startLane(d, "wedge-brief", brief, { cwd: repo, group: "w1" });
+    const occupied = d.store.briefPath("wedge-brief-2");
+    writeFileSync(occupied, "DO NOT OVERWRITE\n");
+
+    const result = await recoverLane(d, "wedge-brief");
+
+    expect(result.replacement.key).toBe("wedge-brief-3");
+    expect(readFileSync(occupied, "utf8")).toBe("DO NOT OVERWRITE\n");
+    expect(d.store.lane("wedge-brief")!.status).toBe("dropped");
+    expect(w.panes.has(old.paneId)).toBe(false);
+  });
+
+  test("refuses --as when only a brief file already exists at the target key", async () => {
+    const { repo, w, d, brief } = realRepoWorld();
+    const old = await startLane(d, "wedge-as-brief", brief, { cwd: repo, group: "w1" });
+    const occupied = d.store.briefPath("taken-brief");
+    writeFileSync(occupied, "KEEP\n");
+
+    await expect(recoverLane(d, "wedge-as-brief", { as: "taken-brief" })).rejects.toThrow(/brief file/);
+
+    expect(d.store.lane("wedge-as-brief")!.status).toBe("working");
+    expect(w.panes.has(old.paneId)).toBe(true);
+    expect(readFileSync(occupied, "utf8")).toBe("KEEP\n");
+  });
+
+  test("refuses a remote --on lane before mutating it or starting a replacement", async () => {
+    const s = setup();
+    const lane = await startLane(s.d, "remote-recover", s.brief, {
+      cwd: "/Users/tester/work",
+      machine: "macbox",
+    });
+
+    await expect(recoverLane(s.d, "remote-recover")).rejects.toThrow(/remote|local/);
+
+    expect(s.d.store.lane("remote-recover")!.status).toBe("working");
+    expect(lane.machine).toBe("macbox");
+    expect(s.d.store.lane("remote-recover-2")).toBeUndefined();
+    expect(existsSync(s.d.store.briefPath("remote-recover-2"))).toBe(false);
+  });
+
+  test("refuses an unsupported omo-host lane before mutating it", async () => {
+    const s = setup();
+    const lane = await startLane(s.d, "omo-recover", s.brief, { group: "w1" });
+    const record = s.d.store.lane(lane.key)!;
+    s.d.store.saveLane({
+      ...record,
+      sessionRef: { runtime: "omo-host", id: "0b4e4c2a-6d3a-4e6c-9a7e-1f5a2b3c4d5e" },
+    });
+
+    await expect(recoverLane(s.d, "omo-recover")).rejects.toThrow(/runtime|local/);
+
+    expect(s.d.store.lane("omo-recover")!.status).toBe("working");
+    expect(s.w.panes.has(lane.paneId)).toBe(true);
+  });
+
+  test("a failing pre-commit hook does not block the checkpoint commit", async () => {
+    const { repo, d, brief } = realRepoWorld();
+    const hooks = join(repo, ".githooks");
+    mkdirSync(hooks, { recursive: true });
+    const hook = join(hooks, "pre-commit");
+    writeFileSync(hook, "#!/bin/sh\necho blocked >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    mustGit(repo, "config", "core.hooksPath", hooks);
+    const old = await startLane(d, "wedge-hook", brief, { cwd: repo, group: "w1" });
+    writeFileSync(join(old.worktree!, "wip.ts"), "const unfinished = 1;\n");
+
+    const result = await recoverLane(d, "wedge-hook");
+
+    expect(result.checkpoint?.sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(mustGit(repo, "show", `${result.checkpoint!.sha}:wip.ts`)).toBe("const unfinished = 1;");
+    expect(d.store.lane("wedge-hook")!.status).toBe("dropped");
+  });
+
+  test("RECOVERED output names ref=none when there is no checkpoint commit", async () => {
+    const { repo, w, d, brief } = realRepoWorld();
+    const old = await startLane(d, "wedge-none", brief, { cwd: repo, group: "w1" });
+
+    const lines = await runCapture(["recover", "wedge-none"], d);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("RECOVERED wedge-none replacement=wedge-none-2 pane=");
+    expect(lines[0]).toContain("checkpoint=none ref=none");
+    expect(d.store.lane("wedge-none")!.status).toBe("dropped");
+    expect(w.panes.has(old.paneId)).toBe(false);
   });
 });

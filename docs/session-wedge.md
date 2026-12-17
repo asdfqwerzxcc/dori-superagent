@@ -80,12 +80,15 @@ dori recover <key> [--brief FILE] [--as NEWKEY] [--model M] [--category C] [--cw
 
 `src/lane-recover.ts`가 다음을 순서대로 수행한다(실패하면 그 단계에서 멈추고 이유를 출력).
 
-1. **브리프 확보**: 대체 브리프(`--brief`, 없으면 원래 `lane.brief`)를 먼저 읽는다. 원래 레인 브리프의 이전
-   `## Lane rules` 꼬리는 잘라낸다.
-2. **체크포인트 커밋 보존**: 레인 워크트리가 dirty면 `git add -A` + `git commit -m "wip: <key> checkpoint before
-   wedge recovery"`로 보존한다. HEAD가 `baseSha`와 다르면 레포에 `refs/dori/checkpoints/<key>/<sha12>` ref를 만들어
-   체크포인트를 고정한다. 커밋이 없으면 checkpoint=none으로 계속한다. 이 단계는 `done --drop`이 브랜치를 지우기
-   전에 해야 한다.
+1. **대상 확인과 브리프 확보**: 원격(`machine` 있는 `--on`) 레인과 `herdr`/`hc`가 아닌 런타임(`omo-host`)은
+   아무것도 바꾸지 않고 거부한다. 대체 키(`--as`, 기본 `<key>-N`)는 기존 레인 레코드나
+   `$DORI_HOME/briefs/<newkey>.md` 파일이 있으면 변경 전에 거부하고, 기본 키는 둘 다 비어 있는 후보를 고른다.
+   대체 브리프(`--brief`, 없으면 원래 `lane.brief`)를 먼저 읽고 원래 레인 브리프의 이전 `## Lane rules` 꼬리는
+   잘라낸다.
+2. **체크포인트 커밋 보존**: 레인 워크트리가 dirty면 `git add -A` + `git commit --no-verify -m "wip: <key>
+   checkpoint before wedge recovery"`로 보존한다(WIP 체크포인트는 최종 포맷/린트 pre-commit 훅에 막히면 안 된다).
+   HEAD가 `baseSha`와 다르면 레포에 `refs/dori/checkpoints/<key>/<sha12>` ref를 만들어 체크포인트를 고정한다.
+   커밋이 없으면 checkpoint=none으로 계속한다. 이 단계는 `done --drop`이 브랜치를 지우기 전에 해야 한다.
 3. **세션 종료 + 레인 drop(사유 포함)**: `done --drop` 경로로 팬 세션을 닫고, 워크트리와 `lane/<key>` 브랜치를
    제거하고, 레인 레코드에 사유를 남긴다:
    `wedge recovery: session ended; checkpoint <sha12> preserved at refs/dori/checkpoints/<key>/<sha12>`.
@@ -93,7 +96,8 @@ dori recover <key> [--brief FILE] [--as NEWKEY] [--model M] [--category C] [--cw
    레코드와 사유가 이력으로 남는다.
 4. **체크포인트 보존 확인**: drop 후 레포에서 `git rev-parse --verify <ref>^{commit}`이 그 sha를 돌려주는지
    확인한다.
-5. **대체 레인 시작**: `$DORI_HOME/briefs/<newkey>.md`에 대체 브리프를 쓰고 `dori start` 경로로 새 레인을 연다.
+5. **대체 레인 시작**: `$DORI_HOME/briefs/<newkey>.md`에 대체 브리프를 배타적 생성(덮어쓰기 금지)으로 쓰고
+   `dori start` 경로로 새 레인을 연다.
    브리프에는 명시적으로 다음이 들어간다:
    `Merge the prior checkpoint first, then do only what remains:` → `git merge --no-edit <sha>` → 원래 브리프 전문.
    모델/카테고리/레포는 원래 레인에서 상속하고, 그룹은 `--group` 또는 호출자 기본값을 쓴다.
@@ -105,7 +109,7 @@ dori recover <key> [--brief FILE] [--as NEWKEY] [--model M] [--category C] [--cw
 ```sh
 # 1. 체크포인트 커밋 (dirty 일 때만; clean 이면 현재 HEAD가 체크포인트)
 git -C <worktree> status --porcelain
-git -C <worktree> add -A && git -C <worktree> commit -m "wip: <key> checkpoint before wedge recovery"
+git -C <worktree> add -A && git -C <worktree> commit --no-verify -m "wip: <key> checkpoint before wedge recovery"
 git -C <worktree> rev-parse HEAD
 
 # 2. 브랜치 삭제 전에 체크포인트 ref 보존
@@ -127,7 +131,8 @@ dori start <newkey> --brief <replacement-brief> --cwd <repo>
 ## 한계
 
 - 로컬 hc/herdr TUI omo 레인의 로컬 트랜스크립트만 읽는다. `--on` 원격 레인과 `omo-host` 레인은 로컬 트랜스크립트
-  증거가 없어 교착으로 판정하지 않는다(의심으로 남김).
+  증거가 없어 교착으로 판정하지 않는다(의심으로 남김). `dori recover`도 같은 경계로 로컬 `herdr`/`hc` 레인만
+  허용하고 원격·`omo-host` 레인은 변경 전에 거부한다.
 - (b)는 팬 foreground/agent 프로세스의 자손 기준이다. 워크트리에서 시작했지만 부모가 바뀌어(reparented)
   떨어진 프로세스는 보지 않는다.
 - duty는 교착을 자동으로 닫지 않는다. 리드에게 한 번 알리고, 복구는 `dori recover`로 명시적으로 실행한다.
@@ -136,10 +141,11 @@ dori start <newkey> --brief <replacement-brief> --cwd <repo>
 ## 테스트
 
 - `test/lane-wedge.test.ts`: 세 조건 조합(`judgeWedge`), 에이전트 엔진 스택 제외와 실제 자식 프로세스 검출, 의심 처리,
-  트랜스크립트 선택.
+  트랜스크립트 선택(정확한 lane key 경계 포함), `defaultDeps`의 `DORI_OMO_SESSIONS` 연결.
 - `test/lane-wedge-duty.test.ts`: 관측된 두 사례, 긴 eval 자식 프로세스 오탐 방지, 타이머 리페인트, 트랜스크립트가
   자라는 리페인트 정지, 프로세스 표/트랜스크립트 부재, idle 레인의 일반 ESCALATE, 경고 1회/해제/재경고 수명주기.
 - `test/lane-wedge-hc.test.ts`: hc 레인의 `probe.turn`으로 동결 판정, turn이 전진하면 동결 시계 재시작,
-  WAITING 뒤 working 턴에서 교착한 레인 감지.
+  WAITING 뒤 working 턴에서 교착한 레인 감지, 팬 read 중 migration이 시작된 레인 무변경.
 - `test/lane-recover.test.ts`: dirty 체크포인트 커밋·보존·drop 사유·대체 브리프, clean 체크포인트 보존과 대체
-  레인의 실제 `git merge`, CLI `RECOVERED` 출력.
+  레인의 실제 `git merge`, CLI `RECOVERED` 출력(`ref=none` 포함), `--as`/기존 brief 충돌 사전 거부, 원격·
+  `omo-host` 레인 거부, 실패하는 pre-commit 훅을 우회하는 체크포인트 커밋.
