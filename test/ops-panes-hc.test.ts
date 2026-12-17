@@ -3,21 +3,25 @@ import { parseProbe } from "../src/runtime/hc/probe.ts";
 import type { SessionRef } from "../src/runtime/types.ts";
 import { PaneUnits } from "../src/supervisors/pane-units.ts";
 import { PaneUnknown } from "../src/supervisors/panes.ts";
-import { HcPanes } from "../src/supervisors/panes-hc.ts";
+import { HcPanes, type HcPanesOptions } from "../src/supervisors/panes-hc.ts";
 import { FakeHc, type FakeTerminal, terminal } from "./fake-hc.ts";
 import { duty } from "./ops-panes-herdr-fixture.ts";
 
 const REF: SessionRef = { runtime: "hc", id: "t1", group: "dori-ops" };
+const ENV = { DORI_HOME: "/home/dori", DORI_CMD: "bun /a b/cli.ts", DORI_NOTE: "it's" };
 
-function panes(hc: FakeHc): HcPanes {
+function panes(hc: FakeHc, overrides: Partial<HcPanesOptions> = {}): HcPanes {
   return new HcPanes({
     home: "/home/dori",
-    env: { DORI_HOME: "/home/dori" },
+    env: ENV,
     // The terminal shell otherwise follows the host's $SHELL, which differs per CI platform.
     shell: "sh",
+    // The pane shell otherwise follows this host's platform.
+    paneShell: "sh",
     exec: hc.exec,
     sleep: async () => {},
     log: () => {},
+    ...overrides,
   });
 }
 
@@ -45,6 +49,69 @@ describe("hc unit panes", () => {
     expect(await adapter.panes("duty")).toEqual([pane]);
     await adapter.close(pane);
     expect(hc.terminals.has("t1")).toBe(false);
+  });
+});
+
+describe("the hc pane's env injection follows its pane shell", () => {
+  const EXPECTED_SCRIPT = "$env:DORI_HOME='/home/dori'; $env:DORI_CMD='bun /a b/cli.ts'; $env:DORI_NOTE='it''s'";
+
+  test("a Windows pane with no shell override starts PowerShell with $env: assignments", async () => {
+    const hc = new FakeHc();
+    const adapter = new HcPanes({
+      home: "/home/dori",
+      env: ENV,
+      shell: "sh",
+      platform: "win32",
+      exec: hc.exec,
+      sleep: async () => {},
+      log: () => {},
+    });
+    await adapter.open("duty");
+    const run = hc.calls.find((c) => c[0] === "run")!;
+    const tail = run.slice(run.indexOf("--") + 1);
+    // `hc run` has no --env: on Windows the program itself carries the env, and `env` is not on its PATH.
+    expect(tail).toEqual(["powershell", "-NoProfile", "-NoExit", "-Command", EXPECTED_SCRIPT]);
+  });
+
+  test("a sh pane keeps the POSIX env argv byte for byte", async () => {
+    const hc = new FakeHc();
+    await panes(hc, { paneShell: "sh" }).open("duty");
+    const run = hc.calls.find((c) => c[0] === "run")!;
+    expect(run).toEqual([
+      "run",
+      "--bg",
+      "--no-parent",
+      "--no-notify",
+      "--cwd",
+      "/home/dori",
+      "--label",
+      "dori.group=dori-ops",
+      "--label",
+      "dori.unit=duty",
+      "--name",
+      "duty",
+      "--",
+      "env",
+      "DORI_HOME=/home/dori",
+      "DORI_CMD=bun /a b/cli.ts",
+      "DORI_NOTE=it's",
+      "sh",
+    ]);
+  });
+
+  test("an env key that is not a shell variable name is refused before hc runs", async () => {
+    const hc = new FakeHc();
+    const adapter = new HcPanes({
+      home: "/home/dori",
+      env: { ...ENV, "BAD-KEY": "x" },
+      shell: "sh",
+      paneShell: "powershell",
+      exec: hc.exec,
+      sleep: async () => {},
+      log: () => {},
+    });
+    await expect(adapter.open("duty")).rejects.toThrow('env key "BAD-KEY" is not a shell variable name');
+    expect(hc.calls.some((c) => c[0] === "run")).toBe(false);
   });
 });
 
