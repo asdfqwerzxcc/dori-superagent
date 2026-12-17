@@ -6,7 +6,8 @@ import { familyAddendum } from "./family-addendum.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { laneCommand, type PaneShell } from "./pane-shell.ts";
 import { repoHead, repoOrigin, resolveLaneRepo } from "./lane-repo.ts";
-import { discardWorktree } from "./lane-worktree.ts";
+import { discardWorktree, worktreeRoot } from "./lane-worktree.ts";
+import { ensureDoriOmoConfig } from "./omo-workspace.ts";
 import { keptWorktree, retireLostLane, startTree } from "./lane-retire.ts";
 import { tellLead } from "./inbox.ts";
 import { Refusal } from "./refusal.ts";
@@ -140,6 +141,9 @@ export async function startLane(
   let tuned: ReturnType<typeof familyAddendum>;
   let ref: SessionRef;
   try {
+    // Local dori sessions read the harness workspace's omo config: keeps the mutation formatter from rewriting saves.
+    if (machine === undefined)
+      ensureDoriOmoConfig(d.store.root, worktree === undefined ? undefined : worktreeRoot(d), laneCwd);
     const footer =
       machine === undefined
         ? prompt("lane-footer.md", { key, dori: d.doriCmd, ...CEILING_VARS })

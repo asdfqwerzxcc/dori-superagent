@@ -22,6 +22,7 @@ import { adoptPointerLead } from "./lead-adopt.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { superviseHome, type SupervisedState } from "./supervise-home.ts";
+import { ensureDoriOmoConfig } from "./omo-workspace.ts";
 import { enabledPluginNames } from "./plugins/state.ts";
 import { CORE_UNITS, formatEnsureUp, formatSupervised, supervisorHealth } from "./supervisors.ts";
 import { formatUnitPlacement } from "./unit-placement.ts";
@@ -85,6 +86,7 @@ const ensureLine = (state: SupervisedState): string =>
  * this home's group. When the loops are supervised, their panes are not opened and the stale loop roles are dropped.
  */
 export async function up(d: Deps, cwd: string, retireOld = false): Promise<void> {
+  ensureDoriOmoConfig(d.store.root, undefined, cwd);
   const previous = d.store.roles().lead ?? (await adoptPointerLead(d));
   if (leadRestartBusy(d.store.root)) {
     // The kill -> shell -> relaunch window is legitimate: a second lead here would split the conversation.
