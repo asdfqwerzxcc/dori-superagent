@@ -1,7 +1,8 @@
+import { paneShellFor, type PaneShell } from "../pane-shell.ts";
 import { type Exec, spawnExec } from "../runtime/exec.ts";
 import { hcCall, isKind } from "../runtime/hc/exec.ts";
 import { parseProbe } from "../runtime/hc/probe.ts";
-import { close as hcClose, slugName } from "../runtime/hc/sessions.ts";
+import { close as hcClose, envProgramArgv, slugName } from "../runtime/hc/sessions.ts";
 import type { Probe, SessionRef } from "../runtime/types.ts";
 import { argvHasMarker } from "./marker.ts";
 import { oneLine, type PaneAdapter, type PaneProbe } from "./panes.ts";
@@ -20,7 +21,11 @@ export type HcPanesOptions = {
   readonly home: string;
   readonly env: Readonly<Record<string, string>>;
   readonly exec?: Exec;
+  /** The POSIX shell a pane starts; a PowerShell pane always starts `powershell`. */
   readonly shell?: string;
+  /** Test seam: the shell a pane of this runtime runs; production reads it from the platform. */
+  readonly paneShell?: PaneShell;
+  readonly platform?: NodeJS.Platform;
   readonly sleep: (ms: number) => Promise<void>;
   readonly log: (line: string) => void;
 };
@@ -33,10 +38,12 @@ export class HcPanes implements PaneAdapter {
   readonly kind = "hc" as const;
   private readonly exec: Exec;
   private readonly shell: string;
+  private readonly paneShell: PaneShell;
 
   constructor(private readonly options: HcPanesOptions) {
     this.exec = options.exec ?? spawnExec;
     this.shell = options.shell ?? process.env["SHELL"] ?? "sh";
+    this.paneShell = options.paneShell ?? paneShellFor("hc", options.platform);
   }
 
   async ready(): Promise<void> {
@@ -107,6 +114,10 @@ export class HcPanes implements PaneAdapter {
     await hcClose(this.exec, ref.id, this.options.sleep, this.options.log);
   }
 
+  /**
+   * The pane's shell with its env. `hc run` has no `--env`, so the env travels in the program: PowerShell assigns each
+   * `$env:K` (Windows has no `env` on its PATH), POSIX keeps the `env` utility before the shell.
+   */
   private runArgv(name: string, slug: string | undefined): string[] {
     return [
       "run",
@@ -121,9 +132,7 @@ export class HcPanes implements PaneAdapter {
       `dori.unit=${name}`,
       ...(slug === undefined ? [] : ["--name", slug]),
       "--",
-      "env",
-      ...Object.entries(this.options.env).map(([k, v]) => `${k}=${v}`),
-      this.shell,
+      ...envProgramArgv(this.options.env, this.shell, this.paneShell === "powershell"),
     ];
   }
 }

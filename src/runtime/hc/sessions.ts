@@ -45,12 +45,15 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
 const psQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
 /**
- * The program hc runs in the terminal with the spec's env set. POSIX: the `env` utility (one argv element per K=V) then
- * the shell. Windows has neither `env` nor `sh`: PowerShell assigns each `$env:K` and, with -NoExit, stays as the shell.
+ * The program that starts a pane's shell with `env` set. POSIX: the `env` utility (one argv element per K=V) then the
+ * shell. Windows has neither `env` nor `sh`: PowerShell assigns each `$env:K` and, with -NoExit, stays as the shell.
+ * `hc run` has no `--env`, so the env travels in the program itself.
  */
-function programArgv(env: Readonly<Record<string, string>>, shell: string, platform: NodeJS.Platform): string[] {
+export function envProgramArgv(env: Readonly<Record<string, string>>, shell: string, windows: boolean): string[] {
+  for (const key of Object.keys(env))
+    if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
   const pairs = Object.entries(env);
-  if (platform === "win32") {
+  if (windows) {
     const script = pairs.map(([k, v]) => `$env:${k}=${psQuote(v)}`).join("; ");
     return ["powershell", "-NoProfile", "-NoExit", ...(script === "" ? [] : ["-Command", script])];
   }
@@ -67,8 +70,6 @@ export function createArgv(
   name: string | undefined,
   platform: NodeJS.Platform = process.platform,
 ): string[] {
-  for (const key of Object.keys(spec.env))
-    if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
   const labels = [
     `dori.group=${spec.group ?? "dori"}`,
     `dori.role=${spec.role}`,
@@ -88,7 +89,7 @@ export function createArgv(
     "--",
     // A remote shell decides the program: `sh` keeps the POSIX `env` argv (the v1 `--on` contract); a PowerShell
     // machine (Windows) gets the same program a local Windows lane does, whatever platform the hub is on.
-    ...programArgv(spec.env, shell, spec.machine === undefined ? platform : shell === POWERSHELL ? "win32" : "linux"),
+    ...envProgramArgv(spec.env, shell, spec.machine === undefined ? platform === "win32" : shell === POWERSHELL),
   ];
 }
 
