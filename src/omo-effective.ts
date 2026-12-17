@@ -7,17 +7,25 @@ import {
   mergeFormatLayers,
   type FormatOnMutationLayers,
 } from "./omo-config-layers.ts";
-import { envHome, isSame, protectedRoot } from "./omo-guards.ts";
+import { canonicalPath, envHome, homeBoundaries, isSame, protectedRoot } from "./omo-guards.ts";
 import { parseJsonc } from "./omo-jsonc.ts";
 import { Refusal } from "./refusal.ts";
 
-/** Project config directories omo deep-merges for `sessionCwd`: outermost ancestor first, cwd last, home excluded. */
-export const omoProjectConfigDirs = (sessionCwd: string): readonly string[] => {
-  const home = envHome();
+const atBoundary = (dir: string, boundaries: readonly string[]): boolean => {
+  const real = canonicalPath(dir);
+  return boundaries.some((boundary) => isSame(dir, boundary) || isSame(real, boundary));
+};
+
+/** Project config directories omo deep-merges for `sessionCwd`: outermost ancestor first, cwd last, both homes excluded. */
+export const omoProjectConfigDirs = (
+  sessionCwd: string,
+  boundaries: readonly string[] = homeBoundaries(),
+): readonly string[] => {
+  const edges = boundaries.map(canonicalPath);
   const dirs: string[] = [];
   let dir = resolve(sessionCwd);
   for (let i = 0; i < 256; i++) {
-    if (isSame(dir, home)) break;
+    if (atBoundary(dir, edges)) break;
     dirs.push(dir);
     const up = dirname(dir);
     if (up === dir) break;
@@ -28,11 +36,11 @@ export const omoProjectConfigDirs = (sessionCwd: string): readonly string[] => {
 
 /** Ancestor directories above `sessionCwd` up to omo's home/root boundary, skipping protected roots. */
 export const omoAncestorDirs = (sessionCwd: string): readonly string[] => {
-  const home = envHome();
+  const boundaries = homeBoundaries();
   const dirs: string[] = [];
   let dir = dirname(resolve(sessionCwd));
   for (let i = 0; i < 256; i++) {
-    if (isSame(dir, home) || protectedRoot(dir)) break;
+    if (boundaries.some((home) => isSame(dir, home)) || protectedRoot(dir)) break;
     dirs.push(dir);
     const up = dirname(dir);
     if (up === dir) break;
@@ -109,7 +117,6 @@ export function assertEffectiveFormattingOff(
   const user = omoUserConfigPath();
   if (user !== undefined) sources.push(user);
   for (const dir of omoProjectConfigDirs(sessionCwd)) {
-    if (protectedRoot(dir)) continue;
     const path = existingConfig(dir);
     if (path !== undefined) sources.push(path);
   }

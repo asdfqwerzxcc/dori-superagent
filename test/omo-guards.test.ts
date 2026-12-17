@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { activeProfile } from "../src/omo-config-layers.ts";
 import { contains, gitSafeToWrite, protectedRoot } from "../src/omo-guards.ts";
 import { hasEnabledFormatOnMutation } from "../src/omo-jsonc.ts";
 import { ensureDoriOmoConfig, ensureNoMutationFormat } from "../src/omo-workspace.ts";
@@ -205,5 +206,11 @@ describe("omo guards", () => {
         expect(() => ensureDoriOmoConfig(join(home, "dori"), undefined, repo)).toThrow(join(agent, "omo.json"));
       },
     );
+  });
+
+  test("profile env names are exact and only the empty string is absent", () => {
+    expect(activeProfile({ OMO_PROFILE: " alt\n" })).toBe(" alt\n");
+    expect(activeProfile({ OMO_PROFILE: "", OCX_PROFILE: " alt\n" })).toBe(" alt\n");
+    expect(activeProfile({ OMO_PROFILE: "" })).toBeUndefined();
   });
 });

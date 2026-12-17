@@ -1,11 +1,13 @@
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const nonEmpty = (value: string | undefined): string | undefined => (value === "" ? undefined : value);
+
 export function activeProfile(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const direct = env["OMO_PROFILE"]?.trim() || env["OCX_PROFILE"]?.trim();
-  if (direct !== undefined && direct !== "") return direct;
+  const direct = nonEmpty(env["OMO_PROFILE"]) ?? nonEmpty(env["OCX_PROFILE"]);
+  if (direct !== undefined) return direct;
   const match = env["OPENCODE_CONFIG_DIR"]?.match(/(?:^|[\\/])profiles[\\/]([^\\/]+)[\\/]*$/);
-  return match?.[1] === undefined || match[1] === "" ? undefined : match[1];
+  return nonEmpty(match?.[1]);
 }
 
 const sectionOf = (doc: Record<string, unknown>): unknown =>

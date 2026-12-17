@@ -20,18 +20,27 @@ const canonical = (path: string): string => {
   }
 };
 
-/** The home directory omo resolves from the environment (HOME, then USERPROFILE, then os.homedir). */
+export const canonicalPath = canonical;
+
+/** The home directory omo resolves from the environment: HOME ?? USERPROFILE ?? process.cwd(). */
 export const envHome = (env: NodeJS.ProcessEnv = process.env): string => {
-  const raw = env["HOME"]?.trim() || env["USERPROFILE"]?.trim() || homedir();
+  const raw = env["HOME"] ?? env["USERPROFILE"] ?? process.cwd();
   return canonical(raw);
 };
 
-/** True for $HOME, any ancestor of $HOME, and omo's user/global config directories. */
+/** omo's two project-walk boundaries: the env home and os.homedir(), canonicalized. */
+export const homeBoundaries = (env: NodeJS.ProcessEnv = process.env, osHome: string = homedir()): readonly string[] => {
+  const envDir = envHome(env);
+  const osDir = canonical(osHome);
+  return isSame(envDir, osDir) ? [envDir] : [envDir, osDir];
+};
+
+/** True for either home boundary, their ancestors, and omo's user/global config directories. */
 export const protectedRoot = (root: string): boolean => {
   const target = canonical(root);
-  const home = envHome();
-  if (contains(target, home)) return true;
-  const globalDirs = [join(home, ".omo")];
+  const homes = homeBoundaries();
+  if (homes.some((home) => contains(target, home))) return true;
+  const globalDirs = homes.map((home) => join(home, ".omo"));
   for (const key of AGENT_DIR_ENV) {
     const value = process.env[key]?.trim();
     if (value !== undefined && value !== "") globalDirs.push(value);
