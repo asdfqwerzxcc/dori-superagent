@@ -7,67 +7,102 @@ import { SCREEN_LINES } from "./runtime/screen.ts";
 import type { Lane } from "./store-types.ts";
 import { printable } from "./unit-placement.ts";
 
-export type PaneFailure = { readonly kind: "provider_error" | "permission_error"; readonly text: string };
+export type LaneFailureKind = "provider_error" | "permission_error";
+export type PaneFailure = { readonly kind: LaneFailureKind; readonly text: string };
 
 const TAIL_LINES = 12;
 const MAX_LINE = 200;
-const BARE_STATUS = /^(?:failed|error)\s*[·•]\s*(?:provider|permission)_error$/i;
-const SIGNAL = /permission_error|provider_error|\bwindow has ended\b|\b403\b/i;
+const FOOTER = /^(?:failed|error)\s*[·•]\s*(provider|permission)_error$/i;
+const PROVIDER_SIGNAL = /provider_error|\bwindow has ended\b/i;
+const PERMISSION_SIGNAL = /permission_error/i;
+const HTTP_403 = [
+  /\bHTTP(?:\/[\d.]+)?\s+403\b/i,
+  /\b403\s+(?:Forbidden|Unauthorized|Too Many Requests)\b/i,
+  /\b(?:error|status|status_code|code|response)\b[^0-9\n]{0,4}403\b/i,
+  /^403\s*[:·-]/,
+];
 
-const classify = (line: string): PaneFailure["kind"] =>
-  /permission_error/i.test(line) ? "permission_error" : "provider_error";
+const isSignal = (line: string): boolean =>
+  PROVIDER_SIGNAL.test(line) || PERMISSION_SIGNAL.test(line) || HTTP_403.some((pattern) => pattern.test(line));
 
-/** The last pane output line that names a provider failure, collapsed to `provider_error: <line>`. */
+const classify = (line: string): LaneFailureKind =>
+  PERMISSION_SIGNAL.test(line) ? "permission_error" : "provider_error";
+
+const footerKind = (footer: string): LaneFailureKind =>
+  (FOOTER.exec(footer)?.[1] ?? "").toLowerCase() === "permission" ? "permission_error" : "provider_error";
+
+const clip = (line: string): string => (line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line);
+
+/**
+ * The latest pane output line that names a provider failure, collapsed to `<kind>: <line>`. A bare
+ * `failed · <kind>_error` footer decides the kind; a message line of the same kind above it is kept as the text.
+ * A bare 403 needs HTTP/error context so line numbers and test counts never read as a provider failure.
+ */
 export function paneFailure(screen: string): PaneFailure | undefined {
   const lines = outputRegion(screen)
     .split("\n")
     .map((line) => printable(line).replace(/\s+/g, " ").trim())
     .filter((line) => line !== "");
-  const matches = lines.slice(-TAIL_LINES).filter((line) => SIGNAL.test(line));
-  const chosen = matches.findLast((line) => !BARE_STATUS.test(line)) ?? matches.at(-1);
+  const tail = lines.slice(-TAIL_LINES);
+  const footer = tail.findLast((line) => FOOTER.test(line));
+  const matches = tail.filter((line) => line !== footer && isSignal(line));
+  if (footer !== undefined) {
+    const kind = footerKind(footer);
+    const chosen = matches.findLast((line) => classify(line) === kind) ?? footer;
+    return { kind, text: `${kind}: ${clip(chosen)}` };
+  }
+  const chosen = matches.at(-1);
   if (chosen === undefined) return undefined;
   const kind = classify(chosen);
-  const line = chosen.length > MAX_LINE ? `${chosen.slice(0, MAX_LINE - 1)}…` : chosen;
-  return { kind, text: `${kind}: ${line}` };
+  return { kind, text: `${kind}: ${clip(chosen)}` };
 }
 
-async function readPaneFailure(d: Deps, lane: Lane): Promise<PaneFailure | undefined> {
+type PaneRead =
+  | { readonly state: "failure"; readonly failure: PaneFailure }
+  | { readonly state: "none" }
+  | { readonly state: "unreadable" };
+
+async function readPaneFailure(d: Deps, lane: Lane): Promise<PaneRead> {
   try {
-    return paneFailure(await d.runtimes.for(lane.sessionRef).read(lane.sessionRef, SCREEN_LINES));
+    const screen = await d.runtimes.for(lane.sessionRef).read(lane.sessionRef, SCREEN_LINES);
+    if (typeof screen !== "string") return { state: "unreadable" };
+    const failure = paneFailure(screen);
+    return failure === undefined ? { state: "none" } : { state: "failure", failure };
   } catch {
-    return undefined;
+    return { state: "unreadable" };
   }
 }
 
 /**
  * A lane recorded `waiting` whose pane's last output names a provider failure is failed, not idle-waiting: the lead is
  * told once per distinct failure with that one-line signal, the lane record keeps a `note` for dori status, and the
- * lane is not nudged or escalated. True means this pass handled the lane (failed, or it moved on during the read);
- * false leaves it on the ordinary waiting path.
+ * lane is not nudged or escalated. The record is re-read after the pane read and saved only when the whole snapshot is
+ * unchanged, so a concurrent update is never overwritten. An unreadable pane keeps an already recorded failure and
+ * still skips the lane; true means this pass handled the lane, false leaves it on the ordinary waiting path.
  */
 export async function reportWaitingFailure(d: Deps, lane: Lane, events: DutyEvent[], now: number): Promise<boolean> {
-  const failure = await readPaneFailure(d, lane);
+  const read = await readPaneFailure(d, lane);
   const current = d.store.lane(lane.key);
-  if (
-    current === undefined ||
-    current.status !== "waiting" ||
-    current.migration === true ||
-    current.sessionRef.id !== lane.sessionRef.id ||
-    current.lastActivityAt !== lane.lastActivityAt
-  )
+  if (current === undefined || current.status !== "waiting" || JSON.stringify(current) !== JSON.stringify(lane))
     return true;
-  if (failure === undefined) {
-    if (lane.failure !== undefined) {
+  if (read.state === "unreadable") return current.failure !== undefined;
+  if (read.state === "none") {
+    if (current.failure !== undefined) {
+      delete current.failure;
       delete lane.failure;
-      d.store.saveLane(lane);
+      d.store.saveLane(current);
     }
     return false;
   }
-  if (lane.failure?.text === failure.text) return true;
-  lane.failure = { at: now, text: failure.text };
-  lane.log.push({ at: now, kind: "note", text: failure.text });
-  d.store.saveLane(lane);
-  await tellLead(d, `[FAILED ${lane.key}] ${refText(lane.sessionRef)} is failed, not waiting: ${failure.text}`, "duty");
-  events.push({ lane: lane.key, action: "failed", detail: failure.text });
+  if (current.failure?.text === read.failure.text) return true;
+  current.failure = { at: now, text: read.failure.text };
+  current.log.push({ at: now, kind: "note", text: read.failure.text });
+  d.store.saveLane(current);
+  await tellLead(
+    d,
+    `[FAILED ${current.key}] ${refText(current.sessionRef)} is failed, not waiting: ${read.failure.text}`,
+    "duty",
+  );
+  events.push({ lane: current.key, action: "failed", detail: read.failure.text });
   return true;
 }
