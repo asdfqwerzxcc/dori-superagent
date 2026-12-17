@@ -34,6 +34,7 @@ export async function report(
     else if (lane.demotedAt !== undefined) lane.status = "working";
   }
   delete lane.demotedAt;
+  delete lane.failure;
   d.store.saveLane(lane);
   void runHook(d, "onReport", { key, text, evidence: "" });
   return settled(tellLead(d, `[REPORT ${key}${reopened && status === "waiting" ? " WAITING" : ""}] ${text}`, key));

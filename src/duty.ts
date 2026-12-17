@@ -3,6 +3,7 @@ import { type Deps, prompt } from "./harness.ts";
 import { runHook } from "./hooks.ts";
 import { flushInbox, sendOrThrow, tellLead } from "./inbox.ts";
 import { settleWorking } from "./lane-settle.ts";
+import { reportWaitingFailure } from "./lane-failure.ts";
 import { recordTranscript } from "./lane-transcript.ts";
 import { checkWedge, processSource } from "./lane-wedge.ts";
 import { WORKING_STALE_MS, watched } from "./lane-watch.ts";
@@ -106,6 +107,7 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
         delete lane.blockedAlerted;
         d.store.saveLane(lane);
       }
+      if (lane.status === "waiting" && (await reportWaitingFailure(d, lane, events, now))) continue;
       // A pane resting in blocked/error wants a person. Nothing is typed into it, so nothing would ever move it;
       // the lead hears about it once per stall, after STUCK_MINUTES, and never for a lane that already said WAITING.
       // Checked before the inactivity demotion: a pane that cannot take input is a stall, not a silent lane.
