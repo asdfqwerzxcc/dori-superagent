@@ -17,6 +17,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "review",
   "merge",
   "done",
+  "recover",
   "worktrees",
   "cleanup",
   "sweep",

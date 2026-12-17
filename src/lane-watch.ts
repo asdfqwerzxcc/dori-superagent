@@ -95,17 +95,21 @@ export function checkoutStamp(root: string | undefined): string | undefined {
   return files === 0 ? undefined : `${files}:${Math.round(newest)}`;
 }
 
+/** The digest of the pane's output region; undefined when the pane cannot be read (doubt, not silence). */
+export async function readPaneDigest(d: Deps, lane: Lane): Promise<string | undefined> {
+  try {
+    return digest(outputRegion(await d.runtimes.for(lane.sessionRef).read(lane.sessionRef, SCREEN_LINES)));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * An unreadable screen contributes no signal: doubt never counts as silence. A lane on another machine has no local
  * checkout to stamp, so its file evidence is read there over hc; an unreachable machine is no evidence either.
  */
 export async function observe(d: Deps, lane: Lane): Promise<Seen> {
-  let screen: string | undefined;
-  try {
-    screen = digest(outputRegion(await d.runtimes.for(lane.sessionRef).read(lane.sessionRef, SCREEN_LINES)));
-  } catch {
-    screen = undefined;
-  }
+  const screen = await readPaneDigest(d, lane);
   const files =
     lane.machine === undefined
       ? checkoutStamp(lane.worktree)

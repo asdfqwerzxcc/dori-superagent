@@ -6,6 +6,7 @@ import { failureDetail } from "./delivery.ts";
 import type { DutyEvent } from "./duty.ts";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
+import { type ProcessSource, checkWedge } from "./lane-wedge.ts";
 import { lostAt } from "./lane-watch.ts";
 import { refText } from "./refs.ts";
 import type { Lane } from "./store-types.ts";
@@ -56,15 +57,20 @@ async function remindLost(d: Deps, listed: Lane): Promise<boolean> {
 }
 
 /** Reports each READY lane whose pane is gone once, leaving the lane ready so the landing it recorded still counts. */
-export async function checkReadyPanes(d: Deps, events: DutyEvent[]): Promise<void> {
+export async function checkReadyPanes(d: Deps, events: DutyEvent[], procs: ProcessSource): Promise<void> {
   for (const listed of d.store.lanes()) {
     if (listed.status !== "ready" || listed.migration === true) continue;
     try {
       const lane = d.store.lane(listed.key);
       if (lane === undefined || lane.status !== "ready" || lane.migration === true) continue;
       if (lane.log.some((e) => e.kind === "lost-after-ready")) continue;
-      const { status: st } = await d.runtimes.for(lane.sessionRef).probe(lane.sessionRef);
-      if (st !== "gone") continue;
+      const probe = await d.runtimes.for(lane.sessionRef).probe(lane.sessionRef);
+      if (probe.status === "working") {
+        const wedge = await checkWedge(d, lane, probe, d.now(), procs);
+        if (wedge.event) events.push(wedge.event);
+        continue;
+      }
+      if (probe.status !== "gone") continue;
       const reread = d.store.lane(lane.key);
       if (reread === undefined || reread.status !== "ready" || reread.sessionRef.id !== lane.sessionRef.id) continue;
       reread.log.push({ at: d.now(), kind: "lost-after-ready", text: "pane disappeared after READY; lane left ready" });

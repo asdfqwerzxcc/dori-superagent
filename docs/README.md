@@ -9,6 +9,7 @@
 | [workflow.md](workflow.md) | 구현 | 표준 워크플로우: 레인 → 리뷰 영수증 → PR → CI → 머지. 기본은 레인 게이트 |
 | [ops-protocol.md](ops-protocol.md) | 구현 | 브랜치 이름, 이슈 묶음 규칙, PR 템플릿, `dori labels`/`dori stale` |
 | [lane-isolation.md](lane-isolation.md) | 구현 | 레인별 워크트리 격리 |
+| [session-wedge.md](session-wedge.md) | 구현 | 레인 세션 교착 판별 신호(`[WEDGED]`)와 자동 복구(`dori recover`) |
 | [hourly-loop.md](hourly-loop.md) | 구현 | 시간당 루프: 백로그 시작·동기화·질문 |
 | [supervision.md](supervision.md) | 구현 | supervisor·watchdog·플러그인 상주 구조 |
 | [review.md](review.md) | 구현 | 리뷰 게이트와 영수증 |

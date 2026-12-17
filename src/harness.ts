@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { shq } from "./delivery.ts";
 import { memFreeMb, memFreePct } from "./host.ts";
 import type { GhostIO } from "./ghost-judge.ts";
+import { defaultOmoSessions } from "./lane-transcript.ts";
+import { listAllProcesses, type Proc } from "./lead-process-list.ts";
 import { type Exec, spawnExec } from "./runtime/exec.ts";
 import { HcRuntime } from "./runtime/hc/index.ts";
 import { OmoHostRuntime } from "./runtime/omo-host/index.ts";
@@ -42,6 +44,10 @@ export type Deps = {
   ) => Promise<SupervisedState>;
   /** The OS facts `dori sweep` judges ghost shells by; a fake Deps replaces them so a test never reads or kills a host process. */
   readonly ghostIO?: Partial<GhostIO>;
+  /** OS processes with command lines for the wedge child-process check; default reads the real process table. */
+  readonly processes?: () => Promise<readonly Proc[] | undefined>;
+  /** Directory holding omo session transcripts (`<project>/*.jsonl`); default ~/.omo/agent/sessions. */
+  readonly omoSessions?: string;
 };
 
 /** The runtime is chosen on first use, so commands that open or reach no session work without one installed. */
@@ -80,6 +86,8 @@ export const defaultDeps = (): Deps => {
     doriCmd: process.env["DORI_CMD"] ?? `DORI_HOME=${shq(home)} bun ${shq(CLI)}`,
     host: () => ({ load1: loadavg()[0] ?? 0, cores: cpus().length, memFreePct: memFreePct(), memFreeMb: memFreeMb() }),
     usage: new Telemetry(home),
+    processes: () => listAllProcesses(spawnExec),
+    omoSessions: defaultOmoSessions(),
     supervise: (homePath, opts) =>
       superviseHome(homePath, {
         startMissing: opts?.startMissing ?? false,

@@ -14,7 +14,13 @@ import type { Lane } from "./store-types.ts";
  * or an unreadable pane over a file stamp that stopped moving (a static stamp is not progress). One blind for a whole
  * stale window is a ghost a person has to look at, so the lead hears about it once.
  */
-export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, now: number): Promise<boolean> {
+export async function settleWorking(
+  d: Deps,
+  lane: Lane,
+  paneWorking: boolean,
+  now: number,
+  turn?: number,
+): Promise<boolean> {
   const seen = await observe(d, lane);
   // The read is async: a report, a READY or a migration may have landed meanwhile, and must not be overwritten.
   const current = d.store.lane(lane.key);
@@ -28,6 +34,14 @@ export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, n
   )
     return false;
   const next = nextWatch(current, seen, now);
+  let wedgeChanged = false;
+  if (seen.screen !== undefined) {
+    const prev = current.wedge;
+    if (prev === undefined || prev.screen !== seen.screen || prev.turn !== turn) {
+      current.wedge = { movedAt: now, screen: seen.screen, ...(turn === undefined ? {} : { turn }) };
+      wedgeChanged = true;
+    }
+  }
   // The stamp may be readable and still: under an unreadable pane that is no evidence of progress, so it opens the blind
   // clock at the last movement rather than at the first blind pass.
   const blind = seen.paneUnreadable === true && (next === undefined || !next.moved);
@@ -70,7 +84,10 @@ export async function settleWorking(d: Deps, lane: Lane, paneWorking: boolean, n
   }
   // No move, and no readable pane behind the file stamp: the pass has no evidence of stillness, so it stays a hint.
   if (seen.paneUnreadable === true) return false;
-  if (now - Math.max(next.watch.at, current.lastActivityAt) < WORKING_STALE_MS) return false;
+  if (now - Math.max(next.watch.at, current.lastActivityAt) < WORKING_STALE_MS) {
+    if (wedgeChanged) d.store.saveLane(current);
+    return false;
+  }
   current.status = "waiting";
   current.demotedAt = now;
   delete current.watch;

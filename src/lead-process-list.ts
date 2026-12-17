@@ -3,10 +3,13 @@ import type { Exec } from "./runtime/exec.ts";
 /** A process with the command line the lead-stack matcher needs (pid, command, optional parent). */
 export type Proc = { readonly pid: number; readonly command: string; readonly parent?: number };
 
-/** `ConvertTo-Json` output: one object when the OS found one process, an array otherwise. */
-export function parseCim(text: string): Proc[] {
+/** `ConvertTo-Json` output: one object when the OS found one process, an array otherwise; unparseable output is `undefined`. */
+export function parseCim(text: string): Proc[] | undefined {
   try {
-    const parsed = JSON.parse(text.trim() || "[]") as unknown;
+    const trimmed = text.trim();
+    if (trimmed === "") return undefined;
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed === null || typeof parsed !== "object") return undefined;
     const rows = Array.isArray(parsed) ? parsed : [parsed];
     return rows.flatMap((row) => {
       const r = (row ?? {}) as { ProcessId?: unknown; ParentProcessId?: unknown; CommandLine?: unknown };
@@ -22,7 +25,7 @@ export function parseCim(text: string): Proc[] {
       ];
     });
   } catch {
-    return [];
+    return undefined;
   }
 }
 
