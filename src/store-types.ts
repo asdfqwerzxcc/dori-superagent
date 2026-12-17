@@ -45,6 +45,8 @@ export type Lane = {
   /** A pane stuck in `blocked` or `error`: when that stall was first seen, and whether the lead has been told. */
   blockedSince?: number;
   blockedAlerted?: boolean;
+  /** The provider failure the duty loop read off a waiting lane's pane, with the one-line signal it reported. */
+  failure?: { at: number; text: string };
   final?: { text: string; evidence: string[]; at: number };
   /** The last pane output and checkout signature the duty loop saw, for demoting a stale `working` record. */
   watch?: LaneWatch;
@@ -66,6 +68,7 @@ export type Lane = {
       | "ready"
       | "nudge"
       | "stuck"
+      | "note"
       | "demoted"
       | "wedged"
       | "done"
