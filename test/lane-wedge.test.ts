@@ -3,7 +3,7 @@ import { WEDGE_SILENT_MS, judgeWedge, worktreeChildren } from "../src/lane-wedge
 import { defaultDeps } from "../src/harness.ts";
 import { laneTranscript } from "../src/lane-transcript.ts";
 import { projectDirName } from "../src/lead-swap-target.ts";
-import type { Proc } from "../src/lead-process-list.ts";
+import { parseCim, type Proc } from "../src/lead-process-list.ts";
 import type { Probe } from "../src/runtime/types.ts";
 import type { Lane } from "../src/store-types.ts";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -95,6 +95,14 @@ describe("worktree child processes", () => {
     expect(worktreeChildren(undefined, probe()).ok).toBe(false);
     const bare: Probe = { status: "working", shellInFront: false };
     expect(worktreeChildren(table, bare).ok).toBe(false);
+  });
+
+  test("a process table that lacks the pane root process, or failed to parse, is doubt", () => {
+    const partial: Proc[] = [{ pid: 102, command: "node C:/x/omo-ai/bin/omo.js", parent: 101 }];
+    expect(worktreeChildren(partial, probe())).toEqual({ ok: false, why: "pane process not in table" });
+    const failed = parseCim("not json");
+    expect(failed).toBeUndefined();
+    expect(worktreeChildren(failed, probe()).ok).toBe(false);
   });
 });
 

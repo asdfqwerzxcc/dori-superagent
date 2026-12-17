@@ -12,12 +12,12 @@
 | --- | --- | --- |
 | (a) 트랜스크립트 무기록 | 레인 레코드의 `lastTranscriptAt`(mtime)이 `WEDGE_SILENT_MS`보다 오래됨 | 트랜스크립트 파일을 못 찾으면 교착 판정 없음 |
 | (b) 워크트리 자식 프로세스 없음 | 팬 foreground/agent 프로세스 아래의 **비에이전트** 자손 프로세스가 0개 (`worktreeChildren`) | 프로세스 표를 못 읽으면 의심(doubt), 교착 판정 없음 |
-| (c) 팬 turn 상태 정지 | `probe.status === "working"`이고 화면 출력 영역 다이제스트(런타임이 보고하면 `probe.turn`도)가 `WEDGE_SILENT_MS` 동안 변하지 않음 | 화면을 못 읽거나 turn을 못 보면 의심, 교착 판정 없음 |
+| (c) 팬 turn 상태 정지 | `probe.status === "working"`이고 화면 출력 영역 다이제스트가 `WEDGE_SILENT_MS` 동안 변하지 않음. `probe.turn`을 보고하는 런타임(hc)은 turn 값도 같은 동안 유지되어야 하고, `herdr`는 turn을 제공하지 않으므로 화면 다이제스트만으로 판정 | 화면을 못 읽으면 의심, 교착 판정 없음 |
 
-- 트랜스크립트는 `~/.omo/agent/sessions/<project>/*.jsonl` 중 헤더의 `cwd`가 레인의 체크아웃과 같고 첫 사용자
-  메시지에 그 레인의 kickoff(`Your lane key is <key>`)가 있는 가장 최근 파일이다(`src/lane-transcript.ts`).
+- 트랜스크립트는 `~/.omo/agent/sessions/<project>/*.jsonl` 중 헤더의 `cwd`가 레인의 체크아웃과 같고 파일 앞 64KB 안에
+  그 레인의 kickoff(`Your lane key is <key>`와 키 경계 문자)가 있는 가장 최근 파일이다(`src/lane-transcript.ts`).
   레인 레코드에 `transcriptPath`, `lastTranscriptAt`을 남긴다.
-- `src/lane-wedge.ts`의 `judgeWedge`는 화면/턴이 바뀌면 `lane.wedge.movedAt`을 다시 찍어 동결 시계를 초기화하고,
+- `src/lane-wedge.ts`의 `judgeWedge`는 화면이 바뀌거나(`hc`는 turn도) 바뀌면 `lane.wedge.movedAt`을 다시 찍어 동결 시계를 초기화하고,
   조건이 하나라도 깨지면 `wedge.alertedAt`을 지운다.
 - `duty`는 (1) working에서 5분 정지해 `waiting`으로 강등된 레인(`demotedAt` 있음), (2) 스스로 WAITING을 보고했다가
   `probe.status === "working"`으로 돌아온 레인, (3) follow-up 턴이 도는 `ready` 레인이
@@ -66,7 +66,7 @@
 
 - 팬 리페인트만 멈춤: 화면 다이제스트는 고정인데 트랜스크립트 mtime이 전진 → 루프는 살아 있음. 교착 아님.
 - 에이전트 루프 정지: 트랜스크립트 mtime이 멈춤(또는 새 턴 기록 없음) + 비에이전트 자식 프로세스 없음 + 팬
-  화면/turn 고정 → 교착 신호 성립.
+  화면 다이제스트(및 hc의 `probe.turn`) 고정 → 교착 신호 성립.
 - 정상적인 긴 eval: 트랜스크립트는 eval 결과가 나올 때까지 조용할 수 있지만, (b) 자식 프로세스가 있거나
   (c) 타이머/출력이 계속 그려지므로 교착이 아니다.
 

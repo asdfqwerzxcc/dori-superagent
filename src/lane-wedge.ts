@@ -42,6 +42,7 @@ export function worktreeChildren(procs: readonly Proc[] | undefined, probe: Prob
   if (procs === undefined) return { ok: false, why: "process table unreadable" };
   const root = probe.foreground?.[0]?.pid ?? probe.rootPid;
   if (root === undefined) return { ok: false, why: "pane process id unreadable" };
+  if (!procs.some((proc) => proc.pid === root)) return { ok: false, why: "pane process not in table" };
   const kids = new Map<number, Proc[]>();
   for (const proc of procs) {
     if (proc.parent === undefined) continue;
@@ -139,6 +140,7 @@ export async function checkWedge(
     (current.status !== "working" && current.status !== "waiting" && current.status !== "ready")
   )
     return { wedged: false, alert: false };
+  const snapshot = JSON.stringify(current);
   const transcriptChanged = recordTranscript(d, current);
   const prev = current.wedge;
   const silence = current.lastTranscriptAt === undefined ? undefined : now - current.lastTranscriptAt;
@@ -151,7 +153,11 @@ export async function checkWedge(
   const candidate = probe.status === "working" && silence !== undefined && silence >= WEDGE_SILENT_MS && frozen;
   let children: number | undefined;
   if (candidate) {
-    const check = worktreeChildren(await procs(), probe);
+    const table = await procs();
+    const fresh = d.store.lane(lane.key);
+    // Any concurrent write to the lane record during the process-table await makes this tick's snapshot stale.
+    if (fresh === undefined || JSON.stringify(fresh) !== snapshot) return { wedged: false, alert: false };
+    const check = worktreeChildren(table, probe);
     children = check.ok ? check.children.length : undefined;
   }
   const decision = judgeWedge(prev, {

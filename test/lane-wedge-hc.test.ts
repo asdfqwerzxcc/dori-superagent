@@ -164,4 +164,47 @@ describe("duty wedge detection on hc lanes (pane turn token)", () => {
     expect(after.wedge?.alertedAt).toBeUndefined();
     expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-migrate-race]"))).toEqual([]);
   });
+
+  test("a lane record updated while awaiting the process table is not overwritten", async () => {
+    const { w, d, lead, brief } = setup({ runtime: "hc" });
+    const lane = await startLane(d, "hc-procs-race", brief, { group: "g1" });
+    const term = w.hc.terminals.get(lane.sessionRef.id)!;
+    term.status = { state: "working", app: "omo" };
+    term.turn = 2;
+    term.foreground = { name: "omo.exe", argv: ["omo.exe"], pid: 4242 };
+    term.screen = omoScreen("Running eval (33s • esc to interrupt)");
+    transcript(d, lane, lane.createdAt);
+    w.processes = async () => agentTree;
+    const probe = await d.runtimes.for(lane.sessionRef).probe(lane.sessionRef);
+    const table = async () => w.processes?.();
+    expect((await checkWedge(d, lane, probe, lane.createdAt, table)).wedged).toBe(false);
+    const concurrentAt = lane.createdAt + 60_000;
+    const racing: typeof table = async () => {
+      const current = d.store.lane(lane.key)!;
+      d.store.saveLane({
+        ...current,
+        status: "ready",
+        final: { text: "finished while wedge checked", evidence: ["file://brief.md"], at: concurrentAt },
+        migration: true,
+        log: [...current.log, { at: concurrentAt, kind: "report", text: "concurrent report" }],
+      });
+      return w.processes?.();
+    };
+
+    const raced = await checkWedge(d, lane, probe, lane.createdAt + WEDGE_SILENT_MS, racing);
+
+    expect(raced).toEqual({ wedged: false, alert: false });
+    const after = d.store.lane(lane.key)!;
+    expect(after.status).toBe("ready");
+    expect(after.final).toEqual({
+      text: "finished while wedge checked",
+      evidence: ["file://brief.md"],
+      at: concurrentAt,
+    });
+    expect(after.migration).toBe(true);
+    expect(after.log.at(-1)).toEqual({ at: concurrentAt, kind: "report", text: "concurrent report" });
+    expect(after.wedge?.alertedAt).toBeUndefined();
+    expect(after.log.some((e) => e.kind === "wedged")).toBe(false);
+    expect(lead.received.filter((m) => m.startsWith("[WEDGED hc-procs-race]"))).toEqual([]);
+  });
 });

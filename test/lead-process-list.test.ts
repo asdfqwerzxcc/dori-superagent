@@ -22,7 +22,8 @@ describe("the lead-only process list", () => {
         ]),
       ),
     ).toHaveLength(2);
-    expect(parseCim("not json")).toEqual([]);
+    expect(parseCim("not json")).toBeUndefined();
+    expect(parseCim("null")).toBeUndefined();
     expect(parsePs("  10  5 bun a.ts\n  11 bun b.ts\n")).toEqual([
       { pid: 10, command: "bun a.ts", parent: 5 },
       { pid: 11, command: "bun b.ts" },
