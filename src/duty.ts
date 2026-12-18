@@ -14,7 +14,7 @@ import { drainReviewQueue } from "./review-queue.ts";
 import { drainReviewRuns } from "./review-drain.ts";
 import { collectRemoteReports } from "./remote-report.ts";
 import { checkReadyPanes, remindLostLanes } from "./duty-unwatched.ts";
-import { runDutyCleanup } from "./duty-cleanup.ts";
+import { runDutyMaintenance } from "./duty-sweep.ts";
 
 export const NUDGE_MINUTES = [10, 20, 40] as const;
 
@@ -198,11 +198,9 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
     events.push({ action: "review-queue-failed", detail: failureDetail(e) });
   }
   try {
-    const cleaned = runDutyCleanup(d);
-    if (cleaned !== undefined) events.push(cleaned);
+    events.push(...(await runDutyMaintenance(d)));
   } catch (e) {
-    // A scratch that cannot be swept must not end the loop either; the next day's pass retries it.
-    events.push({ action: "cleanup-failed", detail: failureDetail(e) });
+    events.push({ action: "duty-sweep-failed", detail: failureDetail(e) });
   }
   d.usage.touch();
   d.usage.duty({
