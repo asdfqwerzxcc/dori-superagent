@@ -54,8 +54,15 @@ export class World {
   ];
   /** The provider the probe takes; it reads `tree` at call time, so a test can switch it inside one case. */
   treeProvider = async (): Promise<readonly ProcNode[] | undefined> => this.tree;
-  /** The OS facts a ghost-shell sweep reads; unset, a sweep would touch this host's real process table. */
-  ghost: Partial<import("../src/ghost-judge.ts").GhostIO> = {};
+  /** The OS facts a ghost-shell sweep reads; a safe empty host unless a test supplies its own. */
+  ghost: Partial<import("../src/ghost-judge.ts").GhostIO> = {
+    tree: async () => [],
+    startedAt: () => null,
+    alive: () => true,
+    kill: () => {
+      throw new Error("unexpected ghost kill in test");
+    },
+  };
   /** The waits a `dori up` revive asked for, so a test can prove the second snapshot was taken. */
   sleeps: number[] = [];
   /** Called inside the fake sleep: a test changes the world between the first snapshot and the confirming one. */

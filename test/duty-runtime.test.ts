@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { dutyTick } from "../src/duty.ts";
+import { SWEEP_MARKER } from "../src/duty-sweep.ts";
 import type { SessionRef } from "../src/runtime/types.ts";
 import type { Lane } from "../src/store-types.ts";
 import { terminal } from "./fake-hc.ts";
 import { World, href } from "./fake.ts";
 
 const REF: SessionRef = { runtime: "hc", id: "t1", group: "g" };
+const freshSweep = (root: string, clock: number): void => {
+  const marker = join(root, SWEEP_MARKER);
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, JSON.stringify({ last: clock }));
+};
+
 const lane = (over: Partial<Lane> = {}): Lane => ({
   key: "hc-lane",
   sessionRef: REF,
@@ -59,6 +68,7 @@ describe("the duty pass on hc lanes", () => {
     const d = w.deps({ runtime: "hc" });
     d.store.saveLane(lane({ migration: true }));
     w.clock = 60 * 60_000;
+    freshSweep(d.store.root, w.clock);
     expect(await dutyTick(d)).toEqual([]);
     expect(d.store.lane("hc-lane")).toMatchObject({ status: "working", nudges: 0, lastActivityAt: 0 });
     expect(w.hc.calls).toEqual([]);
@@ -68,6 +78,7 @@ describe("the duty pass on hc lanes", () => {
     const w = new World();
     const d = w.deps({ runtime: "hc" });
     d.store.saveLane(lane());
+    freshSweep(d.store.root, w.clock);
     const exec = w.hc.exec;
     w.hc.terminals.set("t1", terminal({ state: "finished" }));
     Object.defineProperty(w.hc, "exec", {

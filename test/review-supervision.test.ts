@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { main } from "../src/cli.ts";
 import { dutyTick } from "../src/duty.ts";
+import { SWEEP_MARKER } from "../src/duty-sweep.ts";
 import type { Deps } from "../src/harness.ts";
 import { HOUR } from "../src/loop.ts";
 import { HOSTNAME, processStartTime } from "../src/process-identity.ts";
@@ -183,6 +185,9 @@ describe("background review supervision", () => {
       host: HOSTNAME,
       startTime: processStartTime(process.pid),
     });
+    const marker = join(d.store.root, SWEEP_MARKER);
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, JSON.stringify({ last: d.now() }));
     const before = w.calls.length;
     const events = await dutyTick(d);
     expect(events).toContainEqual({ pr: "o/r#7", action: "review-running", detail: expect.stringContaining("0s") });
