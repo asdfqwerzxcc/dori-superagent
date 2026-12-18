@@ -185,6 +185,7 @@ describe("background review supervision", () => {
       host: HOSTNAME,
       startTime: processStartTime(process.pid),
     });
+    // The hourly sweep is unrelated to this lane test; a fresh marker keeps its hc read out of w.calls.
     const marker = join(d.store.root, SWEEP_MARKER);
     mkdirSync(dirname(marker), { recursive: true });
     writeFileSync(marker, JSON.stringify({ last: d.now() }));

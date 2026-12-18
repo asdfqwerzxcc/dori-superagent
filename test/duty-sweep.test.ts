@@ -168,6 +168,7 @@ describe("duty periodic sweep", () => {
 
     const events = await dutyTick(d);
     expect(events).toContainEqual({ pane: "w1:p1", action: "flushed" });
+    expect(events.filter((e) => e.action === "duty-sweep")).toHaveLength(1);
     expect(events).toContainEqual({
       action: "duty-sweep",
       detail: expect.stringContaining("ghosts_error="),
