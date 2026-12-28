@@ -27,7 +27,7 @@ const git = (argv: readonly string[], cwd: string = repoRoot) => run([gitBin ?? 
 
 const setupRepo = async (repo: string, ignore: string, extra: Record<string, string> = {}): Promise<void> => {
   mkdirSync(repo, { recursive: true });
-  writeFileSync(join(repo, "biome.jsonc"), readFileSync(join(repoRoot, "biome.jsonc"), "utf8"));
+  writeFileSync(join(repo, "biome.json"), "{}\n");
   writeFileSync(join(repo, "package.json"), readFileSync(join(repoRoot, "package.json"), "utf8"));
   writeFileSync(join(repo, ".gitignore"), ignore);
   writeFileSync(join(repo, "probe.ts"), PROBE);

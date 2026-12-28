@@ -213,17 +213,19 @@ describe("a plugin child that loses the lock", () => {
     const home = homeWithState();
     mkdirSync(contendersDir(home), { recursive: true });
     holdLock(home);
-    let child: ReturnType<typeof Bun.spawn> | undefined;
+    const childRef: { child?: ReturnType<typeof Bun.spawn> } = {};
     const appeared = Promise.withResolvers<void>();
     const watcher = watch(contendersDir(home), (_event, file) => {
-      if (child !== undefined && String(file) === `${child.pid}.json`) appeared.resolve();
+      const current = childRef.child;
+      if (current !== undefined && String(file) === `${current.pid}.json`) appeared.resolve();
     });
-    child = Bun.spawn([process.execPath, join(root, "src", "plugins", "run.ts"), "ensure-up"], {
+    const child = Bun.spawn([process.execPath, join(root, "src", "plugins", "run.ts"), "ensure-up"], {
       cwd: root,
       env: { ...process.env, DORI_HOME: home },
       stdio: ["ignore", "ignore", "ignore"],
       windowsHide: true,
     });
+    childRef.child = child;
     try {
       await appeared.promise;
       const stored = JSON.parse(readFileSync(contenderPath(home, child.pid), "utf8")) as {

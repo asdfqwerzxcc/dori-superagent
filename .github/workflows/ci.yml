@@ -10,14 +10,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # This fork keeps every CI job on GitHub-hosted runners; project runners (instabox-*) are not provisioned here.
+  # scripts/check-workflow-runners.ts enforces the hosted-job reasons in scripts/workflow-runner-policy.ts.
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: skills/dori-mode/scripts
@@ -29,10 +31,10 @@ jobs:
     env:
       DORI_REQUIRE_OMO_E2E: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun add -g --trust omo-ai@5.1.135
       - run: bun test --timeout 20000 test/save-hook-workspace.e2e.test.ts test/save-hook-guards.e2e.test.ts
@@ -40,10 +42,10 @@ jobs:
   test-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: skills/dori-mode/scripts
@@ -53,10 +55,10 @@ jobs:
   e2e-herdr:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - name: Install herdr 0.9.5
         env:
@@ -81,10 +83,10 @@ jobs:
     env:
       HC_SESSION: dori-ci-${{ github.run_id }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - name: Install hc 0.1.20
         run: |

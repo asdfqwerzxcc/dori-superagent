@@ -9,10 +9,10 @@ cd skills/dori-mode/scripts
 bun install          # dev dependencies only (types, tsc)
 bun link             # puts `dori` on your PATH
 bun test             # behavior tests with fake herdr/hc/git/gh; nothing real is touched
-bunx tsc --noEmit    # typecheck
+bun run typecheck    # tsc --noEmit
 ```
 
-Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`closed` signals (npm for `published`). The `command`, `file` and `url` signals need nothing extra. The full list of signal kinds is in `sessions.md`. The host guard reads `sysctl`, `memory_pressure` and `df` on macOS; on Linux it reads `/proc/loadavg`, `/proc/meminfo` (`MemAvailable` over `MemTotal`) and `df`. Memory counts as 100% free when neither source works, and swap reads as unknown on Linux.
+Needs: Bun 1.5.0+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`closed` signals (npm for `published`). The `command`, `file` and `url` signals need nothing extra. The full list of signal kinds is in `sessions.md`. The host guard reads `sysctl`, `memory_pressure` and `df` on macOS; on Linux it reads `/proc/loadavg`, `/proc/meminfo` (`MemAvailable` over `MemTotal`) and `df`. Memory counts as 100% free when neither source works, and swap reads as unknown on Linux.
 
 ## Configuration
 
@@ -178,6 +178,8 @@ Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from t
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
 - `own-thread`: new replies in any thread the Dori posted in, tagged or not;
 - `unread`: DMs, group DMs and channels with unread mentions.
+
+With `--rest-to FILE`, stdout carries only the `unread` lines (DMs, group DMs and mention counts), and thread replies are appended to FILE for a second watcher: a watcher that batches or truncates a busy stream then never cuts a DM off behind thread chatter. The file must be writable at start; if a later write fails, those replies print on stdout instead. The file is never rotated.
 
 Messages from other people and agents with a user ID are delivered; the Dori's own user, bot and app identities and housekeeping events are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.
 

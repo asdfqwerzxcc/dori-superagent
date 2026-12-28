@@ -13,8 +13,7 @@ export const SWEEP_INTERVAL_MS = 60 * 60_000;
 type Marker = { readonly last: number };
 export type DutySweepEvent = { action: "duty-sweep"; detail: string };
 export type DutyMaintenanceEvent =
-  | DutySweepEvent
-  | { action: "cleanup" | "cleanup-failed" | "duty-sweep-failed"; detail: string };
+  DutySweepEvent | { action: "cleanup" | "cleanup-failed" | "duty-sweep-failed"; detail: string };
 
 const reasonOf = (e: unknown): string => {
   const text = e instanceof Error ? e.message : String(e);

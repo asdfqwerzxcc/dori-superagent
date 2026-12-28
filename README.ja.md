@@ -55,7 +55,7 @@ Slackでは、Doriをどう見せるかをセットアップ時に選びます�
 
 ### Dori mode、あなたが話しかけるボット
 
-herdr、Bun 1.4.5以降、git、GitHub CLIの `gh` が必要です。
+herdr、Bun 1.5.0以降、git、GitHub CLIの `gh` が必要です。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/i
 
 ### ハーネス
 
-Bun 1.4.5以降、herdr、omo、`gh`（PRのhead SHA、チェック、マージに使います）が必要です。
+Bun 1.5.0以降、herdr、omo、`gh`（PRのhead SHA、チェック、マージに使います）が必要です。
 
 ```sh
 git clone https://github.com/sisyphuslabs/dori-superagent
@@ -288,7 +288,7 @@ doriはomoと同じ方法で匿名の利用カウントを送ります。OTLP/HT
 ```sh
 bun test ./test/                                  # the harness: 386 tests across 42 files, no model calls
 cd skills/dori-mode/scripts && bun install && bun test   # Dori mode: 321 tests across 44 files
-bun run ci                                        # biome, tsc, knip, the 250-line check, both suites
+bun run ci                                        # Bun lint/fmt, tsc, knip, the 250-line check, both suites
 ```
 
 ハーネスのテストは、偽のherdr、偽のhc、偽のgh、テストが進める時計を相手に動きます。エンドツーエンドテストは、隔離したセッションで本物のherdrサーバーか本物のhcコアを起動し、omoの代わりに偽のエージェントスクリプトを使います。それぞれのバイナリがPATHになければ自分でスキップします。Dori modeのテストは偽のherdr、git、ghを相手に動き、本物には何も触れません。CIはUbuntuとmacOSで同じものを実行します。

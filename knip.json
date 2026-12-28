@@ -1,9 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "scripts/oxlint/testing.ts",
+    "scripts/oxlint/imports.ts",
+    "scripts/lint-json.config.ts",
     "skills/dori-mode/scripts/src/cli.ts",
     "src/supervisors/*.ts",
     "src/plugins/run.ts",
+    "skills/dori-mode/scripts/src/context-extension.ts",
     "test/**/*.test.ts",
     "test/fixtures/out-of-tree-*.ts",
     "test/fixtures/signal-review.ts",
@@ -21,10 +25,5 @@
     "skills/dori-mode/scripts/src/**/*.ts",
     "skills/dori-mode/scripts/test/**/*.ts"
   ],
-  "ignore": ["skills/pstack/**"],
-  "ignoreExportsUsedInFile": true,
-  "oxlint": {
-    "config": ["scripts/lint-ratchet.oxlintrc.json"]
-  },
-  "ignoreDependencies": ["oxlint"]
+  "ignoreExportsUsedInFile": true
 }

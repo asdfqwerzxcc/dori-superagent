@@ -54,7 +54,7 @@ const runAgent = async (d: Deps, a: Args): Promise<number> => {
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
   });
-  agent.server.stop(true);
+  await agent.server.stop(true);
   console.log("AGENT stopped");
   return 0;
 };

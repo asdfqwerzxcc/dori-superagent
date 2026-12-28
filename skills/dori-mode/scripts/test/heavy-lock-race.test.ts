@@ -61,7 +61,7 @@ test("takers racing one dead holder's lock never enter together", async () => {
       windowsHide: true,
     }),
   );
-  const finished = new Array<number>(WAITERS).fill(0);
+  const finished = Array.from({ length: WAITERS }, () => 0);
   let failure: string | undefined;
   const listeners = new Set<() => void>();
   const advance = () => {

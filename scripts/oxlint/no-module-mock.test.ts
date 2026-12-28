@@ -62,7 +62,7 @@ const allowed: readonly (readonly [name: string, source: string])[] = [
   ["a type-only bun:test import", 'import type { mock } from "bun:test"; declare const m: typeof mock;'],
 ];
 
-// One oxlint run for every fixture in this file; each test reads its own case's findings.
+// One bun lint run for every fixture in this file; each test reads its own case's findings.
 let results: Finding[][] = [];
 
 describe("no-module-mock through the ratchet lint configuration", () => {

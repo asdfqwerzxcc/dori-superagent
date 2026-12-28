@@ -8,11 +8,8 @@ import { tempDir } from "./temp-registry.ts";
 const repoRoot = resolve(import.meta.dir, "..");
 const gitBin = Bun.which("git");
 const binDir = join(repoRoot, "node_modules", ".bin");
-const biomeBin = [process.platform === "win32" ? "biome.exe" : "biome", "biome.exe"].find((name) =>
-  existsSync(join(binDir, name)),
-);
 const pluginPath = locatePlugin();
-const canRun = pluginPath !== undefined && gitBin !== null && biomeBin !== undefined;
+const canRun = pluginPath !== undefined && gitBin !== null;
 const required = process.env["DORI_REQUIRE_OMO_E2E"] === "1";
 
 async function run(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
@@ -30,17 +27,14 @@ const git = (argv: readonly string[], cwd = repoRoot) => run([gitBin ?? "git", .
 test.skipIf(!canRun && !required)(
   "the omo-senpi write hook formats in best-effort, stops in off, and the worktree removes without read-only files",
   async () => {
-    if (!canRun)
-      throw new Error(
-        "real omo-senpi hook e2e needs the omo plugin, git and biome (bun install; bun add -g --trust omo-ai)",
-      );
+    if (!canRun) throw new Error("real omo-senpi hook e2e needs the omo plugin and git (bun add -g --trust omo-ai)");
     const home = tempDir("dori-save-hook-home-");
     const root = join(home, "dori");
     const main = join(root, "main");
     const worktree = join(root, "worktrees", "probe");
     const probe = join(worktree, "probe.ts");
     mkdirSync(main, { recursive: true });
-    writeFileSync(join(main, "biome.jsonc"), readFileSync(join(repoRoot, "biome.jsonc"), "utf8"));
+    writeFileSync(join(main, "biome.json"), "{}\n");
     writeFileSync(join(main, "package.json"), readFileSync(join(repoRoot, "package.json"), "utf8"));
     writeFileSync(join(main, ".gitignore"), "node_modules/\n.omo/\n");
     writeFileSync(join(main, "probe.ts"), PROBE);
@@ -49,7 +43,7 @@ test.skipIf(!canRun && !required)(
     expect((await git(["-C", main, "config", "user.email", "test@example.invalid"])).code).toBe(0);
     expect((await git(["-C", main, "config", "user.name", "Dori Test"])).code).toBe(0);
     expect((await git(["-C", main, "config", "core.autocrlf", "false"])).code).toBe(0);
-    expect((await git(["-C", main, "add", "biome.jsonc", "package.json", ".gitignore", "probe.ts"])).code).toBe(0);
+    expect((await git(["-C", main, "add", "biome.json", "package.json", ".gitignore", "probe.ts"])).code).toBe(0);
     expect((await git(["-C", main, "commit", "-m", "base"])).code).toBe(0);
     const added = await git(["-C", main, "worktree", "add", "-b", "lane/probe", worktree, "HEAD"]);
     expect(added.code).toBe(0);

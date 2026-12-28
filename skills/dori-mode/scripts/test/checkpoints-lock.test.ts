@@ -7,13 +7,13 @@ import { LOCK_STALE_MS } from "../src/checkpoint-lock.ts";
 import { Checkpoints, type CheckpointInput } from "../src/checkpoints.ts";
 import { withState } from "./fakes.ts";
 
-// A separate process takes the journal lock through the real code, says LOCKED, and holds it until stdin gets a line.
+// A separate process takes the journal lock through the real code, says LOCKED, and holds it until the parent closes stdin.
 const holder = (dir: string) => {
   const source = join(import.meta.dir, "..", "src", "checkpoints.ts");
   const script = `import { Checkpoints } from ${JSON.stringify(source)};
     const release = new Checkpoints(${JSON.stringify(dir)}).lock("demo-lane", Date.now());
     console.log("LOCKED");
-    for await (const _ of console) break;
+    await Bun.stdin.text();
     release();`;
   const proc = Bun.spawn([process.execPath, "-e", script], {
     windowsHide: true,
@@ -56,7 +56,6 @@ describe("checkpoints", () => {
       const before = readFileSync(journal.path("demo-lane"), "utf8");
       expect(() => journal.write("demo-lane", next, Date.now())).toThrow(`writer locked: demo-lane (pid ${proc.pid}`);
       expect(readFileSync(journal.path("demo-lane"), "utf8")).toBe(before);
-      proc.stdin.write("release\n");
       await proc.stdin.end();
       expect(await proc.exited).toBe(0);
       journal.write("demo-lane", next, Date.now());

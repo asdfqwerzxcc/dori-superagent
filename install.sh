@@ -2,7 +2,7 @@
 # Installs Doriterm (the doriface-host service with herdr-core) when the machine has none, the dori-mode skill and the
 # `dori` CLI.
 # Usage: curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
-# Needs: git, bun 1.3+, curl. Optional env: DORI_SRC (clone dir), SKILLS_DIR (where your agent loads skills),
+# Needs: git, Bun 1.5.0+, curl. Optional env: DORI_SRC (clone dir), SKILLS_DIR (where your agent loads skills),
 # DORI_NO_PULL=1 (or true, yes: install an existing checkout as it is, without pulling),
 # DORI_NO_DORITERM=1 (or true, yes: skip Doriterm), DORITERM_INSTALL_URL (Doriterm's installer, default get.doriterm.com).
 set -euo pipefail

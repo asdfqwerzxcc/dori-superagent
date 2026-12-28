@@ -2,12 +2,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
-import { parseSync } from "oxc-parser";
-
 // The landmines testing rules in scripts/oxlint/ (each file's header names its origin and license), ratcheted per
 // file: each file's count must match the baseline exactly. A rise fails, and so does a drop until the baseline is
-// lowered in the same change, so a removed site cannot come back. Biome stays the repository's linter; oxlint runs
-// here only as the carrier for these rules, with scripts/lint-ratchet.oxlintrc.json and nothing else enabled.
+// lowered in the same change, so a removed site cannot come back. The separate Bun lint config
+// limits the baseline to the testing rules and their disable comments.
 export const RATCHET_RULES = [
   "dori-testing/no-fixed-sleep",
   "dori-testing/no-flake-masking",
@@ -17,21 +15,6 @@ export const RATCHET_RULES = [
 // A disable comment hides a finding from the linter, so it is counted as an extra value: one that
 // names one of the ratcheted rules, or a bare one that turns every rule off for its line or file.
 export const SUPPRESSION = "disable-directive";
-// A directive is a comment whose text starts with the directive word, as oxlint reads it. The
-// comments come from the parser, so a directive inside a string or template never counts.
-const DIRECTIVE = /^[\s*]*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)([\s\S]*)$/;
-const NAMES_A_RULE = /\b(?:no-fixed-sleep|no-flake-masking|no-module-mock)\b/;
-
-export const countSuppressions = (file: string, source: string): number => {
-  let count = 0;
-  for (const comment of parseSync(file, source).comments) {
-    const rest = DIRECTIVE.exec(comment.value)?.[1] ?? null;
-    if (rest === null) continue;
-    const list = rest.split("--")[0]?.trim() ?? "";
-    if (list === "" || NAMES_A_RULE.test(list)) count += 1;
-  }
-  return count;
-};
 
 export type Counts = Readonly<Record<string, Readonly<Record<string, number>>>>;
 
@@ -41,7 +24,12 @@ type Diagnostic = {
   readonly message?: string;
 };
 
-const ruleOf = (code: string): string => code.replace(/^([a-z-]+)\(([a-z-]+)\)$/, "$1/$2");
+const ruleOf = (code: string): string => {
+  const rule = code.replace(/^([a-z-]+)\(([a-z-]+)\)$/, "$1/$2");
+  if (rule === `dori-testing/${SUPPRESSION}`) return SUPPRESSION;
+  if (!RATCHET_RULES.some((name) => name === rule)) throw new Error(`Unexpected ratchet diagnostic: ${code}`);
+  return rule;
+};
 
 export const countByFile = (diagnostics: readonly (Diagnostic & { readonly code: string })[], root: string): Counts => {
   const counts: Record<string, Record<string, number>> = {};
@@ -96,76 +84,51 @@ export const ratchetedFiles = (files: readonly string[]): string[] =>
 
 const CONFIG = "scripts/lint-ratchet.oxlintrc.json";
 
-// A bun install on Windows writes the .bin shims with an .exe suffix and no extensionless entry.
-const OXLINT_BINS = ["node_modules/.bin/oxlint", "node_modules/.bin/oxlint.exe"] as const;
-export const oxlintBin = (root: string): string => {
-  for (const bin of OXLINT_BINS) {
-    const path = join(root, bin);
-    if (existsSync(path)) return path;
-  }
-  throw new Error("oxlint is not installed; run bun install");
-};
+const run = (root: string, command: string, args: readonly string[]) =>
+  spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, windowsHide: true });
 
-/**
- * oxlint loads the TS rule plugin through the host's Node. Node 23.6 strips types by default; 22.6-23.5 needs the
- * flag, and older Nodes cannot run the plugin at all (the config load then names the unknown extension).
- */
-const tsPluginNodeOptions = (): string | undefined => {
-  const version = spawnSync("node", ["--version"], { encoding: "utf8", windowsHide: true }).stdout?.trim() ?? "";
-  const m = /^v(\d+)\.(\d+)\./.exec(version);
-  if (m === null) return undefined;
-  const major = Number(m[1]);
-  const minor = Number(m[2]);
-  if (major > 23 || (major === 23 && minor >= 6)) return undefined;
-  if (major < 22 || (major === 22 && minor < 6)) return undefined;
-  return "--experimental-strip-types";
+// Exercise the same Bun executable, plugin config and JSON reporter in the gate and its rule fixtures.
+export const lintBatch = (root: string, files: readonly string[]) => {
+  const result = run(root, process.execPath, [
+    "lint",
+    "--no-script",
+    "-c",
+    CONFIG,
+    // No ignore file (.eslintignore, --ignore-path) may hide a tracked file from the count.
+    "--no-ignore",
+    // Report both the disable directive and the violation, even for file-wide disables.
+    "--no-inline-config",
+    "--format",
+    "json",
+    ...files,
+  ]);
+  if (result.error) throw result.error;
+  if (result.status !== 0 && result.status !== 1)
+    throw new Error(`bun lint failed (status ${String(result.status)}): ${result.stderr}`);
+  const parsed: { readonly diagnostics: readonly Diagnostic[]; readonly number_of_files: number } = JSON.parse(
+    result.stdout,
+  );
+  if (!Number.isInteger(parsed.number_of_files) || parsed.number_of_files < 0 || parsed.number_of_files > files.length)
+    throw new Error(`bun lint returned an invalid file count: ${parsed.number_of_files}`);
+  // --no-ignore does not reach a config's ignorePatterns.
+  return { diagnostics: parsed.diagnostics, skipped: files.length - parsed.number_of_files };
 };
-
-export const oxlintEnv = (): Record<string, string | undefined> => {
-  const options = tsPluginNodeOptions();
-  if (options === undefined) return process.env;
-  return { ...process.env, NODE_OPTIONS: [process.env["NODE_OPTIONS"], options].filter(Boolean).join(" ") };
-};
-
-const run = (root: string, command: string, args: readonly string[], env: Record<string, string | undefined>) =>
-  spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env, windowsHide: true });
 
 // A diagnostic with no rule code is a parse error: that file's findings cannot be counted. A file
-// oxlint was given but did not lint (`skipped`) cannot be counted either.
+// Bun was given but did not lint (`skipped`) cannot be counted either.
 type Lint = { readonly counts: Counts; readonly unparsed: readonly string[]; readonly skipped: number };
 
 export const lint = (root: string): Lint => {
-  const listed = run(root, "git", ["ls-files", "-z"], process.env);
+  const listed = run(root, "git", ["ls-files", "-z"]);
   if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`);
   const files = ratchetedFiles(listed.stdout.split("\0")).filter((file) => existsSync(join(root, file)));
   const diagnostics: Diagnostic[] = [];
   let skipped = 0;
   // Batches keep each argv under the OS limit.
   for (let start = 0; start < files.length; start += 2000) {
-    const batch = files.slice(start, start + 2000);
-    const result = run(
-      root,
-      oxlintBin(root),
-      [
-        "-c",
-        CONFIG,
-        // No ignore file (.eslintignore, --ignore-path) may hide a tracked file from the count:
-        // ratchetedFiles is the only exclusion.
-        "--no-ignore",
-        "--format",
-        "json",
-        ...batch,
-      ],
-      oxlintEnv(),
-    );
-    if (result.error !== undefined || (result.status !== 0 && result.status !== 1))
-      throw new Error(`oxlint failed (status ${String(result.status)}): ${result.stderr}`);
-    const parsed: { readonly diagnostics: readonly Diagnostic[]; readonly number_of_files: number } = JSON.parse(
-      result.stdout,
-    );
-    diagnostics.push(...parsed.diagnostics);
-    // --no-ignore does not reach a config's ignorePatterns, so a file oxlint skips is caught here.
-    skipped += batch.length - parsed.number_of_files;
+    const batch = lintBatch(root, files.slice(start, start + 2000));
+    diagnostics.push(...batch.diagnostics);
+    skipped += batch.skipped;
   }
   const ruled = diagnostics.flatMap((diagnostic) =>
     typeof diagnostic.code === "string" ? [{ ...diagnostic, code: diagnostic.code }] : [],
@@ -173,12 +136,7 @@ export const lint = (root: string): Lint => {
   const unparsed = diagnostics
     .filter((diagnostic) => typeof diagnostic.code !== "string")
     .map((diagnostic) => `${diagnostic.filename}: ${diagnostic.message ?? "parse error"}`);
-  const counts: Record<string, Record<string, number>> = { ...countByFile(ruled, root) };
-  for (const file of files) {
-    const count = countSuppressions(file, readFileSync(join(root, file), "utf8"));
-    if (count > 0) counts[file] = { ...counts[file], [SUPPRESSION]: count };
-  }
-  return { counts, unparsed, skipped };
+  return { counts: countByFile(ruled, root), unparsed, skipped };
 };
 
 const main = () => {
@@ -192,7 +150,7 @@ const main = () => {
   }
   if (skipped > 0) {
     console.error(
-      `lint-ratchet: oxlint skipped ${skipped} tracked file(s), so their counts would drop silently; remove the ignorePatterns entry and exclude files in ratchetedFiles instead.`,
+      `lint-ratchet: bun lint skipped ${skipped} tracked file(s), so their counts would drop silently; remove the ignorePatterns entry and exclude files in ratchetedFiles instead.`,
     );
     process.exit(1);
   }

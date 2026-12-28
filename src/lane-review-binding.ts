@@ -71,12 +71,7 @@ export type ReviewBinding =
   | {
       readonly ok: false;
       readonly reason:
-        | "no-review"
-        | "tampered-diff"
-        | "unverified-diff"
-        | "unsupported-verbatim"
-        | "whitespace-only"
-        | "other-patch";
+        "no-review" | "tampered-diff" | "unverified-diff" | "unsupported-verbatim" | "whitespace-only" | "other-patch";
       readonly tips: readonly string[];
     };
 

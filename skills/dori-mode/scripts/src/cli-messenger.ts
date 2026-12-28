@@ -1,10 +1,12 @@
+import { appendFileSync } from "node:fs";
 /** dori send, presence, inbound and transcribe: the messengers. */
 import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
+import { deliver } from "./cli-memory.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { slackIdentity } from "./messenger/slack-identity.ts";
-import { pollSlackInbound } from "./messenger/slack-inbound.ts";
+import { pollSlackInbound, writeInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { envInt, fileTgInboundStore, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -19,7 +21,9 @@ export const messengerErrors = [MessengerError, UnsafeMessageError, Transcriptio
 
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
 
-const send: Command = async ({ key, need, opt, values, config }) => {
+const send: Command = async (cli) => {
+  const { key, need, opt, values, config } = cli;
+  if (values["draft"] !== undefined && values["edit"] !== undefined) die("draft publication requires a new message");
   const platform = key ?? die("send needs slack, telegram or discord");
   const to = need("to");
   const text = need("text");
@@ -38,7 +42,7 @@ const send: Command = async ({ key, need, opt, values, config }) => {
       new ThreadLedger(`${config.stateDir}/slack-threads.json`),
     );
     if (ts !== undefined) await slack.edit(to, ts, text);
-    else console.log(`SENT ${(await slack.post(to, text, threadTs)).ts}`);
+    else await deliver(cli, async () => (await slack.post(to, text, threadTs)).ts);
   } else if (platform === "telegram") {
     // Number("telegram:-1001/42") is NaN, and the Telegram target drops a falsy threadId, so a bad --thread
     // would post to the group's General topic. A flag given empty (--thread "$UNSET") is refused too: no topic
@@ -55,13 +59,13 @@ const send: Command = async ({ key, need, opt, values, config }) => {
     const messageId = id("edit", "message");
     const tg = new Telegram(fetchHttp, realClock, token("DORI_TELEGRAM_TOKEN"));
     if (messageId !== undefined) await tg.edit(target, messageId, text);
-    else console.log(`SENT ${await tg.send(target, text)}`);
+    else await deliver(cli, () => tg.send(target, text));
   } else if (platform === "discord") {
     const messageId = present("edit");
     const thread = present("thread");
     const dc = new Discord(fetchHttp, realClock, token("DORI_DISCORD_TOKEN"));
     if (messageId !== undefined) await dc.edit(to, messageId, text);
-    else console.log(`SENT ${await dc.send(thread ?? to, text)}`);
+    else await deliver(cli, () => dc.send(thread ?? to, text));
   } else die(`unknown platform ${platform}`);
 };
 
@@ -139,7 +143,7 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
   );
 };
 
-const inbound: Command = async ({ key, loopMinutes, config }) => {
+const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
   const minutes = loopMinutes();
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
@@ -152,12 +156,20 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
     told.add(message);
   };
   const self = await slackIdentity(slack, warn);
+  const restTo = opt("rest-to");
+  if (restTo)
+    try {
+      appendFileSync(restTo, "");
+    } catch (e) {
+      die(`--rest-to ${restTo} is not writable: ${e instanceof Error ? e.message : String(e)}`);
+    }
   console.log("INBOUND_READY slack");
   await every(minutes, async () => {
-    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn }))
-      console.log(
-        `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`,
-      );
+    writeInbound(
+      await pollSlackInbound(slack, ledger, { ...self, warn }),
+      (line) => console.log(line),
+      restTo ? (text) => appendFileSync(restTo, text) : undefined,
+    );
   });
 };
 

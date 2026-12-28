@@ -36,9 +36,7 @@ export type ReviewRun = {
 
 /** What happened when a recorded reviewer was cleaned up: an unprovable marker, a kill, or a failed kill. */
 export type RunKill =
-  | { readonly state: "stale" }
-  | { readonly state: "killed" }
-  | { readonly state: "failed"; readonly why: string };
+  { readonly state: "stale" } | { readonly state: "killed" } | { readonly state: "failed"; readonly why: string };
 
 const SHA_RE = /^[0-9a-f]{7,64}$/;
 export const queueDir = (root: string): string => join(root, "state", "review-queue");

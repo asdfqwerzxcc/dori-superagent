@@ -55,7 +55,7 @@ Entrambe le installazioni mettono nel PATH un comando chiamato `dori`, quindi in
 
 ### Dori mode, il bot con cui parli
 
-Ti servono herdr, Bun 1.4.5 o successivo, git e la CLI di GitHub `gh`.
+Ti servono herdr, Bun 1.5.0 o successivo, git e la CLI di GitHub `gh`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
@@ -69,7 +69,7 @@ Il contratto operativo è [`skills/dori-mode/SKILL.md`](skills/dori-mode/SKILL.m
 
 ### L'harness
 
-Ti servono Bun 1.4.5 o successivo, herdr, omo e `gh` (per gli SHA di head delle PR, i check e il merge).
+Ti servono Bun 1.5.0 o successivo, herdr, omo e `gh` (per gli SHA di head delle PR, i check e il merge).
 
 ```sh
 git clone https://github.com/sisyphuslabs/dori-superagent
@@ -288,7 +288,7 @@ Ogni record riporta anche nome e versione del servizio, l'hash di installazione,
 ```sh
 bun test ./test/                                  # the harness: 386 tests across 42 files, no model calls
 cd skills/dori-mode/scripts && bun install && bun test   # Dori mode: 321 tests across 44 files
-bun run ci                                        # biome, tsc, knip, the 250-line check, both suites
+bun run ci                                        # Bun lint/fmt, tsc, knip, the 250-line check, both suites
 ```
 
 I test dell'harness girano contro un herdr finto, un hc finto e un gh finto, con un orologio che i test fanno avanzare; i test end-to-end avviano un vero server herdr o un vero core hc in una sessione isolata, con uno script di agente finto al posto di omo, e ognuno si salta da solo quando il suo binario non è nel PATH. I test di Dori mode girano contro herdr, git e gh finti e non toccano nulla di reale. La CI esegue gli stessi test su Ubuntu e macOS.

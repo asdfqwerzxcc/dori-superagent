@@ -142,7 +142,7 @@ test.skipIf(hasher === undefined)(
       expect(calls.flat().join("\n")).not.toContain(url);
       expect(existsSync(join(root, "Downloads/build.zip.part"))).toBe(false);
     } finally {
-      server?.stop(true);
+      await server?.stop(true);
       if (originalLane === undefined) delete process.env["DORI_LANE"];
       else process.env["DORI_LANE"] = originalLane;
       rmSync(root, { recursive: true, force: true });

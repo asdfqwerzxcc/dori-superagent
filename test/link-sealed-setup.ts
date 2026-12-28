@@ -46,7 +46,7 @@ export const newRig = (): Rig => {
 
 export const cleanupRigs = (): void => {
   for (const rig of rigs.splice(0)) {
-    rig.agent.server.stop(true);
+    void rig.agent.server.stop(true);
     rmSync(rig.agentHome, { recursive: true, force: true });
     rmSync(rig.clientHome, { recursive: true, force: true });
   }

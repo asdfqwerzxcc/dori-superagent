@@ -14,7 +14,7 @@ const FORMAT_RANGES: readonly (readonly [number, number])[] = [
 
 /** A label as it may reach a terminal: C0/C1, line/paragraph separators and format controls become `?`. */
 export function printable(text: string): string {
-  return [...text]
+  return Array.from(text)
     .map((ch) => {
       const code = ch.codePointAt(0) ?? 0;
       const control =

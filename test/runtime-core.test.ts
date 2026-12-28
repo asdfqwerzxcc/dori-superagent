@@ -147,7 +147,7 @@ describe("Runtimes.kinds and selfAny", () => {
     const runtimes = make();
     expect(runtimes.kinds()).toEqual([]);
     runtimes.for({ runtime: "hc", id: "t1" });
-    runtimes.default;
+    expect(runtimes.default.kind).toBe("herdr");
     runtimes.for({ runtime: "hc", id: "t2" });
     expect(runtimes.kinds()).toEqual(["hc", "herdr"]);
   });
