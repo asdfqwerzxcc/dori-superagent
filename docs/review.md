@@ -48,10 +48,12 @@ the lane's pane there. `dori review <key>`:
 3. under the review lock, clears earlier CLEAR receipts covering this tip or this patch, saves
    `lane-reviews/lane_<key>@<tip>.diff`, and renders `prompts/review-lane.md` with the lane's capped contract, the diff,
    and the diff path;
-4. runs one fresh reviewer (below) pinned to `tip`; a timeout after the reviewer spawned records a BLOCK lane receipt
-   with the diff listed as unverified, and any other failed or missing verdict leaves no receipt;
+4. runs one fresh reviewer (below) pinned to `tip`; a timeout after the reviewer spawned re-checks the lane and records a
+   BLOCK lane receipt with the diff listed as unverified (refreshing `lane.tipSha`) unless the lane moved, and any other
+   failed or missing verdict leaves no receipt;
 5. re-checks that the lane's tip and base and both patch ids did not change while the reviewer ran; if they did, it
-   refuses as stale and writes no receipt; otherwise it writes the lane receipt and updates `lane.tipSha`.
+   refuses as stale and writes no receipt; otherwise it writes the lane receipt and updates `lane.tipSha`. The re-check
+   and receipt write run under the same review lock, so a concurrent review cannot start between them.
 
 The receipt carries `lane`, `verdict`, `base`, `tip`, `patchId`, `contentId`, `reviewedTip` (the exact reviewed tip),
 the brief path, `reviewer` (`default`, a model name, `hook`, or a fallback label), `at`, and `summary` (the first and
@@ -172,8 +174,8 @@ with no workflows records `checks=none`), merges with a merge commit, and delete
 path: `dori merge <key> --waiver ...` is refused, and a no-checks repository with workflows keeps its refusal until
 checks are green. `dori merge <owner/repo#N>` gates non-lane PRs on a CLEAR PR receipt at that head plus checks.
 
-`dori done <key>` never waits for a queued request; it refuses a tip with no CLEAR receipt (naming `dori review <key>`)
-and closes after the receipt exists or the lane committed nothing. `dori done --drop <key> --reason <text>` closes
+`dori done <key>` refuses a tip with no CLEAR receipt (naming `dori review <key>`) and closes after the receipt exists
+or the lane committed nothing. `dori done --drop <key> --reason <text>` closes
 without landing, removes the worktree and branch, and requires a clean worktree first. Legacy `reviewer_timeout`,
 `reviewer_empty` and `review_partial` receipts remain failures, never passes. A lane started before the gate has no
 recorded base and closes with an explicit `no review gate` note.

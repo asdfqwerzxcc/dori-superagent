@@ -38,7 +38,7 @@ a merge commit, and deletes the remote branch. `dori done <key>` is the close/cl
 step holds:
 
 1. The lane is `ready` (a final answer was recorded) and its current tip is covered by a CLEAR receipt (the exact tip,
-   or the same patch-id). A lane that committed nothing (`base` equals `tip`) closes without a receipt; a lane recorded
+   or the same `patchId` and `contentId`). A lane that committed nothing (`base` equals `tip`) closes without a receipt; a lane recorded
    before this gate has no `baseSha` and closes with an explicit note.
 2. The worktree is clean: `git status --porcelain` must be empty, and a dirty tree is refused before any git mutation,
    naming the files exactly as git does.
@@ -80,8 +80,8 @@ orphan, so a running lane cannot be pruned out from under its pane.
 | `dori start <key> --brief FILE [--cwd DIR]` | records the base, creates and locks `worktrees/<key>` on `lane/<key>`, and opens the pane there |
 | `dori review <key> [--model M]` | diffs `merge-base(baseSha, tip)..tip` in the lane's tree, saves the diff, runs one fresh reviewer at that tip and writes the lane receipt (`--lane <key>` is the same command) |
 | `dori merge <key>` | lane gate: pushes `lane/<key>`, opens/updates the PR, gates on checks, merges with a merge commit, deletes the remote branch |
-| `dori done <key>` | requires a CLEAR receipt covering the current tip (exact or same patch-id) and a clean tree; verifies `main` contains the lane branch from the PR merge (or fast-forwards from the recorded base), then removes the tree and local branch. A lane whose tree is already gone closes as landed only when `lane/<key>` itself (or its recorded tip with a CLEAR receipt, after the branch was deleted by the landed close) is on `main`; otherwise `--drop` is the explicit exit |
-| `dori done <key> --rebase` | moves the lane onto the current `main` first and re-records its base; the old receipt still applies when its patch-id matches the rebound tip, otherwise review again before `dori merge <key>` lands it |
+| `dori done <key>` | requires a CLEAR receipt covering the current tip (exact tip, or matching both `patchId` and `contentId`) and a clean tree; verifies `main` contains the lane branch from the PR merge (or fast-forwards from the recorded base), then removes the tree and local branch. A lane whose tree is already gone closes as landed only when `lane/<key>` itself (or its recorded tip with a CLEAR receipt, after the branch was deleted by the landed close) is on `main`; otherwise `--drop` is the explicit exit |
+| `dori done <key> --rebase` | moves the lane onto the current `main` first and re-records its base; the old receipt still applies when both patch ids match the rebound tip, otherwise review again before `dori merge <key>` lands it |
 | `dori done --drop <key> --reason TEXT` | closes the lane without landing: removes the tree and `lane/<key>`, records `dropped` with the reason |
 | `dori worktrees list` | prints `WORKTREES root=...`, one `TREE <key>` line per tree with status, path, repo, dirty count, locks and orphan reason, then `WORKTREES <n> orphan` |
 | `dori worktrees prune` | removes clean orphan trees and their `lane/<key>` branches, printing `REMOVED`/`DELETED`, `DIRTY`, `LOCKED` or `SKIPPED` per tree, then `WORKTREES <n> pruned` |
@@ -93,7 +93,7 @@ orphan, so a running lane cannot be pruned out from under its pane.
   the main checkout by absolute path.
 - The base is recorded when the lane starts, and the only supported way to move it is `dori done <key> --rebase`: it
   rebases the lane onto the current `main` inside the lane's own tree and re-records `baseSha`; a rebase that leaves
-  the diff unchanged (context included) keeps the patch-id, so the old receipt still covers the new tip. A rebase that
+  the diff unchanged (context included) keeps both patch ids, so the old receipt still covers the new tip. A rebase that
   changed the diff needs a new review before `dori merge <key>` lands it. Without `--rebase`, `done` refuses a `main`
   that moved without the lane (`main moved: rebase required`) and keeps the branch and tree.
 - `dori worktrees prune` removes an orphan tree even when its lane record says `lost`; the branch goes with it. Inspect

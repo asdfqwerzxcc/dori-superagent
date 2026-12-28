@@ -171,7 +171,7 @@ export type LaneReceipt = {
   contentId?: string;
   /** The saved review diff this verdict rested on; different from `tip` when a rebase moved only the SHA. */
   reviewedTip?: string;
-  /** The base the saved diff at `reviewedTip` was generated from, so a later attestation can still verify that file. */
+  /** The base the saved diff at `reviewedTip` was generated from, kept with the receipt as evidence. */
   reviewedBase?: string;
   brief: string;
   reviewer: string;

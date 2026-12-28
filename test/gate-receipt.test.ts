@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { mergeGate } from "../src/gate.ts";
 import { review } from "../src/review-pr.ts";
@@ -106,6 +106,21 @@ describe("receipts at one head: a stale one is cleared, concurrent attempts refu
     await expect(mergeGate(deps, "o/r#73", { dryRun: true })).rejects.toThrow("no review receipt");
     w.reviewer = () => ({ code: 0, stdout: "VERDICT: CLEAR" });
     expect((await review(d, "o/r#73")).verdict).toBe("CLEAR");
+  });
+
+  test("a PR review writes its receipt while the review lock is still held", async () => {
+    const { w, d } = setup();
+    gh(w, []);
+    const lockPath = join(d.store.root, "receipts", `o__r_75@${head}.json.lock`);
+    let lockAtSave: boolean | undefined;
+    const save = d.store.saveReceipt.bind(d.store);
+    d.store.saveReceipt = (receipt) => {
+      lockAtSave = existsSync(lockPath);
+      save(receipt);
+    };
+    expect((await review(d, "o/r#75")).verdict).toBe("CLEAR");
+    expect(lockAtSave).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
   });
 
   test("two overlapping reviews at one head: the second refuses, merge rejects the first, and a later review is eligible", async () => {
