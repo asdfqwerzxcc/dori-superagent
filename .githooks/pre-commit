@@ -61,23 +61,32 @@ if [ "$tab_found" -ne 0 ]; then
   exit 1
 fi
 
-if output=$(cd "$snapshot" && bun fmt --no-script --check -- "${files[@]}" 2>&1); then
-  if [ -n "$output" ]; then printf '%s\n' "$output" >&2; fi
-else
-  printf '%s\n' "$output" >&2
+fmt_out="$snapshot/.fmt.out"
+lint_out="$snapshot/.lint.out"
+(cd "$snapshot" && bun fmt --no-script --check -- "${files[@]}" >"$fmt_out" 2>&1) &
+fmt_pid=$!
+(cd "$snapshot" && bun lint --no-script -- "${files[@]}" >"$lint_out" 2>&1) &
+lint_pid=$!
+fmt_code=0
+wait "$fmt_pid" || fmt_code=$?
+lint_code=0
+wait "$lint_pid" || lint_code=$?
+fmt_text=$(cat "$fmt_out")
+lint_text=$(cat "$lint_out")
+if [ "$fmt_code" -ne 0 ]; then
+  if [ -n "$fmt_text" ]; then printf '%s\n' "$fmt_text" >&2; fi
   echo 'pre-commit: Bun format check failed on the staged .ts/.tsx files.' >&2
   echo 'Fix: bun run fmt, then git add the files and commit again.' >&2
   exit 1
 fi
-
-if output=$(cd "$snapshot" && bun lint --no-script -- "${files[@]}" 2>&1); then
-  if [ -n "$output" ]; then printf '%s\n' "$output" >&2; fi
-else
-  case "$output" in
+if [ "$lint_code" -ne 0 ]; then
+  case "$lint_text" in
     *"No files found to lint"*) exit 0 ;;
   esac
-  printf '%s\n' "$output" >&2
+  if [ -n "$lint_text" ]; then printf '%s\n' "$lint_text" >&2; fi
   echo 'pre-commit: bun lint failed on the staged .ts/.tsx files.' >&2
   echo 'Fix: address the lint error (bun run lint), then git add the files and commit again.' >&2
   exit 1
 fi
+if [ -n "$fmt_text" ]; then printf '%s\n' "$fmt_text" >&2; fi
+if [ -n "$lint_text" ]; then printf '%s\n' "$lint_text" >&2; fi
