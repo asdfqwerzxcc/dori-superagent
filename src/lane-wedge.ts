@@ -34,8 +34,7 @@ function isAgentStack(command: string, agent: string | undefined): boolean {
 }
 
 export type ChildCheck =
-  | { readonly ok: true; readonly children: readonly Proc[] }
-  | { readonly ok: false; readonly why: string };
+  { readonly ok: true; readonly children: readonly Proc[] } | { readonly ok: false; readonly why: string };
 
 /** Non-agent descendants of the pane's foreground/agent process: work actually running in the lane's checkout. */
 export function worktreeChildren(procs: readonly Proc[] | undefined, probe: Probe): ChildCheck {

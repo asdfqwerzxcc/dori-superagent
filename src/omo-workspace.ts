@@ -162,7 +162,8 @@ function ensureConfig(root: string, ops: ConfigWriteOps): EnsureStatus {
 
 /**
  * Turns omo's mutation-time autoformatter off for sessions whose cwd descends from `root`. The omo-senpi LSP hook
- * forwards formatting options that override biome.jsonc; setting `formatOnMutation.mode = "off"` stops it. Never
+ * forwards formatting options that override the project's formatter configuration; setting `formatOnMutation.mode = "off"`
+ * stops it. Never
  * touches $HOME, global omo config, symlinked configs, or tracked/unignored project files.
  */
 export function ensureNoMutationFormat(root: string, overrides: Partial<ConfigWriteOps> = {}): boolean {

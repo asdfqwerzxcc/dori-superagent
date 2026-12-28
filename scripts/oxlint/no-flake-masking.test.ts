@@ -51,7 +51,7 @@ const allowed: readonly Case[] = [
   ["a vi.setConfig fakeTimers", "vi.setConfig({ fakeTimers: { now: 0 } });"],
 ];
 
-// One oxlint run for every fixture in this file; each test reads its own case's findings.
+// One bun lint run for every fixture in this file; each test reads its own case's findings.
 let results: Finding[][] = [];
 const findingsAt = (index: number): Finding[] => results[index] ?? [];
 

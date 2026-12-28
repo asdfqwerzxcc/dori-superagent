@@ -21,12 +21,7 @@ import {
 } from "./supervisors.ts";
 import { dedupeEnsureUp, dedupeLine, mergeEnsureUpDedupe, type DedupeEnsureUpOptions } from "./ensure-up-dedupe.ts";
 
-export {
-  dedupeEnsureUp,
-  dedupeLine,
-  mergeEnsureUpDedupe,
-  type EnsureUpDedupe,
-} from "./ensure-up-dedupe.ts";
+export { dedupeEnsureUp, dedupeLine, mergeEnsureUpDedupe, type EnsureUpDedupe } from "./ensure-up-dedupe.ts";
 
 /** Waits for the ensure-up loop to appear (the supervisor starts it), or returns its absent state at the deadline. */
 export type WaitEnsureUpOptions = {

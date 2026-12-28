@@ -46,7 +46,7 @@ export function mergeFormatOnMutation(current: unknown, next: unknown): unknown 
   return out;
 }
 
-const layerOf = (object: unknown): unknown | undefined =>
+const layerOf = (object: unknown): unknown =>
   isObject(object) && Object.hasOwn(object, "formatOnMutation") ? object["formatOnMutation"] : undefined;
 
 export type FormatOnMutationLayers = {

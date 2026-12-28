@@ -55,7 +55,7 @@ Slack、Discord 和 Telegram 都在 `skills/dori-mode/scripts/src/messenger/` �
 
 ### Dori mode，你对话的那个 bot
 
-你需要 herdr、Bun 1.4.5 或更新版本、git，以及 GitHub CLI `gh`。
+你需要 herdr、Bun 1.5.0 或更新版本、git，以及 GitHub CLI `gh`。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/i
 
 ### harness
 
-你需要 Bun 1.4.5 或更新版本、herdr、omo，以及 `gh`（用于 PR head SHA、检查和 merge）。
+你需要 Bun 1.5.0 或更新版本、herdr、omo，以及 `gh`（用于 PR head SHA、检查和 merge）。
 
 ```sh
 git clone https://github.com/sisyphuslabs/dori-superagent
@@ -288,7 +288,7 @@ dori 以和 omo 相同的方式发送匿名使用计数：以 OTLP/HTTP JSON 日
 ```sh
 bun test ./test/                                  # the harness: 386 tests across 42 files, no model calls
 cd skills/dori-mode/scripts && bun install && bun test   # Dori mode: 321 tests across 44 files
-bun run ci                                        # biome, tsc, knip, the 250-line check, both suites
+bun run ci                                        # Bun lint/fmt, tsc, knip, the 250-line check, both suites
 ```
 
 harness 的测试在假的 herdr、假的 hc 和假的 gh 上运行，时钟由测试推进；端到端测试会在隔离的会话里启动真实的 herdr 服务器或真实的 hc core，用一个假的 agent 脚本代替 omo，各自的二进制不在 PATH 上时自行跳过。Dori mode 的测试在假的 herdr、git 和 gh 上运行，不碰任何真实的东西。CI 在 Ubuntu 和 macOS 上运行同样的测试。

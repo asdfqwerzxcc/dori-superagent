@@ -57,7 +57,7 @@ Both installs put a command named `dori` on your PATH, so install one per machin
 
 ### Dori mode, the bot you talk to
 
-You need herdr, Bun 1.4.5 or newer, git, and the GitHub CLI `gh`.
+You need herdr, Bun 1.5.0 or newer, git, and the GitHub CLI `gh`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
@@ -71,7 +71,7 @@ The operating contract is [`skills/dori-mode/SKILL.md`](skills/dori-mode/SKILL.m
 
 ### The harness
 
-You need Bun 1.4.5 or newer, herdr, omo, and `gh` (for PR head SHAs, checks and the merge).
+You need Bun 1.5.0 or newer, herdr, omo, and `gh` (for PR head SHAs, checks and the merge).
 
 ```sh
 git clone https://github.com/sisyphuslabs/dori-superagent
@@ -115,6 +115,8 @@ dori done fix-flaky-login            # closes the lane's pane; only a READY lane
 `bun src/cli.ts` with no arguments prints every command with its flags.
 
 ## How the harness works
+
+For an opt-in short lead prompt, reversible context views and delivery-linked notes in Dori mode, see [Pulling context on demand](docs/pull-context.md).
 
 ![architecture](docs/architecture.png)
 
@@ -298,7 +300,7 @@ Every record also carries the service name and version, the install hash, a CI f
 ```sh
 bun test ./test/                                  # the harness: 1187 tests across 150 files, no model calls
 cd skills/dori-mode/scripts && bun install && bun test   # Dori mode: 487 tests across 70 files
-bun run ci                                        # biome, tsc, knip, the 250-line check, both suites
+bun run ci                                        # Bun lint/fmt, tsc, knip, the 250-line check, both suites
 ```
 
 The harness tests run against a fake herdr, a fake hc and a fake gh with a clock the tests move; the end-to-end tests start a real herdr server or a real hc core in an isolated session with a fake agent script in place of omo, and each skips itself when its binary is not on PATH. Dori mode's tests run against fake herdr, git and gh and touch nothing real. CI runs Ubuntu and macOS only. The win32-only heavy tests (the lock file, the `dori heavy` spawn and the no-sharing lock case in `heavy-win32.test.ts`) skip there and run on a Windows host; the POSIX-only tests in the skill suite (mode bits, FIFOs, symlinks, EPERM owners) have no Windows branch and fail there, so a Windows host runs the harness suite and the heavy subset rather than the whole skill suite.

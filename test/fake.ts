@@ -1,3 +1,4 @@
+import type { GhostIO } from "../src/ghost-judge.ts";
 import type { Deps } from "../src/harness.ts";
 import type { Proc } from "../src/lead-process-list.ts";
 import type { ProcNode } from "../src/process-tree.ts";
@@ -55,7 +56,7 @@ export class World {
   /** The provider the probe takes; it reads `tree` at call time, so a test can switch it inside one case. */
   treeProvider = async (): Promise<readonly ProcNode[] | undefined> => this.tree;
   /** The OS facts a ghost-shell sweep reads; a safe empty host unless a test supplies its own. */
-  ghost: Partial<import("../src/ghost-judge.ts").GhostIO> = {
+  ghost: Partial<GhostIO> = {
     tree: async () => [],
     startedAt: () => null,
     alive: () => true,
@@ -148,7 +149,7 @@ export class World {
   deps(opts: { runtime?: TerminalKind } = {}): Deps {
     const kind = opts.runtime ?? "herdr";
     const quiet = { env: {}, sleep: async () => {} };
-    const self = this;
+    const ghost = () => this.ghost;
     const store = new Store(tempDir("dori-test-"));
     return {
       store,
@@ -174,10 +175,10 @@ export class World {
         return this.supervised;
       },
       get ghostIO() {
-        return self.ghost;
+        return ghost();
       },
       omoSessions: join(store.root, "omo-sessions"),
-      processes: async () => self.processes?.(),
+      processes: async () => this.processes?.(),
     };
   }
 }

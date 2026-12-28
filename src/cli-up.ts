@@ -19,6 +19,7 @@ import { loopArgs, readLoopCaps } from "./loop-caps.ts";
 import { buildLeadCommand } from "./lead-swap-target.ts";
 import { refText } from "./refs.ts";
 import { adoptPointerLead } from "./lead-adopt.ts";
+import { leadAgent, leadPrompt } from "./lead-profile.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession, type SessionRef } from "./runtime/types.ts";
 import { superviseHome, type SupervisedState } from "./supervise-home.ts";
@@ -44,11 +45,9 @@ const supervisorsAlive = (root: string): boolean => supervisorHealth(root).every
 const STARTUP_WINDOW_MS = 30_000;
 
 /**
- * The lead is the pane that answers the human, so it must never hold its turn on a foreground child: the engine
- * promotes one only at its prompt-cache budget (270 s at a 5m TTL) and prints nothing meanwhile, which is why an
- * inbound message queued behind a 5m task call for 5m. On engines that know the marker an omitted
- * `run_in_background` defaults to true while an explicit false still blocks; engines that predate it ignore the
- * variable. Duty and the loops keep the engine default, so only the pane that talks to the human is affected.
+ * The lead must never hold its turn on a foreground child: the engine promotes one only at its prompt-cache budget
+ * (270 s at a 5m TTL), so a queued human message waits minutes. OMO_TASK_DEFAULT_BACKGROUND=1 makes an omitted
+ * `run_in_background` true while explicit false still blocks; duty and the loops keep the engine default.
  */
 const supervise = (d: Deps, startMissing: boolean): Promise<SupervisedState> =>
   d.supervise !== undefined
@@ -58,7 +57,7 @@ const supervise = (d: Deps, startMissing: boolean): Promise<SupervisedState> =>
 function renderPrompt(d: Deps, name: string): string {
   const dir = join(d.store.root, "prompts");
   mkdirSync(dir, { recursive: true });
-  const src = prompt(name, { dori: d.doriCmd, ...CEILING_VARS });
+  const src = name === "lead.md" ? leadPrompt(d) : prompt(name, { dori: d.doriCmd, ...CEILING_VARS });
   const out = join(dir, name);
   writeFileSync(out, src);
   return out;
@@ -95,7 +94,8 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
     return;
   }
   const units = unitMode(d.store.root);
-  const agent = (name: string) => `${d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
+  const agent = (name: string) =>
+    `${name === "lead.md" ? leadAgent(d) : d.agentCmd} --append-system-prompt ${shq(renderPrompt(d, name))}`;
   // A live lead owns the human conversation: opening a second workspace and duty would split it and orphan this one.
   const check = previous !== undefined ? await leadCheck(d, previous) : undefined;
   const liveness = check?.liveness;
@@ -165,7 +165,7 @@ export async function up(d: Deps, cwd: string, retireOld = false): Promise<void>
   const leadCommand =
     resume === undefined
       ? agent("lead.md")
-      : buildLeadCommand(d.agentCmd, resume, renderPrompt(d, "lead.md"), process.platform);
+      : buildLeadCommand(leadAgent(d), resume, renderPrompt(d, "lead.md"), process.platform);
   markLeadStarting(d.store.root);
   // herdr ignores the group of a workspace-root session and reports the new workspace as the lead ref's group.
   let lead: SessionRef;

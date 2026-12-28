@@ -1,2 +1,14 @@
 [test]
 preload = ["./test/temp-registry.ts"]
+
+[fmt]
+printWidth = 120
+ignorePatterns = [
+  "**/fixtures/**",
+  "**/*.md",
+  "docs/**/*.svg",
+  "**/*.yaml",
+  "**/*.yml",
+  "skills/pstack/**",
+  "tools/pair-socket/**",
+]

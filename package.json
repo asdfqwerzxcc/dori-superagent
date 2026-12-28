@@ -4,32 +4,32 @@
   "description": "A proactive multi-session coding-agent harness in ~1,600 lines, running on herdr + omo.",
   "type": "module",
   "license": "SUL-1.0",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "bin": {
     "dori": "src/cli.ts"
   },
   "scripts": {
-    "check": "biome check .",
-    "fmt": "biome format --write .",
+    "check": "bun run lint && bun fmt --no-script --check .",
+    "lint": "bun lint --no-script --type-aware . && bun lint --no-script -c scripts/lint-json.config.ts '**/*.{json,jsonc}'",
+    "fmt": "bun fmt --no-script .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p skills/dori-mode/scripts/tsconfig.json",
     "lint:loc": "bun scripts/check-loc.ts",
     "lint:ratchet": "bun scripts/lint-ratchet.ts",
     "lint:ratchet:update": "bun scripts/lint-ratchet.ts --update",
     "prune:temp": "bun scripts/prune-test-temp.ts",
+    "check:runners": "bun scripts/check-workflow-runners.ts",
     "knip": "knip",
     "test": "bun test --timeout 20000 ./test/ ./scripts/",
     "test:skill": "cd skills/dori-mode/scripts && bun test",
-    "ci": "bun run check && bun run typecheck && bun run knip && bun run lint:loc && bun run lint:ratchet && bun run test && bun run test:skill"
+    "ci": "bun run check && bun run typecheck && bun run knip && bun run lint:loc && bun run lint:ratchet && bun run check:runners && bun run test && bun run test:skill"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "@types/bun": "^1.4.5",
-    "knip": "^6.47.0",
-    "oxc-parser": "0.159.0",
-    "oxlint": "1.94.0",
-    "typescript": "^7.0.2"
+    "@types/bun": "^1.5.0",
+    "knip": "^6.56.2",
+    "oxc-parser": "0.163.0",
+    "typescript": "^7.1.2"
   },
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   }
 }

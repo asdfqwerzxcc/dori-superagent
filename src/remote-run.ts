@@ -16,7 +16,9 @@ export const renderCommand = (cmd: string, argv: readonly string[]): string =>
 const failure = (cmd: string, argv: readonly string[], result: ExecResult): RemoteError =>
   new RemoteError(
     `${renderCommand(cmd, argv)} failed (${result.code}): ${(
-      result.stderr.trim() || result.stdout.trim() || "no output"
+      result.stderr.trim() ||
+      result.stdout.trim() ||
+      "no output"
     ).trim()}`,
   );
 

@@ -173,7 +173,7 @@ export function rerunNode(
   if (!def.nodes.some((node) => node.id === nodeId)) throw new Refusal(`run ${runId} has no node ${nodeId}`);
 
   const reset = new Set<string>([nodeId]);
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const node of def.nodes) {
       if (reset.has(node.id)) continue;
