@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit gate: enable once with `git config core.hooksPath .githooks`. Blocks commits with tab-indented
-# staged .ts/.tsx lines or a failing `biome check` on the staged content.
+# staged .ts/.tsx lines or a failing Bun format/lint check on the staged content.
 set -euo pipefail
 
 repo_root=$(git rev-parse --show-toplevel)
@@ -14,23 +14,12 @@ if [ "${#files[@]}" -eq 0 ]; then
   exit 0
 fi
 
-biome=()
-for candidate in "$repo_root/node_modules/.bin/biome" "$repo_root/node_modules/.bin/biome.exe"; do
-  if [ -x "$candidate" ]; then
-    biome=("$candidate")
-    break
-  fi
-done
-if [ "${#biome[@]}" -eq 0 ]; then
-  biome=(bunx biome)
-fi
-
 snapshot=$(mktemp -d "${TMPDIR:-/tmp}/dori-pre-commit.XXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
 
 while IFS= read -r -d '' path; do
   case "$path" in
-    biome.json | biome.jsonc | */biome.json | */biome.jsonc | .gitignore | */.gitignore)
+    .oxlintrc.json | bunfig.toml | scripts/oxlint/*.ts | .gitignore | */.gitignore)
       if [ -f "$path" ]; then
         dir=${path%/*}
         if [ "$dir" != "$path" ]; then mkdir -p "$snapshot/$dir"; fi
@@ -39,6 +28,10 @@ while IFS= read -r -d '' path; do
       ;;
   esac
 done < <(git ls-files -z)
+if [ -f "$repo_root/.oxlintrc.json" ]; then
+  # The snapshot has no tsconfig or installed modules, so keep the hook's lint to syntax and non-type-aware rules.
+  sed 's/"typeAware": true/"typeAware": false/' "$repo_root/.oxlintrc.json" > "$snapshot/.oxlintrc.json"
+fi
 
 for file in "${files[@]}"; do
   dir=${file%/*}
@@ -53,9 +46,9 @@ for file in "${files[@]}"; do
   if [ -z "$hits" ]; then
     continue
   fi
-  ignored=$(cd "$snapshot" && "${biome[@]}" check -- "$file" 2>&1 || true)
+  ignored=$(cd "$snapshot" && bun lint --no-script -- "$file" 2>&1 || true)
   case "$ignored" in
-    *"No files were processed in the specified paths"*) continue ;;
+    *"No files found to lint"*) continue ;;
   esac
   {
     printf 'pre-commit: %s has tab-indented staged lines:\n' "$file"
@@ -64,18 +57,36 @@ for file in "${files[@]}"; do
   tab_found=1
 done
 if [ "$tab_found" -ne 0 ]; then
-  echo 'Fix: bunx biome format --write <files> (or: bun run fmt), then git add the files and commit again.' >&2
+  echo 'Fix: bun run fmt, then git add the files and commit again.' >&2
   exit 1
 fi
 
-if output=$(cd "$snapshot" && "${biome[@]}" check -- "${files[@]}" 2>&1); then
-  if [ -n "$output" ]; then printf '%s\n' "$output" >&2; fi
-else
-  case "$output" in
-    *"No files were processed in the specified paths"*) exit 0 ;;
-  esac
-  printf '%s\n' "$output" >&2
-  echo 'pre-commit: biome check failed on the staged .ts/.tsx files.' >&2
-  echo 'Fix: bunx biome check --write <files>, then git add the files and commit again.' >&2
+fmt_out="$snapshot/.fmt.out"
+lint_out="$snapshot/.lint.out"
+(cd "$snapshot" && bun fmt --no-script --check -- "${files[@]}" >"$fmt_out" 2>&1) &
+fmt_pid=$!
+(cd "$snapshot" && bun lint --no-script -- "${files[@]}" >"$lint_out" 2>&1) &
+lint_pid=$!
+fmt_code=0
+wait "$fmt_pid" || fmt_code=$?
+lint_code=0
+wait "$lint_pid" || lint_code=$?
+fmt_text=$(cat "$fmt_out")
+lint_text=$(cat "$lint_out")
+if [ "$fmt_code" -ne 0 ]; then
+  if [ -n "$fmt_text" ]; then printf '%s\n' "$fmt_text" >&2; fi
+  echo 'pre-commit: Bun format check failed on the staged .ts/.tsx files.' >&2
+  echo 'Fix: bun run fmt, then git add the files and commit again.' >&2
   exit 1
 fi
+if [ "$lint_code" -ne 0 ]; then
+  case "$lint_text" in
+    *"No files found to lint"*) exit 0 ;;
+  esac
+  if [ -n "$lint_text" ]; then printf '%s\n' "$lint_text" >&2; fi
+  echo 'pre-commit: bun lint failed on the staged .ts/.tsx files.' >&2
+  echo 'Fix: address the lint error (bun run lint), then git add the files and commit again.' >&2
+  exit 1
+fi
+if [ -n "$fmt_text" ]; then printf '%s\n' "$fmt_text" >&2; fi
+if [ -n "$lint_text" ]; then printf '%s\n' "$lint_text" >&2; fi

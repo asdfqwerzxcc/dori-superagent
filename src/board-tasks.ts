@@ -15,7 +15,7 @@ export function createTask(d: Deps, input: CreateTaskInput): BoardTask {
   const title = cleanText(input.title, "title");
   const needs = unique([...(input.needs ?? [])], "--needs");
   const channel = normalizeChannel(input.channel);
-  const data = { ...(input.data ?? {}) };
+  const data = { ...input.data };
   const at = d.now();
   return withLock(d.store.root, at, () => {
     const events = readEvents(d.store.root);

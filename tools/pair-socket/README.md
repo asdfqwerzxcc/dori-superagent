@@ -91,6 +91,6 @@ bun test tools/pair-socket
 - `public/` — 승인 콘솔(`/`), 상대 페이지(`/pair`), 클라이언트 JS/CSS (`session.js`가 핸드셰이크·kx 가드·확인 프레임)
 - `test/` — 프로토콜 자동 테스트
 
-이 폴더는 독립 앱이라 루트 Biome 스캔에서 제외되어 있고(`biome.jsonc`의 `!tools/pair-socket`), 자체 `biome.json`을 씁니다.
+이 폴더는 독립 앱이라 루트 Bun lint/포맷 스캔에서 제외되어 있고(`bunfig.toml`의 `[fmt] ignorePatterns`와 `.oxlintrc.json`의 `ignorePatterns`에 `tools/pair-socket/**`), 자체 `biome.json`을 씁니다.
 포맷/린트는 `bunx biome check --config-path tools/pair-socket/biome.json tools/pair-socket`, 타입 검사는
 `bunx tsc -p tools/pair-socket --noEmit`으로 확인합니다.

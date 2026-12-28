@@ -112,7 +112,7 @@ export const startAcp = (env: Record<string, string>) => {
 
   const pump = Promise.all([readStdout(), readStderr()]);
   const send = (message: AcpMessage): void => {
-    proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    void proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
     void proc.stdin.flush();
   };
   const waitFor = (predicate: (message: AcpMessage) => boolean, timeoutMs = 10_000): Promise<AcpMessage> => {
@@ -146,7 +146,7 @@ export const startAcp = (env: Record<string, string>) => {
     if (closed) return;
     closed = true;
     try {
-      proc.stdin.end();
+      void proc.stdin.end();
     } catch {}
     await Promise.race([proc.exited.catch(() => 0), Bun.sleep(2_000)]);
     try {

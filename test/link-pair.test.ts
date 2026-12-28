@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { networkInterfaces } from "node:os";
 import {
   CODE_TTL_MS,
   codeHash,
@@ -82,7 +83,7 @@ describe("addresses", () => {
         { address: "fe80::1", family: "IPv6", internal: false },
         { address: "192.168.0.4", family: "IPv4", internal: false },
       ],
-    } as unknown as ReturnType<typeof import("node:os").networkInterfaces>;
+    } as unknown as ReturnType<typeof networkInterfaces>;
     expect(lanIPv4(ifaces)).toBe("192.168.0.4");
     expect(lanIPv4({ lo: [{ address: "127.0.0.1", family: "IPv4", internal: true }] } as never)).toBe("127.0.0.1");
   });

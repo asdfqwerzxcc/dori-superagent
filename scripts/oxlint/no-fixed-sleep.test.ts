@@ -63,7 +63,7 @@ const signals: readonly Case[] = [
   ],
 ];
 
-// One oxlint run for every fixture in this file; each test reads its own case's findings.
+// One bun lint run for every fixture in this file; each test reads its own case's findings.
 let results: Finding[][] = [];
 const codesAt = (index: number): string[] => (results[index] ?? []).map((finding) => finding.code);
 

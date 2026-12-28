@@ -14,6 +14,8 @@ The CLA Assistant workflow then records your signature and the check turns green
 
 ## Run the gates
 
+Use Bun 1.5.0 or newer and Node.js `^20.19.0 || >=22.12.0` for the development tools.
+
 ```sh
 bun install --frozen-lockfile
 (cd skills/dori-mode/scripts && bun install --frozen-lockfile)
@@ -24,12 +26,17 @@ Enable the pre-commit format gate once per clone with `git config core.hooksPath
 
 `bun run ci` is the same chain CI runs:
 
-- `check` — Biome lint and format.
+- `check` — `bun run lint` and `bun fmt --no-script --check .`. Use `bun run fmt` to write formatting changes.
+- `lint` — `bun lint --no-script` with type information for JS/TS, and the native JSON language for duplicate keys.
 - `typecheck` — `tsc --noEmit` for the harness and for the skill's scripts.
 - `knip` — no unused files, exports or dependencies.
-- `lint:loc` — the file-length check, against `scripts/loc-baseline.json` (a file may not grow past its baseline).
+- `lint:loc` — the 250-line limit for source and test files.
+- `lint:ratchet` — Bun counts the three testing rules and their disable comments against the per-file baseline. A disable comment cannot hide a violation.
+- `check:runners` — workflow runner and key policy.
 - `test` — the harness suite.
 - `test:skill` — the skill's script suite.
+
+Bun reads `.oxlintrc.json` for JS/TS and `bunfig.toml` for formatting. The runner tests contain literal workflow expressions, and `src/runtime/herdr/exec.ts` exports `HerdrError` in both the type and value namespaces. Bun 1.5 reports that valid TypeScript pair as a redeclaration, so it remains a warning in that file. `tsc` checks declarations and switch fallthrough in both projects.
 
 The unit suites need `bun` and `git`, run offline, and use recorded stand-ins for `herdr` and `gh`. `test/e2e.test.ts` starts a real `herdr` server and is skipped when `herdr` is not on `PATH`.
 

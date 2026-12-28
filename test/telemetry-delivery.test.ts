@@ -18,14 +18,18 @@ function lineReader(stream: ReadableStream<Uint8Array>) {
     return !done;
   };
   const line = async () => {
-    while (!buffer.includes("\n") && (await more())) {}
+    while (!buffer.includes("\n") && (await more())) {
+      // read until a complete line arrives
+    }
     const nl = buffer.indexOf("\n");
     const out = nl === -1 ? buffer : buffer.slice(0, nl);
     buffer = nl === -1 ? "" : buffer.slice(nl + 1);
     return out.trim();
   };
   const rest = async () => {
-    while (await more()) {}
+    while (await more()) {
+      // drain the remaining lines
+    }
     const out = buffer;
     buffer = "";
     return out.trim();
@@ -122,8 +126,8 @@ describe("telemetry", () => {
     const readers = runs.map((p) => lineReader(p.stdout));
     expect(await Promise.all(readers.map((r) => r.line()))).toEqual(Array(6).fill("ready"));
     for (const p of runs) {
-      p.stdin.write("go\n");
-      p.stdin.end();
+      await p.stdin.write("go\n");
+      await p.stdin.end();
     }
     const outs = await Promise.all(
       runs.map(async (p, i) => {

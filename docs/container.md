@@ -35,6 +35,10 @@ want from the repo's commit history and pass it at build time when you want to m
 forward; when a tool moves, update its version and both sha256 build args (the values
 come from the tool's published checksums).
 
+The example pins Bun 1.4.5 for its older `DORI_REF`. To build the current checkout's
+revision, also set `BUN_VERSION` to 1.5.0 and supply the matching `BUN_SHA256_AMD64`
+and `BUN_SHA256_ARM64` for the Linux release archives.
+
 ### hc instead of herdr
 
 The image carries herdr by default. Build with `HC=1` to carry hc (herdr-core) in its

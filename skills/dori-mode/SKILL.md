@@ -92,6 +92,8 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 
 ## Scripts
 
+Use `dori catalog` to list commands and `dori catalog <command>` for one command's usage. For optional delivery-linked notes, see [Pulling context on demand](../../docs/pull-context.md). Check the destination and evidence before relying on a saved note. Never retry an uncertain delivery automatically.
+
 `scripts/` is a small bun + TypeScript package with one CLI, `dori`. Commands, configuration and what each needs: `references/scripts.md`.
 
 | Command | Does |
@@ -105,6 +107,8 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 | `dori claim-done` / `dori object-done` / `dori close` | the done flow |
 | `dori lesson add` / `list` / `mark` | keep what a lane learned about a repo, or with `--global` a standing rule for every lane; `launch` puts the current ones above the next brief |
 | `dori worklog add` / `next` / `note` / `close` / `list` | the lead's record of owner requests, each with its source, next step, notes and result; survives compaction |
+| `dori worklog find <literal>` | return matching titles and a revision for the entire matching set. |
+| `dori worklog show <id> [--if-changed REV]` | read one open or closed item and its revision. Pass that revision again to omit unchanged content. This checks the recorded item only. Verify its external source separately. |
 | `dori pause` / `dori resume` | the owner said wait: no nudges, goal paused, running turn stopped; and back |
 | `dori watch` | the 5-minute auto-close watcher (run it as a persistent monitor) |
 | `dori freshness` | nudge silent lanes, post their last report to their thread; block lanes at their wall, token or cost ceiling; flag hung calls |

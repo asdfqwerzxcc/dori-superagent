@@ -124,7 +124,7 @@ export async function review(
       group: true,
       ...(sandbox === undefined ? {} : { cwd: sandbox.dir }),
       ...(reviewerEnv === undefined ? {} : { env: reviewerEnv }),
-      ...(callbacks ?? {}),
+      ...callbacks,
       ...(stdin === undefined ? {} : { stdin }),
       onSpawn: (p) => {
         reviewerPid = p.pid;
