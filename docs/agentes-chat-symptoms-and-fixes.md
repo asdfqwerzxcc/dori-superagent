@@ -126,9 +126,9 @@
 
 **원인** 리뷰가 리드 팬에서 동기 실행되고, 큰 diff는 청크 여러 개 × 최대 600초가 걸린다.
 
-**해결** 리뷰를 리드의 in-process 서브에이전트로 돌린다: `dori review --lane <key>`가 요청과 diff만 기록하고 `QUEUED`를 찍으며, 리드가 `omo-native-gate-reviewer` 서브에이전트 하나로 판정한 뒤 `dori review <key> --attest --verdict ... --reviewer ... --evidence ...`로 영수증을 쓴다. duty는 리뷰어를 띄우지 않고 요청 상태·만료만 보고한다. `dori done`은 진행 중이면 즉시 “요청 대기 중”으로 거절하고 블로킹하지 않는다.
+**해결** 레인 리뷰는 이제 `dori review <key>` 한 명령이 fresh 리뷰어 실행(기본 격리 샌드박스 또는 `hooks.reviewCommand` 실행기)과 `patchId`/`contentId`가 묶인 `receipts/lane_<key>@<tip>.json` 기록을 끝까지 소유한다. 수동 `--attest`와 요청 큐는 제거되어 거부된다. 실패/타임아웃/stale tip은 영수증을 남기지 않거나 BLOCK으로 남기므로 `dori merge <key>`가 통과하지 못한다.
 
-**확인** `dori review --lane x`가 즉시 `QUEUED …`로 끝나는지, attest 후 `receipts/lane_<key>@<tip>.json`이 생기는지 확인한다.
+**확인** `dori review <key>`가 리뷰어를 한 번 실행하고 `receipts/lane_<key>@<tip>.json`을 직접 쓰는지, 리뷰 중 tip이 움직이면 `moved during review`로 거부하고 영수증을 쓰지 않는지 확인한다.
 
 ---
 

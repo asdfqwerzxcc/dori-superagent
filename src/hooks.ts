@@ -15,7 +15,20 @@ export type Hooks = {
 export type HookName = keyof Hooks;
 export type HookVars = Partial<
   Record<
-    "key" | "text" | "evidence" | "pr" | "repo" | "number" | "sha" | "lane" | "base" | "tip" | "brief" | "diff",
+    | "key"
+    | "text"
+    | "evidence"
+    | "pr"
+    | "repo"
+    | "number"
+    | "sha"
+    | "lane"
+    | "base"
+    | "tip"
+    | "brief"
+    | "diff"
+    | "diffPath"
+    | "checkout",
     string
   >
 >;
@@ -95,11 +108,11 @@ export const loadHooks = (root: string): Hooks => readConfig(root).hooks;
 export const loadReviewSettings = (root: string): ReviewSettings => readConfig(root);
 
 /** Substitutes `{key}`, `{text}`, `{evidence}`, `{pr}`, `{repo}`, `{number}`, `{sha}`, `{lane}`, `{base}`, `{tip}`, `{brief}`,
- * `{diff}` inside each element. */
+ * `{diff}`, `{diffPath}` and `{checkout}` inside each element. */
 export function substitute(argv: ArgvTemplate, vars: HookVars): string[] {
   return argv.map((element) =>
     element.replace(
-      /\{(key|text|evidence|pr|repo|number|sha|lane|base|tip|brief|diff)\}/g,
+      /\{(key|text|evidence|pr|repo|number|sha|lane|base|tip|brief|diff|diffPath|checkout)\}/g,
       (whole, k: keyof HookVars) => vars[k] ?? whole,
     ),
   );

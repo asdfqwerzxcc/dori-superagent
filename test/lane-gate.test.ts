@@ -3,8 +3,7 @@ import { status } from "../src/cli-up.ts";
 import { backlogAdd } from "../src/backlog.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
 import { loopTick } from "../src/loop.ts";
-import { attestLane } from "../src/review-lane-cli.ts";
-import { queueLaneReview } from "../src/review-queue.ts";
+import { reviewLane } from "../src/review-lane.ts";
 import { fakeGit, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
@@ -25,18 +24,15 @@ async function world(keys: readonly string[] = ["fix-login"]) {
   return { ...s, repo };
 }
 
-const attest = async (d: Parameters<typeof attestLane>[0], key: string, verdict: "CLEAR" | "BLOCK" = "CLEAR") => {
-  await queueLaneReview(d, key, undefined);
-  return attestLane(d, key, { verdict, reviewer: "omo-native-gate-reviewer", evidence: ["file:///report"] });
-};
+const review = (d: Parameters<typeof reviewLane>[0], key: string) => reviewLane(d, key);
 
 describe("lane review gate", () => {
-  test("done refuses a tip without a CLEAR receipt, then closes after the attestation", async () => {
+  test("done refuses a tip without a CLEAR receipt, then closes after the single-command review", async () => {
     const { w, d } = await world();
-    await expect(done(d, "fix-login")).rejects.toThrow("run: dori review --lane fix-login");
+    await expect(done(d, "fix-login")).rejects.toThrow("run: dori review fix-login");
     expect(d.store.lane("fix-login")!.status).toBe("ready");
 
-    await attest(d, "fix-login");
+    await review(d, "fix-login");
     expect(await done(d, "fix-login")).toBeUndefined();
     expect(d.store.lane("fix-login")!.status).toBe("done");
     expect(w.panes.has(d.store.lane("fix-login")!.paneId)).toBe(false);
@@ -74,7 +70,7 @@ describe("lane review gate", () => {
     const { d, brief } = await world(["fix-login"]);
     d.store.saveLane({ ...d.store.lane("fix-login")!, item: "fix-login" });
     backlogAdd(d, "fix-login", brief, { cwd: d.store.root });
-    await attest(d, "fix-login");
+    await review(d, "fix-login");
     expect(await done(d, "fix-login")).toBeUndefined();
     expect(d.store.item("fix-login")!.status).toBe("done");
     expect(d.store.item("fix-login")!.log.at(-1)).toMatchObject({
@@ -89,7 +85,7 @@ describe("lane review gate", () => {
     const { d, repo, brief } = await world(["fix-login"]);
     d.store.saveLane({ ...d.store.lane("fix-login")!, item: "fix-login" });
     backlogAdd(d, "fix-login", brief, { cwd: d.store.root });
-    await attest(d, "fix-login");
+    await review(d, "fix-login");
     repo.head = "c".repeat(40);
     expect(await done(d, "fix-login")).toBeUndefined();
     expect(d.store.item("fix-login")!.log.at(-1)).toMatchObject({
@@ -126,7 +122,7 @@ describe("lane review gate", () => {
 
   test("status reports unreadable instead of a false review when git cannot inspect the diff", async () => {
     const { d, repo } = await world(["fix-login"]);
-    await attest(d, "fix-login");
+    await review(d, "fix-login");
     d.store.saveLaneReceipt({
       lane: "fix-login",
       verdict: "BLOCK",

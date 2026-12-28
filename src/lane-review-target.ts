@@ -7,8 +7,8 @@ import { KEY_RE, type Lane } from "./store-types.ts";
 export type LaneReviewTarget = { lane: Lane; repo: string; tip: string; base: string };
 
 /**
- * Resolves what `dori review --lane` hands a reviewer session: the lane, its checkout, its current tip and the
- * merge-base a review of it covers. The request and the attestation both read it here, so both pin the same range.
+ * Resolves what `dori review <key>` hands a fresh reviewer: the lane, its checkout, its current tip and the
+ * merge-base a review of it covers.
  */
 export async function laneReviewTarget(d: Deps, key: string): Promise<LaneReviewTarget> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
@@ -16,7 +16,7 @@ export async function laneReviewTarget(d: Deps, key: string): Promise<LaneReview
   if (!lane) throw new Refusal(`no lane ${key}`);
   if (lane.baseSha === undefined)
     throw new Refusal(
-      `lane ${key} has no recorded base commit (it started before the review gate); dori review --lane covers lanes started by this version`,
+      `lane ${key} has no recorded base commit (it started before the review gate); dori review <key> covers lanes started by this version`,
     );
   const repo = laneRepo(lane);
   const tip = await laneHead(d, lane);

@@ -10,7 +10,6 @@ import { WORKING_STALE_MS, watched } from "./lane-watch.ts";
 import { Refusal } from "./refusal.ts";
 import { refText, sameSession } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
-import { drainReviewQueue } from "./review-queue.ts";
 import { drainReviewRuns } from "./review-drain.ts";
 import { collectRemoteReports } from "./remote-report.ts";
 import { checkReadyPanes, remindLostLanes } from "./duty-unwatched.ts";
@@ -189,13 +188,12 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
   // vanished after READY is reported once. The lane keeps its status, so the landing it recorded is never lost.
   await checkReadyPanes(d, events, procs);
   const count = (pred: (a: string) => boolean) => events.filter((e) => pred(e.action)).length;
-  // Review queues last: their drains only read records and report, so they never hold a nudge or a LOST notice.
+  // Background review drain last: it only reads records and reports, so it never holds a nudge or a LOST notice.
   try {
-    events.push(...(await drainReviewQueue(d)));
     events.push(...(await drainReviewRuns(d)));
   } catch (e) {
-    // A queue that cannot be read must not end the loop for the panes and lanes handled above.
-    events.push({ action: "review-queue-failed", detail: failureDetail(e) });
+    // A review record that cannot be read must not end the loop for the panes and lanes handled above.
+    events.push({ action: "review-drain-failed", detail: failureDetail(e) });
   }
   try {
     events.push(...(await runDutyMaintenance(d)));

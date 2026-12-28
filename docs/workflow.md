@@ -10,13 +10,13 @@ Lee: "이게 나의 정형적인 워크플로우가 될 거야. 어떠한 프로
 |---|---|---|
 | **레인** | 레인 하나 = 워크트리 + 브랜치 + 영수증 | `worktrees/<key>`, 브랜치 `lane/<key>` |
 | **레인 PR(기본)** | 레인 1개 = PR 1개 = 게이트 1회 | `lane/<key>` → 레인 레포의 main |
-| **게이트** | 레인별 리뷰 영수증 | `dori review --lane <key>`(요청) → `dori review <owner/repo#N> --background`(자체 세션 리뷰) → `dori review <key> --attest`(영수증) → `dori merge <key>` |
+| **게이트** | 레인별 리뷰 영수증 | `dori review <key>`(한 명령: fresh 리뷰어 + 영수증) → `dori merge <key>` |
 
 ## 2. 흐름
 
 1. **요구 → 백로그**: 메시징/PM 도리가 요구를 백로그 항목 + 브리프로 만든다. 항목은 작업 대상 체크아웃을 함께 가질 수 있다: `dori backlog add <id> --brief <f> --repo <path>` 또는 브리프 맨 앞 프런트매터의 `repo: <path>`(상대 경로는 브리프 위치 기준) — 둘 다 항목에 저장된다. 본문 선언도 체크아웃을 정한다: 열 0에서 시작하는 `Repo:`/`repo:` 한 줄 뒤에 하나의 평범한 경로 토큰이 와야 한다(`./`·`../`·`/`·드라이브 문자·`teams/`로 시작하고, 첫 공백에서 끝나며 끝의 `.`/`,`는 버린다; 백틱·마크다운·URL·들여쓴 줄·코드 펜스·`<pre>` 블록·HTML 주석(닫히지 않은 것 포함)·인용부 연속 줄은 선언이 아니다). 서로 다른 팀을 선언하면 힌트를 비운다. 맨 `teams/<team>`은 `$DORI_HOME` 기준, 드라이브·루트 경로는 적힌 그대로, 상대 경로는 `$DORI_HOME/backlog/<id>.md`에 저장된 브리프 사본 옆에서 풀고, 체크아웃이 없으면 시작을 거부한다. 지원하는 팀을 지지하지 않는 `Repo:` 줄은 기본 cwd에서 시작하지 않고 오류로 거부한다. 루프는 그 체크아웃에서 레인을 시작하고 로그에 실제로 잡은 체크아웃을 남긴다. 힌트가 없으면 예전처럼 시작하되 `repo=default`로 남긴다. 힌트는 실제 git 체크아웃이어야 하며, git이 풀지 못하는 경로는 `$DORI_HOME/src`로 폴백하지 않고 실패한다. `$DORI_HOME/teams/<team>`이 없으면 그 팀, 클론할 위치, `--repo` 오버라이드를 알린다. `ds-v4/`·`teams/design`·`teams/omo-stats`·`teams/pairbridge`를 프런트매터 밖 어디서든(백틱·코드 펜스 포함) 말하는 브리프는 힌트 유무와 무관하게 git toplevel의 `origin`이 그 레포여야 한다(design=`dori-design-system`, omo-stats=`omo-stats`, pairbridge=`pairbridge`). 경로 접미사는 정체성이 아니며, 오리진이 없거나 다른 원격이면 하네스가 레인을 만들기 전에 거부한다(`docs/hourly-loop.md`).
 2. **레인**: `dori start <key> --brief <f>` → 워크트리에서 작업 → **로컬 커밋** → `dori ready`(증거 링크).
-3. **리뷰 게이트(레인)**: `dori review --lane <key>`가 요청과 diff를 기록하고, 리뷰를 `dori review <owner/repo#N> --background`의 자체 세션에서 돌린 뒤 `dori review <key> --attest`로 그 head에 묶인 **CLEAR 레인 영수증**을 쓴다. `--background`는 즉시 반환하고 duty는 요청·작업 상태와 진행을 보고하며 리뷰어를 띄우지 않는다. 리뷰 천장은 2시간 또는 250000 토큰 중 먼저 닿는 쪽이다(`src/worker-limits.ts`). 천장에 닿으면 리뷰어가 안전 지점에서 멈춰 미검증 항목을 남기고, 하나라도 HIGH/MEDIUM을 숨길 수 있으면 BLOCK을 출력한다. duty는 2시간을 넘긴 리뷰를 중단하지 않고 리드에게 1회 알린다. 영수증은 리뷰된 diff의 tip SHA와 `git patch-id`를 함께 기록하므로, rebase로 SHA만 바뀌고 diff가 같으면(컨텍스트 포함) 새 리뷰 없이 유효하다. `--attest`는 저장된 리뷰 diff의 patch-id가 현재 `base..tip`과 같을 때만 통과한다. 없음/BLOCK/다른 패치면 다음 단계로 못 간다.
+3. **리뷰 게이트(레인)**: `dori review <key>`(별칭 `dori review --lane <key>`) 한 명령이 레인의 `base..tip`에 고정된 fresh 리뷰어를 한 번 돌리고 `patchId`/`contentId`가 묶인 **레인 영수증**을 직접 쓴다(상태는 `self-check passed|blocked`로 출력). 리뷰 중 tip이나 diff가 움직이면 stale로 거부하고 영수증을 쓰지 않는다. 리뷰 천장은 2시간 또는 250000 토큰 중 먼저 닿는 쪽이다(`src/worker-limits.ts`). 천장에 닿으면 리뷰어가 안전 지점에서 멈춰 미검증 항목을 남기고, 하나라도 HIGH/MEDIUM을 숨길 수 있으면 BLOCK을 출력한다. 영수증은 리뷰된 diff의 tip SHA와 `git patch-id` 두 형태를 기록하므로, rebase로 SHA만 바뀌고 diff가 같으면(컨텍스트 포함) 새 리뷰 없이 유효하고, 공백만 바뀐 편집은 `contentId`가 달라 거부된다. 없음/BLOCK/다른 패치면 다음 단계로 못 간다. 실행기는 `hooks.reviewCommand`로 교체할 수 있다(원격/테스트 리뷰어 허용, 같은 column-zero `VERDICT:` 필요).
 4. **레인 착지(기본)**: `dori merge <key>`가 ⑴ 영수증을 다시 확인하고 ⑵ `lane/<key>`를 레인 레포의 자기 리모트(`fork`가 있으면 `fork`, 없으면 `origin`)에 push하고 ⑶ PR을 생성/갱신하고 ⑷ PR 체크가 있으면 전부 green일 때만(없으면 `checks=none`) **merge commit**으로 머지한 뒤 ⑸ 원격 브랜치 삭제를 시도하고, 삭제가 실패하면 머지는 유지한 채 WARN으로 알린다. 체크가 pending/failed면 PR과 브랜치는 남기고 거부하므로, green이 된 뒤 `dori merge <key>`를 다시 실행한다. PR 대상은 `lane.repo`에서 유도하며, design 레포(`asdfqwerzxcc/dori-design-system`, `origin`만 있음)도 같은 기본 경로를 쓴다.
 5. **CI**: 워크플로가 있는 레포는 PR에서 `bun install` → `typecheck` → `test`(무료 티어, 런당 ~15초). 레인 게이트는 체크가 있으면 전부 green이어야 머지하고, 워크플로가 없으면 `checks=none`으로 통과한다.
 6. **머지/반영**: `dori merge`가 머지한다(레인 모드 merge commit). 머지 후 로컬 main은 `git fetch fork`(없으면 `origin`) 후 `git merge --ff-only <remote>/main`으로 동기화하고, `dori done <key>`로 워크트리와 브랜치를 정리한다(`--ff-only`는 로컬 main이 뒤처져 있을 때만; dori 저장소의 예외는 `docs/dori-repo-ops.md`). 실행 중인 하네스(duty/loop/plugins)는 **시작 시점 코드를 계속 실행**하므로 dori 코드가 바뀌면 `dori restart`로 재시작해야 새 규칙이 적용된다.
@@ -71,21 +71,21 @@ Lee: "이게 나의 정형적인 워크플로우가 될 거야. 어떠한 프로
 
 ## 3.5 착지: 레인 게이트 (2026-11-23)
 
-- **레인 게이트(기본)**: `dori review --lane <key>`(요청) → `dori review <owner/repo#N> --background`(자체 세션 리뷰) → `dori review <key> --attest`(영수증) → `dori merge <key>`. 레인마다 리뷰하고 레인마다 PR을 만든다.
+- **레인 게이트(기본)**: `dori review <key>`(한 명령으로 fresh 리뷰어 실행과 영수증 기록) → `dori merge <key>`. 레인마다 리뷰하고 레인마다 PR을 만든다.
 
 ### 착지 명령
 
 | 모드 | 범위 | 정확한 명령 |
 | --- | --- | --- |
-| **레인 게이트(기본)** | 레인 1개 = 영수증 1개 = PR 1개 | `dori review --lane <key>` → `dori review <owner/repo#N> --background` → `dori review <key> --attest --verdict CLEAR\|BLOCK --reviewer <name> --evidence <link>` → `dori merge <key>` |
+| **레인 게이트(기본)** | 레인 1개 = 영수증 1개 = PR 1개 | `dori review <key>` (또는 `--lane <key>`) → `dori merge <key>` |
 
-- `--background`는 PR head가 `dori review --lane`이 녹화한 `lane/<key>@<tip>`의 diff와 같을 때만 그 lane diff로 리뷰한다. head가 다르면 일반 PR 리뷰로 떨어져 lane 영수증이 붙지 않는다.
+- 수동 `--attest`, 레인 요청 큐(`--restart`/`--legacy-kill`), `dori merge --waiver`는 제거되어 명시적으로 거부된다. 비기본 `dori review <owner/repo#N> --background`는 PR 전용 리뷰이며 레인 영수증을 쓰지 않는다.
 
 기본은 레인 게이트다. `dori merge <key>` 한 번이 push → PR 생성 → 체크 green(또는 `checks=none`) 확인 → merge commit → 원격 브랜치 삭제 시도(best-effort, 실패하면 머지는 유지한 채 WARN)를 묶어서 한다.
 
 ## 4. 지금 상태
 
-- 레인 게이트: **있음**(`dori review --lane`(요청) → `dori review <key> --attest`(영수증) → `dori merge <key>` — push → PR → 체크 green → merge commit → 브랜치 삭제)
+- 레인 게이트: **있음**(`dori review <key>`(한 명령 fresh 리뷰어+영수증) → `dori merge <key>` — push → PR → 체크 green → merge commit → 브랜치 삭제)
 - 로컬 merge 가드: **있음**(`dori doctor` merge guard)
 - CI: **있음**(`.github/workflows/ci.yml`)
 - 리뷰 게이트: **있음**(레인 영수증, PR 리뷰)

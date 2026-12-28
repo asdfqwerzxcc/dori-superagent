@@ -1,12 +1,10 @@
 // Close the panes finished work leaves behind: an idle or done agent in a lane or review worktree whose lane is
-// closed (or whose review worktree has no queued review). A working agent, the lead, the duty loop and its own pane
-// are never touched, and neither is a worktree the review queue still names. The hourly loop runs the same routine
-// under a memory hold, capped per run (LOOP_SWEEP_LIMIT).
+// closed. A working agent, the lead, the duty loop and its own pane are never touched. The hourly loop runs the same
+// routine under a memory hold, capped per run (LOOP_SWEEP_LIMIT).
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
 import { worktreeRoot } from "./lane-worktree.ts";
 import { sameSession } from "./refs.ts";
-import { reviewFiles } from "./review-job.ts";
 import type { AgentStatus, SessionInfo, SessionRef } from "./runtime/types.ts";
 import type { HostLoad, Lane } from "./store-types.ts";
 
@@ -55,13 +53,6 @@ function targetOf(d: Deps, cwd: string | undefined): Target | undefined {
   return lane === undefined ? undefined : { name: lane.key, lane, review: false };
 }
 
-/** A queued review still needs its worktree, whatever the lane record says. */
-const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-const queuedReview = (d: Deps, target: Target): boolean =>
-  reviewFiles(d.store.root).some(
-    ({ job }) => sameName(job.lane, target.name) || (target.lane !== undefined && sameName(job.lane, target.lane.key)),
-  );
-
 type Verdict = { readonly target?: Target; readonly why: string };
 
 function judge(d: Deps, info: SessionInfo, offLimits: readonly SessionRef[]): Verdict {
@@ -72,10 +63,9 @@ function judge(d: Deps, info: SessionInfo, offLimits: readonly SessionRef[]): Ve
   if (target.lane?.migration === true) return { why: "migration in progress" };
   if (target.lane !== undefined && !CLOSED.has(target.lane.status)) return { why: `lane ${target.lane.status}` };
   if (target.lane === undefined && !target.review) return { why: "no lane record" };
-  if (queuedReview(d, target)) return { why: "queued review" };
   return {
     target,
-    why: target.lane === undefined ? "review worktree, no queued review" : `lane ${target.lane.status}`,
+    why: target.lane === undefined ? "review worktree" : `lane ${target.lane.status}`,
   };
 }
 

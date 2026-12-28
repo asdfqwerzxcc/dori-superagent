@@ -1,17 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import type { Deps } from "../src/harness.ts";
 import { summary, loopTick } from "../src/loop.ts";
 import { sweepFinishedPanes } from "../src/pane-sweep.ts";
-import { queueDir } from "../src/review-job.ts";
 import type { AgentStatus } from "../src/runtime/types.ts";
 import type { Lane } from "../src/store-types.ts";
 import { World, href } from "./fake.ts";
 import { setup as loopSetup } from "./loop-setup.ts";
-
-const SHA = "a".repeat(40);
 
 function fixture() {
   const w = new World();
@@ -53,14 +50,7 @@ function fixture() {
     pane.cwd = worktree;
     return worktree;
   };
-  const queue = (name: string) => {
-    mkdirSync(queueDir(d.store.root), { recursive: true });
-    writeFileSync(
-      join(queueDir(d.store.root), `${name}@${SHA}.json`),
-      JSON.stringify({ lane: name, tip: SHA, base: SHA, requestedAt: 1, state: "queued" }),
-    );
-  };
-  return { w, d, root, lane, review, queue };
+  return { w, d, root, lane, review };
 }
 
 const outcomes = (result: Awaited<ReturnType<typeof sweepFinishedPanes>>) =>
@@ -108,17 +98,13 @@ describe("sweep", () => {
     expect(w.panes.has("w1:p2")).toBe(true);
   });
 
-  test("a review worktree is closed only when no queued review names it", async () => {
-    const { w, d, review, queue } = fixture();
+  test("an idle review worktree with no lane record is closed", async () => {
+    const { w, d, review } = fixture();
     review("review-30c", "w1:p6");
-    review("review-29", "w1:p7");
-    queue("review-30c");
     const result = await sweepFinishedPanes(d);
-    expect(outcomes(result)).toEqual(["w1:p7:closed"]);
-    expect(result.entries[0]?.why).toBe("review worktree, no queued review");
-    expect(result.kept).toContainEqual({ pane: "w1:p6", why: "queued review" });
-    expect(w.panes.has("w1:p6")).toBe(true);
-    expect(w.panes.has("w1:p7")).toBe(false);
+    expect(outcomes(result)).toEqual(["w1:p6:closed"]);
+    expect(result.entries[0]?.why).toBe("review worktree");
+    expect(w.panes.has("w1:p6")).toBe(false);
   });
 
   test("a dry run prints the plan with WOULD CLOSE and closes nothing", async () => {
