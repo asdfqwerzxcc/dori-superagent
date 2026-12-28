@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { writeFileSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../src/run.ts";
 import { withState } from "./fakes.ts";
@@ -60,6 +60,55 @@ test("only a matching new post with a provider receipt publishes staged notes", 
       if (platform === "telegram") uncertain = true;
     }
     expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
+  } finally {
+    state.done();
+  }
+});
+
+test("a draft with unsafe text stays staged and reports the validation error before claiming", async () => {
+  const state = withState();
+  try {
+    const config = join(state.dir, "config.json");
+    const log = join(state.dir, "log");
+    writeFileSync(config, JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }));
+    const call = (...flags: string[]) =>
+      run(
+        [
+          "env",
+          "DORI_CONFIG=" + config,
+          "DORI_STATE_DIR=" + state.dir,
+          "DORI_DISCORD_TOKEN=fake",
+          "DORI_TEST_FETCH_LOG=" + log,
+          process.execPath,
+          "--preload",
+          join(import.meta.dir, "record-fetch.ts"),
+          join(import.meta.dir, "../src/cli.ts"),
+          ...flags,
+        ],
+        { timeoutMs: 20000 },
+      );
+    const dest = ["discord", "--to", "C1"];
+    const unsafe = "$(id)";
+    const stage = await call(
+      "memory",
+      "stage",
+      ...dest,
+      "--text",
+      unsafe,
+      "--changes",
+      JSON.stringify([{ key: "cost", base: 0, note: "100" }]),
+    );
+    expect(stage.code).toBe(0);
+    const draft = String(JSON.parse(stage.out).id);
+    const sent = await call("send", ...dest, "--draft", draft, "--text", unsafe);
+    expect(sent.code).toBe(1);
+    expect(sent.out).not.toContain("SENT");
+    expect(sent.err).toContain("message text contains $(");
+    expect(sent.err).not.toContain("delivery uncertain");
+    const status = await call("memory", "status", ...dest, "--draft", draft);
+    expect(status.code).toBe(0);
+    expect(JSON.parse(status.out).state).toBe("staged");
+    expect(existsSync(log) ? readFileSync(log, "utf8") : "").toBe("");
   } finally {
     state.done();
   }

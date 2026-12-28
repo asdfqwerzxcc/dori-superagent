@@ -1,4 +1,5 @@
 import { type Cli, type Command, die } from "./cli-context.ts";
+import { guardText } from "./messenger/http.ts";
 import { Memory } from "./memory-store.ts";
 import { WorklogError } from "./worklog.ts";
 
@@ -55,7 +56,9 @@ export async function deliver(cli: Cli, post: () => Promise<string | number>) {
   const id = cli.need("draft");
   const store = open(cli, cli.key ?? "");
   try {
-    store.claim(id, cli.need("text"));
+    const text = cli.need("text");
+    guardText(text);
+    store.claim(id, text);
     let receipt: string | number;
     try {
       receipt = await post();
