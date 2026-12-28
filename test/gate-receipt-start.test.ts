@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { mergeGate } from "../src/gate.ts";
 import { startLane, ready } from "../src/lanes.ts";
+import { reviewLane } from "../src/review-lane.ts";
 import { startBackgroundReview } from "../src/review-start.ts";
-import { queueLaneReview } from "../src/review-queue.ts";
 import { fakeGit, fakePatchId, type Repo } from "./fake-git.ts";
 import { setup } from "./harness-setup.ts";
 
@@ -28,7 +28,7 @@ describe("receipts at one head: a new review start clears the earlier CLEAR", ()
     await expect(mergeGate(d, "o/r#70", { dryRun: true })).rejects.toThrow("no review receipt");
   });
 
-  test("a queued lane re-review invalidates the earlier CLEAR receipt at the same tip", async () => {
+  test("a lane review start invalidates the earlier CLEAR receipt at the same tip", async () => {
     const { w, d, brief } = setup();
     const repo: Repo = { head: base, mergeBase: base, diff };
     fakeGit(w, repo);
@@ -50,7 +50,8 @@ describe("receipts at one head: a new review start clears the earlier CLEAR", ()
     });
     expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("CLEAR");
 
-    await queueLaneReview(d, "fix-login", undefined);
+    w.reviewer = () => ({ code: 9, stdout: "" });
+    await expect(reviewLane(d, "fix-login")).rejects.toThrow("reviewer exited 9");
     expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
     expect(d.store.receipts.laneReceipts("fix-login")).toEqual([]);
   });

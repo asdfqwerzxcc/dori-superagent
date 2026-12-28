@@ -5,7 +5,6 @@ import type { Deps } from "./harness.ts";
 import { reviewLabel } from "./lane-gate.ts";
 import { worktreeMismatch } from "./lane-worktree.ts";
 import { refText } from "./refs.ts";
-import { reviewJobFor } from "./review-queue.ts";
 import type { RuntimeKind, SessionInfo, SessionRef } from "./runtime/types.ts";
 import type { Lane } from "./store-types.ts";
 
@@ -62,13 +61,8 @@ export function closedReviewLabel(d: Deps, lane: Lane): string {
   if (lane.baseSha === undefined || tip === undefined) return "no receipt";
   try {
     const exact = d.store.receipts.laneReceipts(lane.key).find((receipt) => receipt.tip === tip);
-    if (exact !== undefined) {
-      if (exact.waiver !== undefined) return "waived";
-      return exact.verdict === "CLEAR" ? "reviewed" : exact.verdict;
-    }
-    const job = reviewJobFor(d.store.root, lane.key, tip);
-    if (job === "corrupt") return "unreadable";
-    return job === undefined ? "no receipt" : "queued";
+    if (exact !== undefined) return exact.verdict === "CLEAR" ? "reviewed" : exact.verdict;
+    return "no receipt";
   } catch {
     // A receipt file that does not parse, or a key the receipt rule refuses: the column is doubt, never a crash. It is
     // the contract reviewLabel keeps, so one damaged receipt cannot cost the whole table.

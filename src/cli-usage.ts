@@ -52,33 +52,25 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori stale [--repo owner/name] [--days-pr 14] [--days-comment 7] [--apply]
                                               stale PRs get a nudge then a close; stale issues get needs-info (never closed)
                                               no --repo = this checkout's github origin; writes need config/repos.json allow
-  dori review <owner/repo#N> [--model M]      fresh omo reviewer at the exact head -> receipt; no time cap
+  dori review <lane-key> [--model M]          default lane review: one fresh reviewer pinned to base..tip ->
+                                              lane receipt with patchId/contentId, prints self-check passed/blocked;
+                                              refuses a stale tip. <lane-key> may also be passed as --lane <key>.
+                                              hooks.reviewCommand is the executor option (it gets {key},{base},{tip},
+                                              {brief},{diff},{diffPath},{checkout} and {text} to run a test/remote reviewer)
+  dori review <owner/repo#N> [--model M]      fresh reviewer at the exact PR head -> PR receipt; same engine,
+                                              hooks.reviewCommand executor and review prompt contract
   dori review <owner/repo#N> --background [--restart]
-                                              open the reviewer in its own session and return; --restart replaces a
-                                              start that never wrote its running row; a start that never does fails
-                                              after 60s; memory, never a clock, limits the count
-  dori review --job <id>                      the background reviewer's worker (started in its own session)
-  dori review --list                          active and recent jobs; finished rows/logs are pruned (20 kept, 7 days)
+                                              non-default PR option: open the reviewer in its own session and return;
+                                              --restart replaces a start that never wrote its running row; a start
+                                              that never does fails after 60s; memory, never a clock, limits the count
+  dori review --job <id>                      the background PR reviewer's worker (started in its own session)
+  dori review --list                          active and recent background PR jobs; finished rows/logs are pruned
   dori review --sweep-sandboxes                report recorded orphans and unrecorded leftover sandboxes; --apply
                                               removes them, without it nothing is deleted
-  dori review <owner/repo#N> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E
-                                             record a review done elsewhere as the PR receipt (no child process)
-  dori review <lane-key> --attest --verdict CLEAR|BLOCK --reviewer R --evidence E [--summary S]
-                                             record the lead reviewer's verdict as the lane receipt; needs a saved
-                                             review diff whose patch-id matches the current base..tip
-  dori review --lane <key> [--model M] [--restart] [--legacy-kill]
-                                              record the request and print QUEUED <key> <tip> <job>; duty never
-                                              spawns a reviewer; a request has no deadline and is never expired.
-                                              --restart replaces the request; --legacy-kill also kills a reviewer
-                                              tree an older dori recorded
-  dori merge <lane-key|lane/key> [--dry-run] [--waiver TEXT]
+  dori merge <lane-key|lane/key> [--dry-run]
                                               default gate: CLEAR lane receipt at the head -> push lane/<key> to the
                                               lane repo's own remote (fork when present, else origin) -> PR against
                                               main -> checks green (or none) -> merge commit -> delete the remote branch
-                                              --waiver TEXT lands a lane whose ONLY refusal is the check gate's
-                                              no-checks answer (Actions disabled, no check registered): the text is
-                                              recorded verbatim on the lane receipt and dori status shows review=waived;
-                                              a waiver never covers a failing check or a missing/BLOCK receipt
   dori merge <owner/repo#N> [--dry-run]       PR form: CLEAR receipt at that head + green checks and pull_request
                                               workflow runs when configured -> squash merge (refused while workflow
                                               status cannot be verified)
@@ -100,7 +92,7 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               dry-run unless --apply; duty applies once a day and records the list
                                               in state/cleanup/<date>.json
   dori sweep [--dry-run] [--reap-ghosts]     close idle or done panes of closed lanes and finished review worktrees;
-                                              never the lead, duty or a working agent, and never a queued review's pane;
+                                              never the lead, duty or a working agent;
                                               --reap-ghosts also ends hc's ghost shells (a finished terminal's live
                                               shell, or a shell under a core with no terminal record); only listed
                                               without it, and never one that holds work or a live pane

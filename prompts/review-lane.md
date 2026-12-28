@@ -5,7 +5,7 @@ Review ceiling: {{reviewCeiling}} (wall clock or tokens, whichever comes first).
 The lane's contract — goal, inputs, deliverables, stop condition, prohibitions:
 {{brief}}
 
-The complete diff, saved at {{diffPath}} as the artifact this verdict will be attested against:
+The complete diff, saved at {{diffPath}} as the artifact this review pins:
 ```diff
 {{diff}}
 ```

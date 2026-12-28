@@ -33,8 +33,8 @@
 
 ### 착지: 레인 게이트 (2026-11-23)
 
-- **레인 게이트(기본)**: 레인마다 `dori review --lane <key>`로 리뷰 요청을 기록하고, `dori review <owner/repo#N> --background`의 자체 세션 판정을 `dori review <key> --attest`로 영수증에 쓰면, `dori merge <key>`가 레인 브랜치를 자기 리모트(`fork`가 있으면 `fork`, 없으면 `origin`)에 푸시해 PR을 연다. PR 체크가 있으면 전부 green일 때 merge commit으로 머지하고, 워크플로가 없으면 `checks=none`으로 머지한다.
-- **리뷰 소유자**: `dori review --lane <key>`는 요청만 기록하고 `QUEUED <key> <tip> <job>`을 출력한다. 리뷰는 리드가 `dori review <owner/repo#N> --background`로 자기 workspace의 탭에서 열고, 그 판정을 `dori review <key> --attest --verdict ... --reviewer ... --evidence ...`로 영수증에 쓴다. duty는 요청 상태와 진행 상황을 보고하며 리뷰어를 띄우지 않는다. 리뷰 천장은 2시간 또는 250000 토큰 중 먼저 닿는 쪽이고(값: `src/worker-limits.ts`), 천장에서 리뷰어가 스스로 안전 지점에서 멈춰 미검증 항목을 남기며 불완전하면 BLOCK이다. duty는 2시간을 넘긴 리뷰를 죽이지 않고 리드에게 1회 알린다. 동시 리뷰 수는 메모리(리뷰어당 약 500MB)로만 제한한다. `--background --restart`는 running row를 쓰지 못한 시작만 교체하고, reviewer 전체 출력은 `receipts/<pr>@<sha>.review.txt`(64KB 상한)에 남긴다.
+- **레인 게이트(기본)**: 레인마다 `dori review <key>`(또는 `dori review --lane <key>`) 한 명령이 레인 `base..tip`에 고정된 fresh 리뷰어를 돌리고 `patchId`/`contentId`와 함께 `receipts/lane_<key>@<tip>.json` 영수증을 직접 쓴다. 이어서 `dori merge <key>`가 레인 브랜치를 자기 리모트(`fork`가 있으면 `fork`, 없으면 `origin`)에 푸시해 PR을 연다. PR 체크가 있으면 전부 green일 때 merge commit으로 머지하고, 워크플로가 없으면 `checks=none`으로 머지한다. 수동 `--attest`, 레인 요청 큐, `--waiver`는 제거되어 거부된다.
+- **리뷰 소유자**: 리뷰어와 영수증 기록은 한 명령 `dori review <key>`가 소유한다. 리뷰어 실행기는 기본 `omo -p`(격리 샌드박스, 읽기 전용 도구) 또는 `hooks.reviewCommand`(테스트/원격 리뷰어 허용)이며, 같은 column-zero `VERDICT:` 줄을 출력해야 한다. `dori review <key>`는 tip이 리뷰 중 움직이면 stale로 거부하고 영수증을 쓰지 않는다. 비기본 `dori review <owner/repo#N> --background`는 PR 전용으로 별도 세션에서 리뷰를 돌리며 레인 영수증을 쓰지 않는다. duty는 배경 PR 리뷰의 진행 상황만 보고하며 리뷰어를 띄우지 않는다. 리뷰 천장은 2시간 또는 250000 토큰 중 먼저 닿는 쪽이고(값: `src/worker-limits.ts`), 천장에서 리뷰어가 스스로 안전 지점에서 멈춰 미검증 항목을 남기며 불완전하면 BLOCK이다. duty는 2시간을 넘긴 리뷰를 죽이지 않고 리드에게 1회 알린다. 배경 PR 리뷰 동시 수는 메모리(리뷰어당 약 500MB)로만 제한한다. `--background --restart`는 running row를 쓰지 못한 시작만 교체하고, reviewer 전체 출력은 `receipts/<pr>@<sha>.review.txt`(64KB 상한)에 남긴다.
 - 그래서 기본 원격 단위는 **레인 PR 하나**이고, 사람이 보는 단위도 그 PR이다.
 
 ### 레인 게이트가 기본값인 이유 (2026-11-23)

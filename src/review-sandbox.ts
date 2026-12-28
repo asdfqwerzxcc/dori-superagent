@@ -65,11 +65,15 @@ export function reviewerEnvironment(dir: string, env: NodeJS.ProcessEnv = proces
 /** What one review's directory holds: the PR text, the exact diff under review, and the head checked out detached. */
 export type ReviewSandboxInput = {
   readonly repo: string;
-  readonly number: number;
+  readonly number?: number;
   readonly sha: string;
+  /** Directory/job label when the sandbox is not named by a GitHub PR, e.g. `lane_<key>`. */
+  readonly name?: string;
+  /** Local checkout to fetch the reviewed commit from instead of GitHub (an unpushed lane tip). */
+  readonly source?: string;
   /** Written to pr.md. */
   readonly pr: string;
-  /** Written to pr.diff; for a lane PR this is the saved lane diff the receipt is attested against. */
+  /** Written to pr.diff. */
   readonly diff: string;
   /** The reviewed project's checkout, whose node_modules is linked in; absent when there is none. */
   readonly projectDir?: string;
@@ -176,7 +180,8 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`refusing to fetch head ${JSON.stringify(sha)}: not a commit sha`);
   const parent = join(d.store.root, "review-sandbox");
   mkdirSync(parent, { recursive: true });
-  const dir = mkdtempSync(join(parent, `${repo.replace("/", "__")}_${number}-`));
+  const label = input.name ?? `${repo.replace("/", "__")}_${number ?? 0}`;
+  const dir = mkdtempSync(join(parent, `${label}-`));
   registerLiveSandbox(d.store.root, dir);
   const run = async (cmd: string, argv: readonly string[]): Promise<string> => {
     const r = await d.exec(cmd, argv);
@@ -188,10 +193,14 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
     writeFileSync(join(dir, "pr.diff"), input.diff);
     const checkout = join(dir, "repo");
     await run("git", ["init", "-q", checkout]);
-    // gh's own login and host, so the fetch works wherever the gh calls did (an SSH-set-up gh, GitHub Enterprise).
-    const host = process.env["GH_HOST"] || "github.com";
-    const auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
-    await run("git", [...auth, "-C", checkout, "fetch", "-q", "--depth", "1", `https://${host}/${repo}.git`, sha]);
+    if (input.source !== undefined) {
+      await run("git", ["-C", checkout, "fetch", "-q", "--no-tags", input.source, sha]);
+    } else {
+      // gh's own login and host, so the fetch works wherever the gh calls did (an SSH-set-up gh, GitHub Enterprise).
+      const host = process.env["GH_HOST"] || "github.com";
+      const auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
+      await run("git", [...auth, "-C", checkout, "fetch", "-q", "--depth", "1", `https://${host}/${repo}.git`, sha]);
+    }
     await run("git", ["-C", checkout, "checkout", "-q", "--detach", sha]);
     // The throwaway may exist only as the fake's record; the link needs its directory.
     mkdirSync(checkout, { recursive: true });
@@ -207,7 +216,7 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
     const link = linkNodeModules(checkout, input.projectDir);
     return { dir, nodeModules: link.state, ...(link.from === undefined ? {} : { nodeModulesFrom: link.from }) };
   } catch (e) {
-    cleanupReviewSandbox(d.store.root, dir, `${repo}#${number}`);
+    cleanupReviewSandbox(d.store.root, dir, input.name ?? `${repo}#${number ?? 0}`);
     throw e;
   }
 }
