@@ -22,7 +22,7 @@ export async function review(
 ): Promise<{ verdict: "CLEAR" | "BLOCK"; sha: string }> {
   const pr = parsePr(prId);
   const sha = await headSha(d, pr);
-  const result = await runFreshReview(
+  return runFreshReview(
     d,
     {
       lockKey: pr.id,
@@ -46,18 +46,20 @@ export async function review(
         };
       },
       onStopped: (info) => recordStoppedReview(d, pr.id, sha, info.modelLabel, info.name, info.out, info.diagnostic),
+      onResult: (result) => {
+        saveReviewReceiptText(d, pr.id, sha, result.output);
+        d.store.saveReceipt({
+          pr: pr.id,
+          sha,
+          verdict: result.verdict,
+          model: result.model,
+          at: d.now(),
+          summary: summarizeReview(result.output),
+        });
+        d.usage.record({ name: "dori.review_completed", verdict: result.verdict });
+        return { verdict: result.verdict, sha };
+      },
     },
     opts,
   );
-  saveReviewReceiptText(d, pr.id, sha, result.output);
-  d.store.saveReceipt({
-    pr: pr.id,
-    sha,
-    verdict: result.verdict,
-    model: result.model,
-    at: d.now(),
-    summary: summarizeReview(result.output),
-  });
-  d.usage.record({ name: "dori.review_completed", verdict: result.verdict });
-  return { verdict: result.verdict, sha };
 }

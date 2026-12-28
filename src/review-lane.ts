@@ -3,7 +3,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Deps } from "./harness.ts";
-import { lanePatch, pickLaneReceipt } from "./lane-patch.ts";
+import { lanePatch, pickLaneReceipt, type PatchIds } from "./lane-patch.ts";
 import { laneReviewTarget } from "./lane-review-target.ts";
 import { Refusal } from "./refusal.ts";
 import { runFreshReview } from "./review-engine.ts";
@@ -22,6 +22,26 @@ function readBrief(path: string, key: string): string {
     const why = e instanceof Error ? e.message : String(e);
     throw new Error(`lane ${key}: cannot read its brief at ${path} (${why}); the reviewer needs the contract`);
   }
+}
+
+type LaneRecheck =
+  { readonly kind: "same" } | { readonly kind: "moved"; readonly tip: string } | { readonly kind: "changed" };
+
+/** Re-reads the lane's tip, base and patch ids: did the reviewed work stay what the reviewer saw? */
+async function laneRecheck(
+  d: Deps,
+  key: string,
+  repo: string,
+  tip: string,
+  base: string,
+  ids: PatchIds,
+): Promise<LaneRecheck> {
+  const current = await laneReviewTarget(d, key);
+  if (current.tip !== tip || current.base !== base) return { kind: "moved", tip: current.tip };
+  const fresh = await lanePatch(d, repo, base, tip);
+  return fresh.kind === "ok" && fresh.ids.patchId === ids.patchId && fresh.ids.contentId === ids.contentId
+    ? { kind: "same" }
+    : { kind: "changed" };
 }
 
 /** Runs one fresh reviewer at the lane base..tip and writes the lane receipt itself; a stale tip writes none. */
@@ -46,7 +66,14 @@ export async function reviewLane(d: Deps, key: string, model?: string, opts: Rev
   const ids = patch.ids;
   const diffPath = d.store.laneDiffPath(lane.key, tip);
   const briefText = capBrief(laneContract(readBrief(lane.brief, key)));
-  const result = await runFreshReview(
+  const touchLaneTip = (): void => {
+    const live = d.store.lane(lane.key);
+    if (live !== undefined) {
+      live.tipSha = tip;
+      d.store.saveLane(live);
+    }
+  };
+  return runFreshReview<LaneReview>(
     d,
     {
       lockKey: `lane_${lane.key}`,
@@ -72,8 +99,15 @@ export async function reviewLane(d: Deps, key: string, model?: string, opts: Rev
           source: repo,
         },
       }),
-      onStopped: (info) => {
+      onStopped: async (info) => {
         if (!info.out.spawned) return;
+        let state: LaneRecheck;
+        try {
+          state = await laneRecheck(d, lane.key, repo, tip, base, ids);
+        } catch {
+          return;
+        }
+        if (state.kind !== "same") return;
         saveReviewReceiptText(d, `lane_${lane.key}`, tip, info.out.stdout);
         d.store.saveLaneReceipt({
           lane: lane.key,
@@ -88,46 +122,44 @@ export async function reviewLane(d: Deps, key: string, model?: string, opts: Rev
           at: d.now(),
           summary: stopSummary(info.name, info.out, info.diagnostic),
         });
+        touchLaneTip();
         d.usage.record({ name: "dori.review_completed", verdict: "BLOCK" });
+      },
+      onResult: async (result) => {
+        const state = await laneRecheck(d, lane.key, repo, tip, base, ids);
+        if (state.kind === "moved")
+          throw new Refusal(
+            `lane ${key} moved during review (reviewed ${tip.slice(0, 12)}, now ${state.tip.slice(0, 12)}); ` +
+              `no receipt written; run dori review ${key} again`,
+          );
+        if (state.kind === "changed")
+          throw new Refusal(
+            `lane ${key} at ${tip.slice(0, 12)} changed while under review; no receipt written; run dori review ${key} again`,
+          );
+        const existing = pickLaneReceipt(d.store.receipts.laneReceipts(lane.key), tip, ids.patchId, ids.contentId);
+        const kept = existing?.verdict === "BLOCK" && result.verdict === "CLEAR";
+        const verdict = kept ? "BLOCK" : result.verdict;
+        if (!kept) {
+          saveReviewReceiptText(d, `lane_${lane.key}`, tip, result.output);
+          d.store.saveLaneReceipt({
+            lane: lane.key,
+            verdict,
+            base,
+            tip,
+            patchId: ids.patchId,
+            contentId: ids.contentId,
+            reviewedTip: tip,
+            brief: lane.brief,
+            reviewer: result.model,
+            at: d.now(),
+            summary: summarizeReview(result.output),
+          });
+        }
+        touchLaneTip();
+        d.usage.record({ name: "dori.review_completed", verdict });
+        return { verdict, tip, kept };
       },
     },
     opts,
   );
-  const current = await laneReviewTarget(d, lane.key);
-  if (current.tip !== tip || current.base !== base)
-    throw new Refusal(
-      `lane ${key} moved during review (reviewed ${tip.slice(0, 12)}, now ${current.tip.slice(0, 12)}); ` +
-        `no receipt written; run dori review ${key} again`,
-    );
-  const fresh = await lanePatch(d, repo, base, tip);
-  if (fresh.kind !== "ok" || fresh.ids.patchId !== ids.patchId || fresh.ids.contentId !== ids.contentId)
-    throw new Refusal(
-      `lane ${key} at ${tip.slice(0, 12)} changed while under review; no receipt written; run dori review ${key} again`,
-    );
-  const existing = pickLaneReceipt(d.store.receipts.laneReceipts(lane.key), tip, ids.patchId, ids.contentId);
-  const kept = existing?.verdict === "BLOCK" && result.verdict === "CLEAR";
-  const verdict = kept ? "BLOCK" : result.verdict;
-  saveReviewReceiptText(d, `lane_${lane.key}`, tip, result.output);
-  if (!kept) {
-    d.store.saveLaneReceipt({
-      lane: lane.key,
-      verdict,
-      base,
-      tip,
-      patchId: ids.patchId,
-      contentId: ids.contentId,
-      reviewedTip: tip,
-      brief: lane.brief,
-      reviewer: result.model,
-      at: d.now(),
-      summary: summarizeReview(result.output),
-    });
-  }
-  const live = d.store.lane(lane.key);
-  if (live !== undefined) {
-    live.tipSha = tip;
-    d.store.saveLane(live);
-  }
-  d.usage.record({ name: "dori.review_completed", verdict });
-  return { verdict, tip, kept };
 }

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
-import type { reviewLane } from "../src/review-lane.ts";
+import { reviewLane } from "../src/review-lane.ts";
 import { fakeGit, fakePatchId, type Repo } from "./fake-git.ts";
+import { isSandboxGit } from "./fake-sandbox-git.ts";
 import { setup } from "./harness-setup.ts";
 import { captureIo } from "./inbox-setup.ts";
 
@@ -12,6 +13,7 @@ const base = "a".repeat(40);
 const tip = "b".repeat(40);
 const other = "c".repeat(40);
 const diff = "diff --git a/src/x.ts b/src/x.ts\n+export const x = 1;\n";
+const stalled = (): Promise<{ code: number; stdout: string }> => new Promise(() => {});
 
 async function world() {
   const s = setup();
@@ -116,6 +118,87 @@ describe("single-command lane review", () => {
     await expect(review(d)).rejects.toThrow("moved during review");
     expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
     expect(d.store.laneReceipt("fix-login", other)).toBeUndefined();
+  });
+
+  test("a timed-out review at an unmoved tip records BLOCK and refreshes lane.tipSha", async () => {
+    const { w, d } = await world();
+    w.reviewer = (_argv, options) => {
+      options?.onStdout?.("partial output\n");
+      return stalled();
+    };
+    await expect(
+      reviewLane(d, "fix-login", undefined, { timeoutMs: 60, progressMs: 10, onProgress: () => {} }),
+    ).rejects.toThrow("timed out");
+    const receipt = d.store.laneReceipt("fix-login", tip);
+    expect(receipt?.verdict).toBe("BLOCK");
+    expect(receipt?.summary).toContain("Unverified");
+    expect(d.store.lane("fix-login")!.tipSha).toBe(tip);
+    expect(readdirSync(join(d.store.root, "receipts")).filter((name) => name.endsWith(".review.txt"))).toEqual([
+      `lane_fix-login@${tip}.review.txt`,
+    ]);
+  });
+
+  test("a timed-out review whose lane tip moved writes no receipt, no review text, and leaves tipSha alone", async () => {
+    const { w, d, repo } = await world();
+    w.reviewer = (_argv, options) => {
+      repo.head = other;
+      options?.onStdout?.("partial output\n");
+      return stalled();
+    };
+    await expect(
+      reviewLane(d, "fix-login", undefined, { timeoutMs: 60, progressMs: 10, onProgress: () => {} }),
+    ).rejects.toThrow("timed out");
+    expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
+    expect(d.store.laneReceipt("fix-login", other)).toBeUndefined();
+    expect(d.store.receipts.laneReceipts("fix-login")).toEqual([]);
+    expect(readdirSync(join(d.store.root, "receipts")).filter((name) => name.endsWith(".review.txt"))).toEqual([]);
+    expect(d.store.lane("fix-login")!.tipSha).toBe(base);
+  });
+
+  test("the review lock stays held through the post-review recheck and receipt write", async () => {
+    const { w, d } = await world();
+    const lockPath = join(d.store.root, "receipts", `lane_fix-login@${tip}.json.lock`);
+    const realExec = d.exec;
+    let reviewerDone = false;
+    let enteredRecheck!: () => void;
+    const recheckStarted = new Promise<void>((resolve) => (enteredRecheck = resolve));
+    let allowRecheck!: () => void;
+    const recheckGate = new Promise<void>((resolve) => (allowRecheck = resolve));
+    let paused = false;
+    const deps: typeof d = {
+      ...d,
+      exec: async (cmd, argv, options) => {
+        if (reviewerDone && !paused && cmd === "git" && !isSandboxGit(argv)) {
+          paused = true;
+          enteredRecheck();
+          await recheckGate;
+        }
+        return realExec(cmd, argv, options);
+      },
+    };
+    let lockAtSave: boolean | undefined;
+    const saveLaneReceipt = d.store.saveLaneReceipt.bind(d.store);
+    d.store.saveLaneReceipt = (receipt) => {
+      lockAtSave = existsSync(lockPath);
+      saveLaneReceipt(receipt);
+    };
+    const baseReviewer = w.reviewer;
+    w.reviewer = async (argv, options) => {
+      const result = await baseReviewer(argv, options);
+      reviewerDone = true;
+      return result;
+    };
+
+    const first = reviewLane(deps, "fix-login");
+    await recheckStarted;
+    expect(existsSync(lockPath)).toBe(true);
+    await expect(reviewLane(deps, "fix-login")).rejects.toThrow("already in progress");
+    expect(d.store.laneReceipt("fix-login", tip)).toBeUndefined();
+    allowRecheck();
+    expect(await first).toMatchObject({ verdict: "CLEAR", tip, kept: false });
+    expect(lockAtSave).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("CLEAR");
   });
 
   test("manual --attest and queue flags are refused as removed", async () => {

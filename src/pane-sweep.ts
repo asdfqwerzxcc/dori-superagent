@@ -131,7 +131,7 @@ export async function sweepFinishedPanes(
       continue;
     }
     try {
-      // The list may be a minute old: confirm the agent is still finished and the lane or review queue still says so.
+      // The list may be a minute old: confirm the agent is still finished and its lane or review worktree still says so.
       const probe = await rt.probe(e.info.ref);
       if (!resumable(probe.status)) {
         entries.push({ ...line, outcome: "skipped", detail: `agent ${probe.status}` });

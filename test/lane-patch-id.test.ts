@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pickLaneReceipt } from "../src/lane-patch.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
 import { reviewLane } from "../src/review-lane.ts";
@@ -123,6 +125,24 @@ describe("patch-id lane reviews", () => {
     const kept = await review();
     expect(kept).toMatchObject({ verdict: "BLOCK", tip: rebased, kept: true });
     expect(d.store.laneReceipt("fix-login", rebased)).toBeUndefined();
+  });
+
+  test("a kept same-patch BLOCK preserves its audit text and writes no CLEAR text", async () => {
+    const { d, repo, review } = await laneWorld();
+    await review("BLOCK");
+    const reviewPath = join(d.store.root, "receipts", `lane_fix-login@${tip}.review.txt`);
+    expect(readFileSync(reviewPath, "utf8")).toBe("VERDICT: BLOCK");
+
+    const same = await review();
+    expect(same).toMatchObject({ verdict: "BLOCK", tip, kept: true });
+    expect(d.store.laneReceipt("fix-login", tip)?.verdict).toBe("BLOCK");
+    expect(readFileSync(reviewPath, "utf8")).toBe("VERDICT: BLOCK");
+
+    repo.head = rebased;
+    const moved = await review();
+    expect(moved).toMatchObject({ verdict: "BLOCK", tip: rebased, kept: true });
+    expect(d.store.laneReceipt("fix-login", rebased)).toBeUndefined();
+    expect(existsSync(join(d.store.root, "receipts", `lane_fix-login@${rebased}.review.txt`))).toBe(false);
   });
 
   test("a same-patch BLOCK beats an exact-tip CLEAR after the SHA moves back", async () => {

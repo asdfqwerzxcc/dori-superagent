@@ -48,7 +48,7 @@ export type FreshReviewPlan = {
   readonly checkout?: string;
 };
 
-export type FreshReviewSpec = {
+export type FreshReviewSpec<T = void> = {
   readonly lockKey: string;
   readonly sha: string;
   readonly lockRefusal: string;
@@ -65,7 +65,12 @@ export type FreshReviewSpec = {
     readonly out: ReviewTimeout;
     readonly diagnostic: string | undefined;
     readonly modelLabel: string;
-  }) => void;
+  }) => void | Promise<void>;
+  /**
+   * Runs under the same review lock after the reviewer answers, so the post-review recheck and receipt write cannot
+   * overlap another review; returns the caller's outcome.
+   */
+  readonly onResult: (result: FreshReviewResult) => Promise<T> | T;
 };
 
 export type FreshReviewResult = {
@@ -77,12 +82,12 @@ export type FreshReviewResult = {
 /** A hook receives the rendered prompt as `{text}` and the same variables the built-in prompt renders. */
 const hookVars = (vars: Record<string, string>, text: string) => ({ ...vars, text });
 
-/** Runs a fresh reviewer at `spec.sha` and returns its verdict and output; the caller records the receipt. */
-export async function runFreshReview(
+/** Runs a fresh reviewer at `spec.sha`; `onResult` records the receipt and returns the caller's outcome under the lock. */
+export async function runFreshReview<T = void>(
   d: Deps,
-  spec: FreshReviewSpec,
+  spec: FreshReviewSpec<T>,
   opts: ReviewOptions = {},
-): Promise<FreshReviewResult> {
+): Promise<T> {
   const release = d.store.lockReceipt(spec.lockKey, spec.sha, d.now());
   if (!release) throw new Refusal(spec.lockRefusal);
   let sandbox: Awaited<ReturnType<typeof reviewSandbox>> | undefined;
@@ -175,12 +180,12 @@ export async function runFreshReview(
       if (text.trim() !== "") captured.push(`--- ${name} ---\n${text}`);
     };
     const stoppedModel = hook !== undefined ? "hook" : (spec.model ?? "default");
-    const timeoutError = (name: string, out: ReviewTimeout): Error => {
+    const timeoutError = async (name: string, out: ReviewTimeout): Promise<Error> => {
       const current = [out.stdout, out.stderr].filter((text) => text.trim() !== "").join("\n");
       const partial = [...captured, ...(current === "" ? [] : [`--- ${name} (timed out) ---\n${current}`])].join("\n");
       const diagnostic =
         partial === "" ? undefined : saveReviewOutput(d, spec.outputId, spec.sha, partial, "timeout", true);
-      spec.onStopped?.({ name, out, diagnostic, modelLabel: stoppedModel });
+      await spec.onStopped?.({ name, out, diagnostic, modelLabel: stoppedModel });
       const saved = diagnostic === undefined ? "" : `; partial output saved to ${diagnostic}`;
       const orphan =
         out.killed || out.exited || out.pid === undefined ? "" : `; reviewer pid ${out.pid} may still be running`;
@@ -188,7 +193,7 @@ export async function runFreshReview(
       return new ReviewTimeoutError(message, diagnostic, out);
     };
     const primary = await runReviewer("primary reviewer", cmd, argv, stdin);
-    if (primary.kind === "timeout") throw timeoutError("primary reviewer", primary);
+    if (primary.kind === "timeout") throw await timeoutError("primary reviewer", primary);
     const res = primary.result;
     keep("primary reviewer", [res.stdout, res.stderr].filter((text) => text.trim() !== "").join("\n"));
     const scanFirst = scanVerdicts(res.stdout);
@@ -205,7 +210,7 @@ export async function runFreshReview(
             text,
           ).catch(() => undefined)
         : undefined;
-    if (retryRun?.kind === "timeout") throw timeoutError(fallbackName, retryRun);
+    if (retryRun?.kind === "timeout") throw await timeoutError(fallbackName, retryRun);
     const retry = retryRun?.kind === "exit" ? retryRun.result : undefined;
     const answered = retry ?? res;
     const out = retry ? `${res.stdout}\n${retry.stdout}` : res.stdout;
@@ -220,7 +225,7 @@ export async function runFreshReview(
       throw answered.code === 0 ? new ReviewNoVerdictError(message) : new ReviewExitError(message);
     }
     const modelLabel = hook !== undefined ? "hook" : retry ? `${fallback} (fallback)` : (spec.model ?? "default");
-    return { verdict: scan.verdict, output: answered.stdout, model: modelLabel };
+    return await spec.onResult({ verdict: scan.verdict, output: answered.stdout, model: modelLabel });
   } finally {
     await waitForReviewerExit(d, reviewerPid);
     if (sandbox !== undefined) {
