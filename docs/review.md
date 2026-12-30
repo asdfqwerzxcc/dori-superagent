@@ -82,7 +82,12 @@ the PR title/body for a PR), `pr.diff` (the same diff) and `repo/` at the exact 
 built by fetching the local lane checkout at `tip` (the worktree may be unpushed); the PR sandbox fetches the PR head
 from GitHub. The sandbox strips GitHub tokens and the `gh` binary from the reviewer environment, and removes itself
 afterwards (with orphan recording and sweep if removal is deferred). `node_modules` is linked from the project rather
-than copied.
+than copied. Built-in reviewers also get a persistent shared Cargo target directory at
+`$DORI_HOME/review-cache/<repo-key>/cargo-target` (a sanitized repository key plus a short hash), exported as
+`CARGO_TARGET_DIR`; PR reviews key by `owner/repo`, lane reviews by the lane's main checkout. The cache lives outside
+every sandbox and is never removed by sandbox cleanup or the orphan sweep, so later Rust reviews reuse compiled
+dependencies; concurrent reviewers of the same repository share it via Cargo's own target-directory lock. The rest of
+the reviewer environment keeps its credential and `gh` stripping unchanged.
 
 `hooks.reviewCommand` in `$DORI_HOME/config.json` is the executor option: an argv template that replaces the built-in
 reviewer for both PR and lane reviews, so an operator can run a test-running reviewer or a remote reviewer. It gets
@@ -99,7 +104,10 @@ when the first attempt prints no verdict. A hook keeps the operator's own enviro
 lane contract (or the PR's stated goal): correctness, regressions, missing tests for changed behaviour, security issues
 (secrets, injection, unsafe shell use) and scope creep; style nits a formatter would fix are ignored. A numbered
 requirement (`rN`) with no change or evidence behind it is HIGH unless the lane marked it `handed-off` with the
-recipient; a new path, URL, repository or dependency with no reachability evidence is HIGH.
+recipient; a new path, URL, repository or dependency with no reachability evidence is HIGH. The lane prompt points
+Rust verification at `scripts/check-desktop.sh` (or an equivalent repository-provided optimized check script) when
+the repository has one, and otherwise at the repository's documented cargo checks, without requiring a missing script
+or relaxing verification.
 
 A D3+ change on the flash/default path (`DIFFICULTY: D3|D4` in the brief or PR body, or an `## Invariants` section,
 with no high category named) without per-invariant failing-first evidence — one test per invariant, the captured

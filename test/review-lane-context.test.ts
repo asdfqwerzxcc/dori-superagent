@@ -71,6 +71,40 @@ describe("lane review prompt", () => {
     expect(lastCwd?.startsWith(join(d.store.root, "review-sandbox"))).toBe(true);
   });
 
+  test("the lane prompt points Rust verification at scripts/check-desktop.sh when present, without weakening the bun rules", async () => {
+    const { w, d } = await laneWorld();
+    const promptText = capture(w);
+    await reviewLane(d, "fix-login");
+    const text = promptText();
+    expect(text).toMatch(/when the repository has `scripts\/check-desktop\.sh` \(or an equivalent/i);
+    expect(text).toContain("cargo fmt");
+    expect(text).toContain("clippy");
+    expect(text).toContain("CARGO_TARGET_DIR");
+    expect(text).toContain("do not require it");
+    expect(text).toContain("bun run typecheck");
+    expect(text).toContain("bun test");
+    expect(text).toContain("Do not modify any file");
+    expect(text).toContain("VERDICT: <CLEAR|BLOCK>");
+  });
+
+  test("lane reviewers of one repository share the cargo cache keyed by the main checkout", async () => {
+    const { w, d } = await laneWorld(["fix-login", "fix-signup"]);
+    const seen: { cwd?: string; cache?: string }[] = [];
+    w.reviewer = (_argv, options) => {
+      seen.push({ cwd: options?.cwd, cache: options?.env?.["CARGO_TARGET_DIR"] });
+      return { code: 0, stdout: "VERDICT: CLEAR" };
+    };
+    expect((await reviewLane(d, "fix-login")).verdict).toBe("CLEAR");
+    expect((await reviewLane(d, "fix-signup")).verdict).toBe("CLEAR");
+    expect(seen).toHaveLength(2);
+    for (const run of seen) {
+      expect(run.cache).toBeDefined();
+      expect(run.cache!.startsWith(join(d.store.root, "review-cache"))).toBe(true);
+      expect(run.cache!.startsWith(run.cwd!)).toBe(false);
+    }
+    expect(seen[0]!.cache).toBe(seen[1]!.cache);
+  });
+
   test("a PR on a lane branch stays on the ordinary PR prompt and the server diff", async () => {
     const { w, d } = await laneWorld();
     let text = "";

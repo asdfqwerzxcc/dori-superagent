@@ -38,6 +38,8 @@ export type FreshSandbox = {
   /** Written to pr.diff. */
   readonly diff: string;
   readonly projectDir?: string;
+  /** Repository identity for the shared Cargo cache; defaults to `repo`. */
+  readonly cacheKey?: string;
 };
 
 export type FreshReviewPlan = {
@@ -107,7 +109,10 @@ export async function runFreshReview<T = void>(
     if (hook === undefined && plan.sandbox !== undefined)
       sandbox = await reviewSandbox(d, { ...plan.sandbox, sha: spec.sha, projectDir });
     // A failed GitHub-free environment would silently restore host credentials, so it is built only for the sandbox.
-    const reviewerEnv = sandbox === undefined ? undefined : reviewerEnvironment(sandbox.dir);
+    const reviewerEnv =
+      sandbox === undefined
+        ? undefined
+        : reviewerEnvironment(sandbox.dir, process.env, { cargoTargetDir: sandbox.cargoTargetDir });
     const progress = opts.onProgress ?? ((line: string) => process.stderr.write(`dori: ${line}\n`));
     if (sandbox !== undefined) {
       const note =

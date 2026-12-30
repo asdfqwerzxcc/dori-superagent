@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { delimiter, join, resolve } from "node:path";
 import type { Deps } from "./harness.ts";
 import { registerLiveSandbox, unregisterLiveSandbox } from "./review-sandbox-live.ts";
@@ -24,6 +25,27 @@ export const REVIEWER_TOOLS = "read,grep,find,ls,bash";
 
 /** A name that can carry a GitHub credential or configure gh; any token by any name is dropped too. */
 const gitHubVar = (name: string): boolean => /^gh_|^github|token/i.test(name);
+
+const REVIEW_CACHE_DIR = "review-cache";
+
+/** A readable, collision-free directory name for one repository key; the hash keeps sanitized keys from merging. */
+function cacheKeySlug(repoKey: string): string {
+  const readable = repoKey
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/^[._-]+|[._-]+$/g, "")
+    .slice(0, 48);
+  const digest = createHash("sha256").update(repoKey).digest("hex").slice(0, 12);
+  return `${readable === "" ? "repo" : readable}-${digest}`;
+}
+
+/**
+ * The shared Cargo target directory for one repository. It is keyed by the repository, not the sandbox or review, so
+ * reviewers of the same repository reuse compiled dependencies; Cargo's own target-dir lock makes concurrent
+ * reviewers safe. Sandbox cleanup and orphan sweeps remove only `review-sandbox/`, never this cache.
+ */
+function reviewCargoTargetDir(root: string, repoKey: string): string {
+  return join(root, REVIEW_CACHE_DIR, cacheKeySlug(repoKey), "cargo-target");
+}
 
 const cleanEntry = (entry: string): string => resolve(entry.trim().replace(/^"|"$/g, ""));
 
@@ -39,12 +61,22 @@ function ghDirs(pathValue: string, exists: (path: string) => boolean): Set<strin
   return dirs;
 }
 
+export type ReviewerEnvironmentOptions = {
+  /** Shared per-repository Cargo target dir; set as CARGO_TARGET_DIR so Rust builds reuse a warm cache. */
+  readonly cargoTargetDir?: string;
+};
+
 /**
  * The reviewer's environment: the host's, minus every GitHub token and every PATH entry holding gh, with an empty gh
  * config directory inside the sandbox. Terminal prompts and ssh are disabled, so a stray `git push <url>` cannot borrow
- * a stored host login either. `hooks.reviewCommand` never uses this: an operator's own command keeps the host env.
+ * a stored host login either. A built-in reviewer also gets the shared Cargo cache outside its throwaway checkout.
+ * `hooks.reviewCommand` never uses this: an operator's own command keeps the host env.
  */
-export function reviewerEnvironment(dir: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function reviewerEnvironment(
+  dir: string,
+  env: NodeJS.ProcessEnv = process.env,
+  opts: ReviewerEnvironmentOptions = {},
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) if (value !== undefined && !gitHubVar(name)) out[name] = value;
   for (const key of Object.keys(out).filter((name) => /^path$/i.test(name))) {
@@ -59,6 +91,7 @@ export function reviewerEnvironment(dir: string, env: NodeJS.ProcessEnv = proces
   out["XDG_CONFIG_HOME"] = config;
   out["GIT_TERMINAL_PROMPT"] = "0";
   out["GIT_SSH_COMMAND"] = "git-ssh-disabled";
+  if (opts.cargoTargetDir !== undefined) out["CARGO_TARGET_DIR"] = opts.cargoTargetDir;
   return out;
 }
 
@@ -77,13 +110,16 @@ export type ReviewSandboxInput = {
   readonly diff: string;
   /** The reviewed project's checkout, whose node_modules is linked in; absent when there is none. */
   readonly projectDir?: string;
+  /** Repository identity for the shared Cargo cache; defaults to `repo`. A lane passes its main checkout. */
+  readonly cacheKey?: string;
 };
 
-/** The sandbox directory, and which checkout's node_modules was linked into the checkout. */
+/** The sandbox directory, the linked node_modules, and the shared per-repository Cargo target dir. */
 export type ReviewSandbox = {
   readonly dir: string;
   readonly nodeModules: "linked" | "absent";
   readonly nodeModulesFrom?: string;
+  readonly cargoTargetDir: string;
 };
 export type ReviewSandboxCleanup = {
   readonly removed: boolean;
@@ -182,6 +218,7 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
   mkdirSync(parent, { recursive: true });
   const label = input.name ?? `${repo.replace("/", "__")}_${number ?? 0}`;
   const dir = mkdtempSync(join(parent, `${label}-`));
+  const cargoTargetDir = reviewCargoTargetDir(d.store.root, input.cacheKey ?? repo);
   registerLiveSandbox(d.store.root, dir);
   const run = async (cmd: string, argv: readonly string[]): Promise<string> => {
     const r = await d.exec(cmd, argv);
@@ -214,7 +251,13 @@ export async function reviewSandbox(d: Deps, input: ReviewSandboxInput): Promise
       // A stubbed checkout has no .git to configure.
     }
     const link = linkNodeModules(checkout, input.projectDir);
-    return { dir, nodeModules: link.state, ...(link.from === undefined ? {} : { nodeModulesFrom: link.from }) };
+    mkdirSync(cargoTargetDir, { recursive: true });
+    return {
+      dir,
+      nodeModules: link.state,
+      cargoTargetDir,
+      ...(link.from === undefined ? {} : { nodeModulesFrom: link.from }),
+    };
   } catch (e) {
     cleanupReviewSandbox(d.store.root, dir, input.name ?? `${repo}#${number ?? 0}`);
     throw e;

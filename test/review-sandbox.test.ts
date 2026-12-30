@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { review } from "../src/review-pr.ts";
-import { cleanupReviewSandbox, sweepReviewSandboxOrphans, type ReviewSandboxCleanup } from "../src/review-sandbox.ts";
+import {
+  cleanupReviewSandbox,
+  reviewSandbox,
+  sweepReviewSandboxOrphans,
+  type ReviewSandboxCleanup,
+} from "../src/review-sandbox.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 
@@ -61,6 +66,25 @@ describe("dori review sandbox", () => {
       wait: () => {},
     });
     expect(swept.remaining).toBe(1);
+  });
+
+  test("sandbox cleanup and the orphan sweep keep the shared per-repository cargo target cache", async () => {
+    const { d } = setup();
+    const sandbox = await reviewSandbox(d, {
+      repo: "o/r",
+      number: 9,
+      sha: head,
+      pr: "t",
+      diff: "d",
+    });
+    const marker = join(sandbox.cargoTargetDir, "artifact.txt");
+    writeFileSync(marker, "warm");
+    expect(cleanupReviewSandbox(d.store.root, sandbox.dir, "job-1").removed).toBe(true);
+    expect(existsSync(sandbox.dir)).toBe(false);
+    expect(readFileSync(marker, "utf8")).toBe("warm");
+    const swept = sweepReviewSandboxOrphans(d.store.root);
+    expect(swept.attempted).toBe(0);
+    expect(readFileSync(marker, "utf8")).toBe("warm");
   });
 
   test("a cleanup failure does not erase a completed verdict", async () => {

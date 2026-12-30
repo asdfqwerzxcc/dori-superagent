@@ -97,6 +97,7 @@ export async function reviewLane(d: Deps, key: string, model?: string, opts: Rev
           diff: patch.diff,
           projectDir: repo,
           source: repo,
+          cacheKey: lane.repo ?? repo,
         },
       }),
       onStopped: async (info) => {
