@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { review } from "../src/review-pr.ts";
-import { removeReviewSandbox, reviewSandbox } from "../src/review-sandbox.ts";
+import {
+  cleanupReviewSandbox,
+  removeReviewSandbox,
+  reviewerEnvironment,
+  reviewSandbox,
+} from "../src/review-sandbox.ts";
 import type { ExecOptions } from "../src/runtime/exec.ts";
 import type { World } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
@@ -102,6 +107,65 @@ describe("the reviewer's tools and environment", () => {
     expect(configDir?.startsWith(cwd!)).toBe(true);
     expect(configExists).toBe(true);
     expect(configEmpty).toBe(true);
+  });
+
+  test("the built-in reviewer gets a shared per-repository CARGO_TARGET_DIR that cleanup leaves intact", async () => {
+    const { w, d } = setup();
+    github(w);
+    let cwd: string | undefined;
+    let cache: string | undefined;
+    let marker: string | undefined;
+    w.reviewer = (_argv, options) => {
+      cwd = options?.cwd;
+      cache = options?.env?.["CARGO_TARGET_DIR"];
+      if (cache !== undefined) {
+        mkdirSync(cache, { recursive: true });
+        marker = join(cache, "reviewer-marker.txt");
+        writeFileSync(marker, "warm");
+      }
+      return { code: 0, stdout: "VERDICT: CLEAR" };
+    };
+    expect((await review(d, "o/r#9")).verdict).toBe("CLEAR");
+    expect(cwd).toBeDefined();
+    expect(cache).toBeDefined();
+    expect(cache!.startsWith(join(d.store.root, "review-cache"))).toBe(true);
+    expect(cache!.startsWith(cwd!)).toBe(false);
+    expect(existsSync(cache!)).toBe(true);
+    expect(existsSync(cwd!)).toBe(false);
+    expect(marker).toBeDefined();
+    expect(readFileSync(marker!, "utf8")).toBe("warm");
+  });
+
+  test("reviewers of one repository share the cargo cache and another repository gets its own", async () => {
+    const { d } = setup();
+    const first = await reviewSandbox(d, { repo: "o/r", number: 1, sha: head, pr: "t", diff: "d" });
+    const second = await reviewSandbox(d, { repo: "o/r", number: 2, sha: head, pr: "t", diff: "d" });
+    const other = await reviewSandbox(d, { repo: "o/other", number: 3, sha: head, pr: "t", diff: "d" });
+    expect(first.cargoTargetDir).toBe(second.cargoTargetDir);
+    expect(first.cargoTargetDir).not.toBe(other.cargoTargetDir);
+    expect(first.cargoTargetDir.startsWith(join(d.store.root, "review-cache"))).toBe(true);
+    expect(existsSync(first.cargoTargetDir)).toBe(true);
+    const marker = join(first.cargoTargetDir, "shared.txt");
+    writeFileSync(marker, "kept");
+    expect(cleanupReviewSandbox(d.store.root, first.dir, "job-1").removed).toBe(true);
+    expect(cleanupReviewSandbox(d.store.root, second.dir, "job-2").removed).toBe(true);
+    expect(cleanupReviewSandbox(d.store.root, other.dir, "job-3").removed).toBe(true);
+    expect(readFileSync(marker, "utf8")).toBe("kept");
+  });
+
+  test("reviewerEnvironment sets the shared cargo target dir and still drops GitHub credentials", () => {
+    const root = tempDir("dori-env-");
+    const dir = join(root, "sandbox");
+    const cache = join(root, "review-cache", "repo", "cargo-target");
+    const env = reviewerEnvironment(
+      dir,
+      { PATH: process.env["PATH"] ?? "", GH_TOKEN: "ghp_test", GITHUB_TOKEN: "ghp_test", CARGO_TARGET_DIR: "host" },
+      { cargoTargetDir: cache },
+    );
+    expect(env["CARGO_TARGET_DIR"]).toBe(cache);
+    expect(env["GH_TOKEN"]).toBeUndefined();
+    expect(env["GITHUB_TOKEN"]).toBeUndefined();
+    expect(env["GH_CONFIG_DIR"]).toBe(join(dir, "gh-config"));
   });
 
   test("a hooks.reviewCommand reviewer keeps the operator's whole host environment", async () => {
